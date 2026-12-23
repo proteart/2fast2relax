@@ -1,4 +1,4 @@
-## 2Fast2Relax
+## 2fast2relax
 
 <img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="275" align="right">
 
