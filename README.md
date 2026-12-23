@@ -22,7 +22,7 @@ pip install --no-deps -e .
 
 Installing exposes the console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample-interface`, `2fast2relax-dissociate`, `2fast2relax-dock`, and `2fast2relax-cyz-correction` alongside `python -m protocols.<name>`.
 
-#### If CUDA=true (NVIDIA GPU acceleration)
+#### NVIDIA GPU acceleration
 
 CUDA accelerates OpenMM solvent minimization and Langevin equilibration in `2fast2relax-process` (`protocols/process.py`) (all PyRosetta protocols run on CPU and scale with `--threads`). With `--platform auto` (the default), OpenMM checks platforms in order: `CUDA` → `OpenCL` → `CPU` → `Reference`.
 
