@@ -1,6 +1,6 @@
 ## 2Fast2Relax
 
-<img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="250" align="right">
+<img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="200" align="right">
 
 An end-to-end structural biology and protein engineering suite pairing OpenMM structure preparation and explicit-solvent equilibration with PyRosetta constrained relaxation, scoring, mutagenesis, interface $\Delta G$ sampling, dissociation profiling, and hotspot-tethered docking.
 
