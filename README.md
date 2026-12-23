@@ -1,8 +1,8 @@
 ## 2Fast2Relax
 
-<img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="200" align="right">
+<img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="250" align="right">
 
-An end-to-end structural biology and protein-engineering suite pairing OpenMM structure preparation and explicit-solvent equilibration with PyRosetta constrained relaxation, scoring, mutagenesis, interface $\Delta G$ sampling, dissociation profiling, and hotspot-tethered docking.
+An end-to-end structural biology and protein engineering suite pairing OpenMM structure preparation and explicit-solvent equilibration with PyRosetta constrained relaxation, scoring, mutagenesis, interface $\Delta G$ sampling, dissociation profiling, and hotspot-tethered docking.
 
 Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covalently linked chromophores, metal coordination sites, and explicit structural hydration shells—supporting single structures or batch directories with automated `.params` generation, residue-level mobility controls, and structured CSV/JSON exports across all seven CLI protocols (plus the `CYZ.params` geometry correction utility).
 
