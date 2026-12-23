@@ -54,7 +54,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── AGENTS.md                  # Canonical architecture, data-flow, and task-routing index for agents/devs
 ├── pyproject.toml             # Package metadata (v1.0.0), [project.scripts], Ruff, pytest markers, pyright
 ├── env.yaml / requirements.txt# Conda-forge environment specs (OpenMM, PDBFixer, RDKit, OpenFF, AmberTools)
-├── README.md                  # User quickstart, CUDA setup, end-to-end workflow, and full CLI flag reference
+├── README.md                  # User quickstart, CUDA setup, and full CLI flag reference
 ├── LICENSE                    # MIT license
 ├── core/                      # Layer-0 stdlib utilities shared by prep, engine, and protocols
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
