@@ -89,7 +89,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `protocols/relax.py` | PyRosetta | CLI & API (`2fast2relax-relax`) for centralized 4+1 whole-pose or local-shell relaxation. |
 | `protocols/score.py` | PyRosetta | CLI & API (`2fast2relax-score`) for single-pose energy breakdown, per-residue ranking, and WT-vs-mutant `--ddg`. |
 | `protocols/mutate.py` | PyRosetta | CLI & API (`2fast2relax-mutate`) for point/multi-site (`--mutate`) and saturation (`--saturate`) mutagenesis + ΔΔG. |
-| `protocols/sample.py` | PyRosetta | CLI & API (`2fast2relax-sample-interface`) for multi-clone rigid-body perturbation and bound/separated binding ΔG. |
+| `protocols/sample.py` | PyRosetta | CLI & API (`2fast2relax-sample`) for multi-clone rigid-body perturbation and bound/separated binding ΔG. |
 | `protocols/dissociate.py` | PyRosetta | CLI & API (`2fast2relax-dissociate`) for SVD-normal or COM pull-profile ΔG(d), gradient, and AUC analysis. |
 | `protocols/dock.py` | PyRosetta | CLI & API (`2fast2relax-dock`) for bilateral interface optimization and two-stage hotspot-tethered docking (`--tether`). |
 | `protocols/cyzpatch.py` | PyRosetta | CLI utility (`2fast2relax-cyz-correction`) to check, apply, or revert the `CYZ.params` `N-CA-CB` angle patch (`102.76° -> 110.60°`). |
@@ -112,7 +112,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `2fast2relax-relax` | `protocols/relax.py` | `run_protocol`, `define_protocol` | `<stem>_relaxed.<ext>` (`--relax-scale 2` default = 10 cycles; `--dump-all` writes `<stem>_cycleXX_relaxed.<ext>`) | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_relax_export` |
 | `2fast2relax-score` | `protocols/score.py` | `run_protocol`, `define_protocol` | No structure dump; prints dry/wet breakdown, per-residue table, or `--ddg MUT` comparison | `PreparedPose`, `BatchExporter`, `build_score_export` |
 | `2fast2relax-mutate` | `protocols/mutate.py` | `run_protocol`, `define_protocol` | Single variant: `<stem>_<tag>.<ext>` (or `--output`); multi-variant/`--saturate`: `<stem>_mutants/` (`--no-dump` skips) | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_mutate_export` |
-| `2fast2relax-sample-interface` | `protocols/sample.py` | `run_protocol`, `define_protocol` | `--clones 10` default; dumps `<stem>_cloneXX_sampled.<ext>` only when `--dump-all` is set | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_sample_interface_export` |
+| `2fast2relax-sample` | `protocols/sample.py` | `run_protocol`, `define_protocol` | `--clones 10` default; dumps `<stem>_cloneXX_sampled.<ext>` only when `--dump-all` is set | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_sample_interface_export` |
 | `2fast2relax-dissociate` | `protocols/dissociate.py` | `run_protocol`, `define_protocol` | Samples `--distances` vs. `--separation 250.0` Å along `--pull-mode {svd,com}`; `--dump-all` writes `<stem>_cloneXX_dY.YY_dissociated.<ext>` | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_dissociate_export` |
 | `2fast2relax-dock` | `protocols/dock.py` | `run_protocol`, `define_protocol` | `--clones 25` default; dumps top-ranked `<stem>_docked.<ext>` (plus ranked clones on `--dump-all`) | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_dock_export` |
 | `2fast2relax-cyz-correction` | `protocols/cyzpatch.py` | `apply_cyz_patch`, `get_cyz_params_path` | Mutates PyRosetta database `CYZ.params` in place with `CYZ.params.bak` backup (`--check`, `--revert`) | Standalone utility (no `PreparedPose` or `BatchExporter`) |
@@ -208,7 +208,7 @@ for pkg in (
     assert importlib.util.find_spec(pkg) is not None, f'Missing module: {pkg}'
 for cmd in (
     '2fast2relax-process', '2fast2relax-relax', '2fast2relax-score',
-    '2fast2relax-mutate', '2fast2relax-sample-interface',
+    '2fast2relax-mutate', '2fast2relax-sample',
     '2fast2relax-dissociate', '2fast2relax-dock', '2fast2relax-cyz-correction',
 ):
     assert shutil.which(cmd, path='/tmp/wheel-test/bin') is not None, f'Missing CLI: {cmd}'

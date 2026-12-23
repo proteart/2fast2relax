@@ -13,7 +13,7 @@ Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covale
 
 #### Local (macOS / Linux / WSL2)
 
-Installing exposes the console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample-interface`, `2fast2relax-dissociate`, `2fast2relax-dock`, and `2fast2relax-cyz-correction` alongside `python -m protocols.<name>`.
+Installing exposes the console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, and `2fast2relax-cyz-correction` alongside `python -m protocols.<name>`.
 
 ```bash
 git clone https://github.com/proteart/2Fast2Relax.git
@@ -64,7 +64,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-relax** | protocols.relax | Run constrained 4+1 torsion & Cartesian relaxation in PyRosetta with optional SmallShear moves and CSV/JSON export. |
 | **2fast2relax-score** | protocols.score | Compute single-pose energy breakdowns, per-residue rankings, WT-vs-mutant ΔΔG (--ddg), and interface metrics. |
 | **2fast2relax-mutate** | protocols.mutate | Generate point mutants (--mutate) or saturation libraries (--saturate) with matched-WT local/full relaxation and ΔΔG. |
-| **2fast2relax-sample-interface** | protocols.sample | Sample multi-clone rigid-body perturbations to compute ensemble binding ΔG across bound and unbound states. |
+| **2fast2relax-sample** | protocols.sample | Sample multi-clone rigid-body perturbations to compute ensemble binding ΔG across bound and unbound states. |
 | **2fast2relax-dissociate** | protocols.dissociate | Pull partners along the SVD normal or COM axis to profile ΔG(d), dissociation gradients, and AUC affinity. |
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
 | **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
@@ -245,12 +245,12 @@ input_pdb                                               Path to input structure 
 --group-b CHAINS [CHAINS ...]                           Partner B chain IDs (e.g. --group-b E,F or --group-b EF; auto-inferred for 2-chain poses)
 ```
 
-### 2fast2relax-sample-interface (protocols.sample)
+### 2fast2relax-sample (protocols.sample)
 
 Runs multi-clone rigid-body perturbation, bound/separated interface relaxation (or 4+1 `--full-relax`, scaled by `--relax-scale`), and ensemble binding $\Delta G$ analysis with optional per-residue $\Delta G$ rankings, interface composition, and CSV/JSON export.
 
 ```text
-2fast2relax-sample-interface [input_pdb] [options]
+2fast2relax-sample [input_pdb] [options]
 
 input_pdb                                               Path to input structure (.pdb, .pdb.gz, .cif, .mmcif, .cif.gz; supports Windows or POSIX/WSL paths)
 --input-directory DIR                                   Batch-process all structure files in this directory instead of a single input_pdb
