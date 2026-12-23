@@ -1,0 +1,19 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Local scratch structure & parameter outputs
+*_processed.*
+*_relaxed.*
+*_docked.*
+*_sampled.*
+*_dissociated.*
+*.params
