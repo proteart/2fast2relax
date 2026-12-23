@@ -1,7 +1,7 @@
 ## 2fast2relax
 
-[![License: MIT](https://shields.io)](https://opensource.org)
-[![Python 3.10+](https://shields.io)](https://python.org)
+[![License: MIT](https://img.shields.io/github/license/proteart/2Fast2Relax)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg?style=flat-square)](https://www.python.org/downloads/)
 
 <img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="275" align="right">
 
@@ -432,8 +432,7 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 2fast2relax/
 ├── core/                 # Shared constants and CLI flag/batch helpers (cli.py, constants.py)
 ├── prep/                 # OpenMM / PDBFixer / RDKit prep stack (params.py, reformat.py, solvate.py)
-├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
-│                            
+├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)                           
 ├── protocols/            # 8 importable CLI protocol & utility modules
 │   ├── cyzpatch.py
 │   ├── dissociate.py
