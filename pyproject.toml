@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "2fast2relax"
+version = "1.0.0"
+description = "OpenMM structure prep + PyRosetta constrained relaxation, mutagenesis, and interface analysis suite."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy"]
+
+[project.scripts]
+2fast2relax-process = "protocols.process:main"
+2fast2relax-relax = "protocols.relax:main"
+2fast2relax-score = "protocols.score:main"
+2fast2relax-mutate = "protocols.mutate:main"
+2fast2relax-sample-interface = "protocols.sample:main"
+2fast2relax-dissociate = "protocols.dissociate:main"
+2fast2relax-dock = "protocols.dock:main"
+2fast2relax-cyz-correction = "protocols.cyzpatch:main"
+
+[tool.setuptools.packages.find]
+include = ["core*", "prep*", "engine*", "protocols*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "pyrosetta: tests requiring PyRosetta",
+    "openmm: tests requiring OpenMM",
+]
+
+[tool.pyright]
+reportMissingTypeStubs = false

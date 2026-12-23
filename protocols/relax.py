@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+import argparse
+import os
+import time
+from collections.abc import Iterable
+
+from pyrosetta.rosetta.core.kinematics import MoveMap
+from pyrosetta.rosetta.core.pose import Pose
+
+from core.cli import (
+    add_constraint_control_flags,
+    add_constraint_scale_flags,
+    add_dump_all_flag,
+    add_execution_mode_flags,
+    add_export_flags,
+    add_input_pdb_flag,
+    add_io_directory_flags,
+    add_minimizer_flags,
+    add_mobility_flags,
+    add_output_flag,
+    add_output_format_flag,
+    add_pyrosetta_prep_flags,
+    add_quiet_flag,
+    add_reference_flag,
+    add_relax_scale_flag,
+    add_scorefunction_flag,
+    add_smallshear_flag,
+    exclude_structure_suffixes,
+    extract_prepare_kwargs,
+    is_cif_path,
+    normalize_prepare_kwargs,
+    parse_residue_labels,
+    resolve_input_files,
+    resolve_output_file,
+    run_batch_cli,
+    validate_relax_cli_args,
+)
+from core.constants import (
+    CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
+    CONSTRAINED_MINIMIZER_TOLERANCE,
+    CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
+    COORDINATE_CONSTRAINT_SCALE,
+    COORDINATE_CONSTRAINT_TOLERANCE,
+    INTERFACE_CONSTRAINT_SCALE,
+    INTERFACE_DISTANCE_TOLERANCE,
+    LIGAND_CONSTRAINT_SCALE,
+    POCKET_CONSTRAINT_SCALE,
+    RELAX_POSE_DEFAULT_SCALE,
+)
+from engine import (
+    BatchExporter,
+    ConstraintConfig,
+    RelaxConfig,
+    build_relax_export,
+    dump_prepared_pose,
+    emit_export,
+    format_elapsed,
+    run_constrained_relax,
+)
+from engine.prepare import (
+    PreparedPose,
+    prepare_pose,
+)
+
+__all__ = [
+    "define_protocol",
+    "run_protocol",
+]
+
+
+def define_protocol(
+    prepared: PreparedPose,
+    *,
+    relax_scale: int = RELAX_POSE_DEFAULT_SCALE,
+    torsion_max_iter: int = CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
+    cartesian_max_iter: int = CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
+    tolerance: float = CONSTRAINED_MINIMIZER_TOLERANCE,
+    scale_pocket: float | None = POCKET_CONSTRAINT_SCALE,
+    scale_ligand: float | None = LIGAND_CONSTRAINT_SCALE,
+    add_coordinate: bool = True,
+    coordinate_scale: float | None = COORDINATE_CONSTRAINT_SCALE,
+    coord_tolerance: float = COORDINATE_CONSTRAINT_TOLERANCE,
+    add_interface: bool = True,
+    interface_scale: float | None = INTERFACE_CONSTRAINT_SCALE,
+    interface_tolerance: float = INTERFACE_DISTANCE_TOLERANCE,
+    add_metal: bool = True,
+    add_basepair: bool = True,
+    mobile_residues: list[str] | None = None,
+    fixed_residues: list[str] | None = None,
+    resolved_mobile_residues: Iterable[int] | None = None,
+    shell_cutoff: float | None = None,
+    sidechain_only: bool = False,
+    backbone_only: bool = False,
+    scorefxn_name: str | None = None,
+    score_only: bool = False,
+    pack_only: bool = False,
+    min_only: bool = False,
+    torsion_only: bool = False,
+    cartesian_only: bool = False,
+    do_pack: bool | None = None,
+    do_torsion: bool | None = None,
+    do_cartesian: bool | None = None,
+    reference: str | None = None,
+    movemap_torsion: MoveMap | None = None,
+    movemap_cartesian: MoveMap | None = None,
+    repack_residues: Iterable[int] | None = None,
+    fixed_packer_residues: Iterable[int] | None = None,
+    interface_residues_dict: dict[str, dict] | None = None,
+    smallshear: float = 0.0,
+    smallshear_constant: bool = False,
+    record_history: bool = True,
+    dump_all_dir: str | None = None,
+    output_format: str = "auto",
+    verbose_constraints_once: bool = False,
+    verbose: bool = True,
+) -> Pose:
+    return run_constrained_relax(
+        prepared,
+        relax_scale=relax_scale,
+        torsion_max_iter=torsion_max_iter,
+        cartesian_max_iter=cartesian_max_iter,
+        tolerance=tolerance,
+        scale_pocket=scale_pocket,
+        scale_ligand=scale_ligand,
+        add_coordinate=add_coordinate,
+        coordinate_scale=coordinate_scale,
+        coord_tolerance=coord_tolerance,
+        add_interface=add_interface,
+        interface_scale=interface_scale,
+        interface_tolerance=interface_tolerance,
+        add_metal=add_metal,
+        add_basepair=add_basepair,
+        mobile_residues=mobile_residues,
+        fixed_residues=fixed_residues,
+        resolved_mobile_residues=resolved_mobile_residues,
+        shell_cutoff=shell_cutoff,
+        sidechain_only=sidechain_only,
+        backbone_only=backbone_only,
+        scorefxn_name=scorefxn_name,
+        score_only=score_only,
+        pack_only=pack_only,
+        min_only=min_only,
+        torsion_only=torsion_only,
+        cartesian_only=cartesian_only,
+        do_pack=do_pack,
+        do_torsion=do_torsion,
+        do_cartesian=do_cartesian,
+        reference=reference,
+        movemap_torsion=movemap_torsion,
+        movemap_cartesian=movemap_cartesian,
+        repack_residues=repack_residues,
+        fixed_packer_residues=fixed_packer_residues,
+        interface_residues_dict=interface_residues_dict,
+        smallshear=smallshear,
+        smallshear_constant=smallshear_constant,
+        record_history=record_history,
+        dump_all_dir=dump_all_dir,
+        output_format=output_format,
+        verbose_constraints_once=verbose_constraints_once,
+        verbose=verbose,
+    )
+
+
+def run_protocol(
+    input_pdb: str,
+    output_pdb: str | None = None,
+    *,
+    output_format: str = "auto",
+    dump_all: bool = False,
+    output_csv: str | None = None,
+    output_json: str | None = None,
+    prepare_kwargs: dict | None = None,
+    protocol_kwargs: dict | None = None,
+    _exporter: BatchExporter | None = None,
+) -> str | None:
+    """Execute defined protocol."""
+    t_start = time.perf_counter()
+    prep_kw = normalize_prepare_kwargs(prepare_kwargs)
+    prepared = prepare_pose(input_pdb, **prep_kw)
+    output_pdb_path = resolve_output_file(
+        prepared.input_pdb_path,
+        output_pdb,
+        None,
+        "_relaxed",
+        output_format=output_format,
+    )
+
+    proto_kw = dict(protocol_kwargs or {})
+    proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
+    proto_kw.setdefault("output_format", output_format)
+    want_export = (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    )
+    proto_kw.setdefault("record_history", want_export)
+    if dump_all and not proto_kw.get("score_only", False):
+        proto_kw.setdefault("dump_all_dir", os.path.dirname(os.path.abspath(output_pdb_path)))
+        if output_pdb is not None and proto_kw.get("output_format", "auto") == "auto":
+            proto_kw["output_format"] = "cif" if is_cif_path(output_pdb_path) else "pdb"
+    define_protocol(prepared, **proto_kw)
+    verbose = proto_kw["verbose"]
+    if proto_kw.get("score_only", False):
+        dumped_path = None
+        if verbose:
+            print(f"(Total elapsed time: {format_elapsed(time.perf_counter() - t_start)})")
+            print()
+    else:
+        dumped_path = dump_prepared_pose(
+            prepared,
+            output_pdb_path,
+            verbose=verbose,
+            start_time=t_start,
+        )
+
+    if output_csv is not None or output_json is not None or _exporter is not None:
+        csv_rows, json_obj = build_relax_export(
+            prepared,
+            output_pdb=dumped_path,
+            include_input=(_exporter is not None and _exporter.is_batch),
+        )
+        emit_export(
+            csv_rows,
+            json_obj,
+            output_csv=output_csv,
+            output_json=output_json,
+            exporter=_exporter,
+            verbose=verbose,
+        )
+
+    return dumped_path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Run 2Fast2Relax constrained 4+1 torsion + Cartesian relaxation in PyRosetta."
+    )
+    add_input_pdb_flag(parser)
+    add_output_flag(
+        parser, help_text="Output structure path (.pdb or .cif; default: <input>_relaxed.<ext>)"
+    )
+    add_output_format_flag(parser)
+    add_io_directory_flags(parser)
+    add_export_flags(parser)
+    add_dump_all_flag(
+        parser,
+        help_text=(
+            "Dump every relaxation cycle pose (<input>_cycleXX_relaxed.<ext>) "
+            "in the output/input structure directory"
+        ),
+    )
+
+    prep = add_pyrosetta_prep_flags(parser)
+    add_constraint_scale_flags(prep)
+    add_constraint_control_flags(prep)
+    add_quiet_flag(prep)
+
+    proto = parser.add_argument_group("Relaxation protocol")
+    add_relax_scale_flag(proto, default_scale=RELAX_POSE_DEFAULT_SCALE)
+    add_minimizer_flags(
+        proto,
+        torsion_default=CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
+        cart_default=CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
+        tolerance_default=CONSTRAINED_MINIMIZER_TOLERANCE,
+    )
+    add_reference_flag(proto)
+    add_mobility_flags(proto)
+    add_scorefunction_flag(proto)
+    add_execution_mode_flags(proto)
+    add_smallshear_flag(
+        proto,
+        help_text=(
+            "Apply DSSP-scaled Shear/Small backbone moves during fa_rep ramping; "
+            "pass optional multiplier (bare flag or 1 = 1x, "
+            "e.g. --smallshear 0.5 or --smallshear 2; default: 0 = off)"
+        ),
+    )
+
+    args = parser.parse_args()
+    input_files = resolve_input_files(
+        args.input_pdb,
+        args.input_directory,
+        exclude_suffixes=exclude_structure_suffixes("_relaxed"),
+    )
+    if len(input_files) > 1 and args.output is not None:
+        raise ValueError(
+            "Cannot specify --output with multiple input files; use --output-directory instead."
+        )
+    validate_relax_cli_args(args)
+
+    prepare_kwargs = extract_prepare_kwargs(args)
+    constraint_cfg = ConstraintConfig.from_args(args)
+    relax_cfg = RelaxConfig.from_args(args)
+    mobile_residues = parse_residue_labels(args.mobile_residues)
+    fixed_residues = parse_residue_labels(args.fixed_residues)
+
+    protocol_kwargs = {
+        **constraint_cfg.as_kwargs(),
+        **relax_cfg.as_kwargs(),
+        "mobile_residues": mobile_residues,
+        "fixed_residues": fixed_residues,
+        "shell_cutoff": args.shell_cutoff,
+        "scorefxn_name": args.scorefunction,
+        "smallshear": args.smallshear,
+        "smallshear_constant": args.smallshear_constant,
+        "verbose": not args.quiet,
+    }
+
+    def _run_one(in_path: str, prep_kw: dict, exporter: BatchExporter) -> None:
+        out_path = resolve_output_file(
+            in_path,
+            args.output,
+            args.output_directory,
+            "_relaxed",
+            output_format=args.output_format,
+        )
+        run_protocol(
+            input_pdb=in_path,
+            output_pdb=out_path,
+            output_format=args.output_format,
+            dump_all=args.dump_all,
+            prepare_kwargs=prep_kw,
+            protocol_kwargs=protocol_kwargs,
+            _exporter=exporter,
+        )
+
+    run_batch_cli(input_files, prepare_kwargs, args, _run_one)
+
+
+if __name__ == "__main__":
+    main()
