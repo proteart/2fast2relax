@@ -432,7 +432,7 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 2fast2relax/
 ├── core/                 # Shared constants and CLI flag/batch helpers (cli.py, constants.py)
 ├── prep/                 # OpenMM / PDBFixer / RDKit prep stack (params.py, reformat.py, solvate.py)
-├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)                           
+├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
 ├── protocols/            # 8 importable CLI protocol & utility modules
 │   ├── cyzpatch.py
 │   ├── dissociate.py
