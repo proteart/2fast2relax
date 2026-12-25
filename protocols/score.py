@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import time
 
 from pyrosetta.rosetta.core.scoring import ScoreFunctionFactory
@@ -20,6 +21,11 @@ from core.cli import (
     run_batch_cli,
     validate_relax_cli_args,
 )
+from core.console import (
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
+)
 from core.constants import (
     DDG_LOCAL_SHELL_CUTOFF,
     DDG_MIN_ABS_THRESHOLD,
@@ -35,6 +41,7 @@ from engine import (
     emit_export,
     extract_subpose_by_chains,
     format_elapsed,
+    format_prep_summary_lines,
     print_interface_comparison,
     print_per_residue_energy_report,
     print_pose_ddg_report,
@@ -67,6 +74,7 @@ def define_protocol(
     top_n: int = 25,
     shell_cutoff: float = DDG_LOCAL_SHELL_CUTOFF,
     min_abs_ddg: float = DDG_MIN_ABS_THRESHOLD,
+    detailed: bool = False,
     verbose: bool = True,
 ) -> dict:
     """Score a single dry/hydrated pose, or compute whole-pose and per-residue ΔΔG (Mut - WT)."""
@@ -83,6 +91,16 @@ def define_protocol(
         )
 
     if prepared_mut is None:
+        if verbose:
+            iface_label = f"{''.join(resolved_a)} vs {''.join(resolved_b)}" if do_iface else None
+            print_kv_block(
+                [
+                    ("Input", os.path.basename(prepared_wt.input_pdb_path)),
+                    *format_prep_summary_lines(prepared_wt.prep_summary),
+                    ("Scorefxn", eff_scorefxn_name),
+                    ("Interface", iface_label),
+                ]
+            )
         total_score, dry_pose, sfxn_clean = score_pose_dry(
             prepared_wt.pose,
             scorefxn_name=eff_scorefxn_name,
@@ -92,7 +110,7 @@ def define_protocol(
             prepared_wt.pose,
             initial=None,
             terms=None,
-            leading_blank=False,
+            leading_blank=verbose,
             scorefxn_name=eff_scorefxn_name,
             include_waters=include_waters,
             verbose=verbose,
@@ -130,6 +148,14 @@ def define_protocol(
         }
 
     # --ddg comparison mode (Mut - WT)
+    if verbose:
+        print_kv_block(
+            [
+                *format_prep_summary_lines(prepared_wt.prep_summary, label_prefix="WT"),
+                *format_prep_summary_lines(prepared_mut.prep_summary, label_prefix="Mutant"),
+                ("Scorefxn", eff_scorefxn_name),
+            ]
+        )
     ddg_result = compute_pose_ddg(
         prepared_wt.pose,
         prepared_mut.pose,
@@ -196,7 +222,12 @@ def run_protocol(
     prep_kw = normalize_prepare_kwargs(prepare_kwargs)
     proto_kw = dict(protocol_kwargs or {})
     proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
-    verbose = proto_kw["verbose"]
+    detailed = bool(proto_kw.setdefault("detailed", prep_kw.get("detailed", False)))
+    verbose = bool(proto_kw["verbose"])
+    is_batch = _exporter is not None and _exporter.is_batch
+
+    if verbose and not is_batch:
+        print_protocol_banner("SCORE")
 
     pdb_paths = [input_pdb] + ([mut_pdb] if mut_pdb is not None else [])
     if prep_kw.get("init_rosetta", True):
@@ -207,6 +238,7 @@ def run_protocol(
             seed=prep_kw.get("seed"),
             extra_flags=prep_kw.get("extra_flags", ""),
             verbose=verbose,
+            detailed=detailed,
         )
 
     load_kw = {
@@ -226,15 +258,16 @@ def run_protocol(
         **proto_kw,
     )
 
+    export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:
         csv_rows, json_obj = build_score_export(
             result,
             input_pdb=prepared_wt.input_pdb_path,
             mut_pdb=prepared_mut.input_pdb_path if prepared_mut is not None else None,
             show_per_residue=bool(proto_kw.get("show_per_residue", False)),
-            include_input=(_exporter is not None and _exporter.is_batch),
+            include_input=is_batch,
         )
-        emit_export(
+        export_summary = emit_export(
             csv_rows,
             json_obj,
             output_csv=output_csv,
@@ -244,8 +277,13 @@ def run_protocol(
         )
 
     if verbose:
-        print(f"(Total elapsed time: {format_elapsed(time.perf_counter() - t_start)})")
-        print()
+        print_section("OUTPUT")
+        print_kv_block(
+            [
+                ("Export", export_summary),
+                ("Elapsed", format_elapsed(time.perf_counter() - t_start)),
+            ]
+        )
     return result
 
 
@@ -337,6 +375,7 @@ def main() -> None:
         "top_n": args.top,
         "shell_cutoff": args.shell_cutoff,
         "min_abs_ddg": args.min_ddg,
+        "detailed": bool(args.verbose),
         "verbose": not args.quiet,
     }
 
@@ -353,6 +392,7 @@ def main() -> None:
             protocol_kwargs=protocol_kwargs,
             _exporter=exporter,
         ),
+        protocol_name="SCORE",
     )
 
 

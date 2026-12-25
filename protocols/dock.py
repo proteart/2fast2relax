@@ -44,6 +44,12 @@ from core.cli import (
     validate_relax_cli_args,
     validate_relax_scale,
 )
+from core.console import (
+    StreamTable,
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
+)
 from core.constants import (
     CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
     CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
@@ -84,6 +90,8 @@ from engine import (
     emit_export,
     extract_subpose_by_chains,
     format_elapsed,
+    format_prep_summary_lines,
+    format_rmsd_summary_lines,
     get_jump_map,
     get_residue_sets,
     get_residues_by_chain,
@@ -146,8 +154,10 @@ def _build_tether_dock_runner(
     base_scorefxn_torsion: ScoreFunction,
     base_scorefxn_cartesian: ScoreFunction,
     verbose: bool,
-) -> tuple[bool, float, set[int], MoveMap | None, Callable[[Pose, int], None]]:
+    detailed: bool = False,
+) -> tuple[bool, float, set[int], MoveMap | None, Callable[[Pose, int], None], dict[str, str]]:
     """Prepare MoveMaps, constraints, and two-stage clone runner for --tether docking mode."""
+    show_detail = bool(verbose and detailed)
     sidechain_only = relax_cfg.sidechain_only
     backbone_only = relax_cfg.backbone_only
     score_only = relax_cfg.score_only
@@ -203,13 +213,18 @@ def _build_tether_dock_runner(
         )
 
     patch_com, patch_normal = compute_patch_normal_frame(pose, hotspot_indices, group_a, group_b)
-    if verbose:
-        print(
-            f"Hotspot patch ({len(hotspot_indices)} residues): "
-            f"COM=({patch_com[0]:.2f}, {patch_com[1]:.2f}, {patch_com[2]:.2f}), "
-            f"normal=({patch_normal[0]:.3f}, {patch_normal[1]:.3f}, {patch_normal[2]:.3f})"
-        )
-        print()
+    tether_info = {
+        "patch": (
+            f"{len(hotspot_indices)} hotspot res | "
+            f"COM=({patch_com[0]:.2f}, {patch_com[1]:.2f}, {patch_com[2]:.2f}) | "
+            f"n=({patch_normal[0]:.3f}, {patch_normal[1]:.3f}, {patch_normal[2]:.3f})"
+        ),
+        "tether": (
+            f"offset={'auto' if tether_offset is None else f'{tether_offset:g} Å'} | "
+            f"stddev={eff_tether_stddev:g} Å"
+            + (" | stage2 mobile jump" if stage2_mobile_jump else "")
+        ),
+    }
 
     hotspot_shell_a = (
         get_residues_within_cutoff(
@@ -324,12 +339,13 @@ def _build_tether_dock_runner(
         "interface_residues_dict": separated_interface_dict,
         "smallshear": 0.0,
         "record_history": False,
+        "detailed": detailed,
         "verbose": False,
     }
 
     def _run_clone(pose_dock: Pose, clone: int) -> None:
         # Stage 1: Rigid-body docking guided onto hotspot patch normal (4+1 schedule)
-        if verbose:
+        if show_detail:
             print("Stage 1: Rigid-body docking...")
             print()
 
@@ -345,13 +361,13 @@ def _build_tether_dock_runner(
             movemap_torsion=mm_stage1_torsion,
             movemap_cartesian=mm_stage1_cartesian,
             repack_residues_fn=_stage1_repack,
-            verbose_constraints_once=(verbose and clone == 0),
+            verbose_constraints_once=(show_detail and clone == 0),
             **tether_relax_shared,
         )
 
         # Stage 2: Partner B backbone & interface polishing
         # (4+1 schedule, anchored to Stage 1 pose)
-        if verbose:
+        if show_detail:
             print()
             print("Stage 2: Backbone refinement...")
             print()
@@ -363,11 +379,11 @@ def _build_tether_dock_runner(
             movemap_torsion=mm_stage2_torsion,
             movemap_cartesian=mm_stage2_cartesian,
             repack_residues_fn=_stage2_repack,
-            verbose_constraints_once=(verbose and clone == 0),
+            verbose_constraints_once=(show_detail and clone == 0),
             **tether_relax_shared,
         )
 
-    return True, smallshear_mult, smallshear_residues, movemap_smallshear, _run_clone
+    return True, smallshear_mult, smallshear_residues, movemap_smallshear, _run_clone, tether_info
 
 
 def _build_interface_dock_runner(
@@ -390,8 +406,10 @@ def _build_interface_dock_runner(
     base_scorefxn_torsion: ScoreFunction,
     base_scorefxn_cartesian: ScoreFunction,
     verbose: bool,
-) -> tuple[bool, float, set[int], MoveMap | None, Callable[[Pose, int], None]]:
+    detailed: bool = False,
+) -> tuple[bool, float, set[int], MoveMap | None, Callable[[Pose, int], None], int]:
     """Prepare MoveMaps and clone runner for default bilateral interface optimization mode."""
+    show_detail = bool(verbose and detailed)
     sidechain_only = relax_cfg.sidechain_only
     backbone_only = relax_cfg.backbone_only
     score_only = relax_cfg.score_only
@@ -434,7 +452,8 @@ def _build_interface_dock_runner(
         "base_scorefxn_torsion": base_scorefxn_torsion,
         "base_scorefxn_cartesian": base_scorefxn_cartesian,
         "chromophore_res_indices": chromophore_residues,
-        "verbose_constraints_once": verbose,
+        "verbose_constraints_once": show_detail,
+        "detailed": detailed,
         "verbose": False,
     }
 
@@ -479,6 +498,7 @@ def _build_interface_dock_runner(
         setup["smallshear_residues"],
         setup["movemap_smallshear"],
         _run_clone,
+        len(interface_residues),
     )
 
 
@@ -529,6 +549,7 @@ def define_protocol(
     reference: str | None = None,
     top_n: int = 50,
     seed: int | None = None,
+    detailed: bool = False,
     verbose: bool = True,
 ) -> dict:
     """
@@ -586,10 +607,17 @@ def define_protocol(
 
     eff_trans_jitter = float(translation_jitter) * j_scale
     eff_rot_jitter = float(rotation_jitter) * j_scale
+    show_detail = bool(verbose and detailed)
+    show_stream = bool(verbose and not detailed)
 
     interface_name = f"{''.join(group_a)}-{''.join(group_b)}"
     _, jump_a_id, jump_b_id = build_interface_fold_tree(
-        pose, prepared.virtual_root, group_a, group_b, verbose=verbose
+        pose,
+        prepared.virtual_root,
+        group_a,
+        group_b,
+        verbose=verbose,
+        detailed=detailed,
     )
     prepared.initial = pose.clone()
 
@@ -604,7 +632,7 @@ def define_protocol(
         leading_blank=False,
         scorefxn_name=eff_scorefxn_name,
         include_waters=prepared.score_waters,
-        verbose=verbose,
+        verbose=show_detail,
     )
 
     scorefxn_clean = ScoreFunctionFactory.create_score_function(eff_scorefxn_name)
@@ -639,6 +667,8 @@ def define_protocol(
         reference=reference,
     )
 
+    tether_info: dict[str, str] | None = None
+    n_iface: int | None = None
     if tether_residues:
         (
             jump_b_mobile,
@@ -646,6 +676,7 @@ def define_protocol(
             smallshear_residues,
             movemap_smallshear,
             run_dock_clone,
+            tether_info,
         ) = _build_tether_dock_runner(
             prepared,
             pose,
@@ -668,6 +699,7 @@ def define_protocol(
             base_scorefxn_torsion=base_scorefxn_torsion,
             base_scorefxn_cartesian=base_scorefxn_cartesian,
             verbose=verbose,
+            detailed=detailed,
         )
     else:
         (
@@ -676,6 +708,7 @@ def define_protocol(
             smallshear_residues,
             movemap_smallshear,
             run_dock_clone,
+            n_iface,
         ) = _build_interface_dock_runner(
             prepared,
             pose,
@@ -695,7 +728,33 @@ def define_protocol(
             base_scorefxn_torsion=base_scorefxn_torsion,
             base_scorefxn_cartesian=base_scorefxn_cartesian,
             verbose=verbose,
+            detailed=detailed,
         )
+
+    if verbose:
+        iface_desc = (
+            f"{''.join(group_a)} vs {''.join(group_b)} "
+            f"({n_iface} res, cutoff={interface_cutoff:g} Å)"
+            if n_iface is not None
+            else f"{''.join(group_a)} vs {''.join(group_b)} (cutoff={interface_cutoff:g} Å)"
+        )
+        setup_rows: list[tuple[str, str | None]] = [
+            ("Input", os.path.basename(prepared.input_pdb_path)),
+            *format_prep_summary_lines(prepared.prep_summary),
+            ("Interface", iface_desc),
+            ("Mode", "tethered 2-stage" if is_tether_mode else "bilateral"),
+        ]
+        if tether_info is not None:
+            setup_rows.append(("Patch", tether_info["patch"]))
+            setup_rows.append(("Tether", tether_info["tether"]))
+        setup_rows.append(
+            (
+                "Schedule",
+                f"{num_clones} clones | jitter={eff_trans_jitter:g} Å / {eff_rot_jitter:g}° "
+                f"| scale={relax_scale} | {eff_scorefxn_name}",
+            )
+        )
+        print_kv_block(setup_rows)
 
     combined_chains = list(group_a) + list(group_b)
     initial_subpose = extract_subpose_by_chains(
@@ -708,10 +767,18 @@ def define_protocol(
     get_secondary_structure(pose)
     dock_entries: list[dict] = []
 
+    stream_table: StreamTable | None = None
+    if show_stream:
+        stream_table = StreamTable(
+            ("Clone", "i_e", "s_c", "dSASA", "nres", "hb_bb", "fa_rep", "RMSD"),
+            (5, 7, 5, 7, 4, 6, 7, 6),
+            (">", ">", ">", ">", ">", ">", ">", ">"),
+        )
+        stream_table.print_header(leading_blank=True)
+
     for clone in range(num_clones):
-        if verbose:
-            print(f"=== POSE DOCKING : CLONE {clone + 1}/{num_clones} ===")
-            print()
+        if show_detail:
+            print_section(f"POSE DOCKING : CLONE {clone + 1}/{num_clones}")
 
         pose_dock = pose.clone()
         pose_dock.remove_constraints()
@@ -733,7 +800,7 @@ def define_protocol(
                 smallshear_residues,
                 smallshear_mult,
                 trailing_blank=True,
-                verbose=verbose,
+                verbose=show_detail,
             )
 
             run_dock_clone(pose_dock, clone)
@@ -751,18 +818,32 @@ def define_protocol(
         )
         dock_entries.append({"clone": clone + 1, "pose": pose_dock, **metrics})
 
-        if verbose:
-            print()
-            print(f"Clone {clone + 1} interface metrics:")
-            print()
-            print(f"> i_e    = {metrics['interface_energy']:.2f} REU")
-            print(f"> s_c    = {metrics['sc']:.3f}")
-            print(f"> dSASA  = {metrics['dSASA']:.1f} Å²")
-            print(f"> nres   = {metrics['nres_int']}")
-            print(f"> hb_bb  = {metrics['hbond_bb']:.2f}")
-            print(f"> fa_rep = {metrics['fa_rep']:.2f}")
-            print(f"> rmsd   = {metrics['rmsd']:.2f} Å")
-            print()
+        if stream_table is not None:
+            stream_table.print_row(
+                [
+                    str(clone + 1),
+                    f"{metrics['interface_energy']:.2f}",
+                    f"{metrics['sc']:.3f}",
+                    f"{metrics['dSASA']:.1f}",
+                    str(metrics["nres_int"]),
+                    f"{metrics['hbond_bb']:.2f}",
+                    f"{metrics['fa_rep']:.2f}",
+                    f"{metrics['rmsd']:.2f}",
+                ]
+            )
+        elif show_detail:
+            print_kv_block(
+                [
+                    ("i_e", f"{metrics['interface_energy']:.2f} REU"),
+                    ("s_c", f"{metrics['sc']:.3f}"),
+                    ("dSASA", f"{metrics['dSASA']:.1f} Å²"),
+                    ("nres", f"{metrics['nres_int']}"),
+                    ("hb_bb", f"{metrics['hbond_bb']:.2f}"),
+                    ("fa_rep", f"{metrics['fa_rep']:.2f}"),
+                    ("rmsd", f"{metrics['rmsd']:.2f} Å"),
+                ],
+                leading_blank=True,
+            )
 
     if is_tether_mode:
         ranked = rank_dock_poses(
@@ -783,17 +864,6 @@ def define_protocol(
 
     if verbose:
         print_dock_summary_report(interface_name, ranked, top_n=top_n)
-        if not score_only:
-            score_and_report_dry(
-                prepared.pose,
-                prepared.initial,
-                terms=None,
-                leading_blank=False,
-                scorefxn_name=eff_scorefxn_name,
-                include_waters=prepared.score_waters,
-                verbose=True,
-                header=f"Clone #{best['clone']} score decomposition (weighted REU):",
-            )
 
     return {
         "best_pose": prepared.pose,
@@ -819,6 +889,16 @@ def run_protocol(
     """Execute docking protocol and dump the highest-ranked clone."""
     t_start = time.perf_counter()
     prep_kw = normalize_prepare_kwargs(prepare_kwargs)
+    proto_kw = dict(protocol_kwargs or {})
+    proto_kw.setdefault("seed", prep_kw.get("seed"))
+    proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
+    detailed = bool(proto_kw.setdefault("detailed", prep_kw.get("detailed", False)))
+    verbose = bool(proto_kw["verbose"])
+    is_batch = _exporter is not None and _exporter.is_batch
+
+    if verbose and not is_batch:
+        print_protocol_banner("DOCK")
+
     prepared = prepare_pose(input_pdb, **prep_kw)
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
@@ -830,23 +910,18 @@ def run_protocol(
         output_format=output_format,
     )
 
-    proto_kw = dict(protocol_kwargs or {})
-    proto_kw.setdefault("seed", prep_kw.get("seed"))
-    proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
+    score_only = bool(proto_kw.get("score_only", False))
     dock_result = define_protocol(prepared, group_a=group_a, group_b=group_b, **proto_kw)
 
-    verbose = proto_kw.get("verbose", prep_kw.get("verbose", True))
-    if proto_kw.get("score_only", False):
+    dumped_clones_msg: str | None = None
+    if score_only:
         dumped_path = None
-        if verbose:
-            print(f"(Total elapsed time: {format_elapsed(time.perf_counter() - t_start)})")
-            print()
     else:
         dumped_path = dump_prepared_pose(
             prepared,
             output_pdb_path,
-            verbose=verbose,
-            start_time=None if dump_all else t_start,
+            verbose=False,
+            start_time=None,
         )
         if dump_all:
             dump_dir = os.path.dirname(os.path.abspath(output_pdb_path))
@@ -865,20 +940,17 @@ def run_protocol(
                     f"{base_stem}_rank{rank:0{r_w}d}_clone{entry['clone']:0{c_w}d}_docked{out_ext}",
                 )
                 dump_prepared_pose(prepared, clone_pdb, pose=entry["pose"], verbose=False)
-            if verbose:
-                print(f"Dumped all {len(ranked)} ranked clone pose(s) to {dump_dir}")
-                print()
-                print(f"(Total elapsed time: {format_elapsed(time.perf_counter() - t_start)})")
-                print()
+            dumped_clones_msg = f"{len(ranked)} ranked clone pose(s) -> {dump_dir}"
 
+    export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:
         csv_rows, json_obj = build_dock_export(
             dock_result,
             input_pdb=prepared.input_pdb_path,
             output_pdb=dumped_path,
-            include_input=(_exporter is not None and _exporter.is_batch),
+            include_input=is_batch,
         )
-        emit_export(
+        export_summary = emit_export(
             csv_rows,
             json_obj,
             output_csv=output_csv,
@@ -886,6 +958,36 @@ def run_protocol(
             exporter=_exporter,
             verbose=verbose,
         )
+
+    if verbose:
+        ranked = dock_result["ranked_poses"]
+        rows: list[tuple[str, str | None]] = []
+        if ranked:
+            best = ranked[0]
+            eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
+            winner_score, _, _, rmsd_map = score_and_report_dry(
+                prepared.pose,
+                prepared.initial,
+                terms=None,
+                leading_blank=True,
+                scorefxn_name=eff_sfxn,
+                include_waters=prepared.score_waters,
+                verbose=detailed,
+                header=f"Clone #{best['clone']} score decomposition (weighted REU):",
+                return_breakdown=True,
+            )
+            rows.append(("Score", f"{winner_score:.3f} REU ({eff_sfxn})"))
+            if rmsd_map:
+                rows.extend(format_rmsd_summary_lines(rmsd_map))
+            footer_title = f"WINNER (#{best['clone']}) & OUTPUT"
+        else:
+            footer_title = "OUTPUT"
+        rows.append(("Output", dumped_path))
+        rows.append(("Dumped", dumped_clones_msg))
+        rows.append(("Export", export_summary))
+        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
+        print_section(footer_title)
+        print_kv_block(rows)
 
     return dumped_path
 
@@ -1019,6 +1121,7 @@ def main() -> None:
         "full_relax": args.full_relax,
         "top_n": args.top,
         "seed": args.seed,
+        "detailed": bool(args.verbose),
         "verbose": not args.quiet,
     }
 
@@ -1038,7 +1141,7 @@ def main() -> None:
             _exporter=exporter,
         )
 
-    run_batch_cli(input_files, prepare_kwargs, args, _run_one)
+    run_batch_cli(input_files, prepare_kwargs, args, _run_one, protocol_name="DOCK")
 
 
 if __name__ == "__main__":

@@ -36,6 +36,11 @@ from core.cli import (
     run_batch_cli,
     validate_relax_cli_args,
 )
+from core.console import (
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
+)
 from core.constants import (
     CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
     CONSTRAINED_MINIMIZER_TOLERANCE,
@@ -56,6 +61,9 @@ from engine import (
     dump_prepared_pose,
     emit_export,
     format_elapsed,
+    format_prep_summary_lines,
+    format_rmsd_summary_lines,
+    resolve_relax_schedule,
     run_constrained_relax,
 )
 from engine.prepare import (
@@ -113,6 +121,7 @@ def define_protocol(
     dump_all_dir: str | None = None,
     output_format: str = "auto",
     verbose_constraints_once: bool = False,
+    detailed: bool = False,
     verbose: bool = True,
 ) -> Pose:
     return run_constrained_relax(
@@ -158,6 +167,7 @@ def define_protocol(
         dump_all_dir=dump_all_dir,
         output_format=output_format,
         verbose_constraints_once=verbose_constraints_once,
+        detailed=detailed,
         verbose=verbose,
     )
 
@@ -177,6 +187,22 @@ def run_protocol(
     """Execute defined protocol."""
     t_start = time.perf_counter()
     prep_kw = normalize_prepare_kwargs(prepare_kwargs)
+    proto_kw = dict(protocol_kwargs or {})
+    proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
+    proto_kw.setdefault("detailed", prep_kw.get("detailed", False))
+    proto_kw.setdefault("output_format", output_format)
+    verbose = bool(proto_kw["verbose"])
+    is_batch = _exporter is not None and _exporter.is_batch
+    want_export = (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    )
+    proto_kw.setdefault("record_history", bool(verbose or want_export))
+
+    if verbose and not is_batch:
+        print_protocol_banner("RELAX")
+
     prepared = prepare_pose(input_pdb, **prep_kw)
     output_pdb_path = resolve_output_file(
         prepared.input_pdb_path,
@@ -186,41 +212,51 @@ def run_protocol(
         output_format=output_format,
     )
 
-    proto_kw = dict(protocol_kwargs or {})
-    proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
-    proto_kw.setdefault("output_format", output_format)
-    want_export = (
-        output_csv is not None
-        or output_json is not None
-        or (_exporter is not None and _exporter.enabled)
-    )
-    proto_kw.setdefault("record_history", want_export)
-    if dump_all and not proto_kw.get("score_only", False):
-        proto_kw.setdefault("dump_all_dir", os.path.dirname(os.path.abspath(output_pdb_path)))
+    score_only = bool(proto_kw.get("score_only", False))
+    dump_all_dir = None
+    if dump_all and not score_only:
+        dump_all_dir = proto_kw.setdefault(
+            "dump_all_dir", os.path.dirname(os.path.abspath(output_pdb_path))
+        )
         if output_pdb is not None and proto_kw.get("output_format", "auto") == "auto":
             proto_kw["output_format"] = "cif" if is_cif_path(output_pdb_path) else "pdb"
+
+    r_scale = proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
+    total_cycles, ramp_cycles, plateau_cycles = resolve_relax_schedule(r_scale)
+    eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
+    if verbose:
+        print_kv_block(
+            [
+                ("Input", os.path.basename(prepared.input_pdb_path)),
+                *format_prep_summary_lines(prepared.prep_summary),
+                (
+                    "Schedule",
+                    f"{total_cycles} cycles ({ramp_cycles}+{plateau_cycles}, "
+                    f"scale={r_scale}) | {eff_sfxn}",
+                ),
+            ]
+        )
+
     define_protocol(prepared, **proto_kw)
-    verbose = proto_kw["verbose"]
-    if proto_kw.get("score_only", False):
+
+    if score_only:
         dumped_path = None
-        if verbose:
-            print(f"(Total elapsed time: {format_elapsed(time.perf_counter() - t_start)})")
-            print()
     else:
         dumped_path = dump_prepared_pose(
             prepared,
             output_pdb_path,
-            verbose=verbose,
-            start_time=t_start,
+            verbose=False,
+            start_time=None,
         )
 
+    export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:
         csv_rows, json_obj = build_relax_export(
             prepared,
             output_pdb=dumped_path,
-            include_input=(_exporter is not None and _exporter.is_batch),
+            include_input=is_batch,
         )
-        emit_export(
+        export_summary = emit_export(
             csv_rows,
             json_obj,
             output_csv=output_csv,
@@ -228,6 +264,29 @@ def run_protocol(
             exporter=_exporter,
             verbose=verbose,
         )
+
+    if verbose:
+        history = prepared.relax_history
+        rows: list[tuple[str, str | None]] = []
+        if len(history) >= 2:
+            init_s = float(history[0]["total_score"])
+            final_s = float(history[-1]["total_score"])
+            rows.append(("Score", f"{init_s:.3f} -> {final_s:.3f} REU (Δ {final_s - init_s:+.3f})"))
+            last_rmsd = history[-1].get("rmsd") or {}
+            if last_rmsd:
+                rows.extend(format_rmsd_summary_lines(last_rmsd))
+        elif len(history) == 1:
+            init_s = float(history[0]["total_score"])
+            rows.append(("Score", f"{init_s:.3f} REU"))
+
+        num_dumped_cycles = max(0, len(history) - 1) if len(history) >= 2 else total_cycles
+        rows.append(("Output", dumped_path))
+        if dump_all_dir is not None and not score_only:
+            rows.append(("Dumped", f"{num_dumped_cycles} cycle poses -> {dump_all_dir}"))
+        rows.append(("Export", export_summary))
+        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
+        print_section("FINAL SUMMARY")
+        print_kv_block(rows)
 
     return dumped_path
 
@@ -304,6 +363,7 @@ def main() -> None:
         "scorefxn_name": args.scorefunction,
         "smallshear": args.smallshear,
         "smallshear_constant": args.smallshear_constant,
+        "detailed": bool(args.verbose),
         "verbose": not args.quiet,
     }
 
@@ -325,7 +385,7 @@ def main() -> None:
             _exporter=exporter,
         )
 
-    run_batch_cli(input_files, prepare_kwargs, args, _run_one)
+    run_batch_cli(input_files, prepare_kwargs, args, _run_one, protocol_name="RELAX")
 
 
 if __name__ == "__main__":

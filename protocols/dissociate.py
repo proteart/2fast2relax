@@ -40,6 +40,12 @@ from core.cli import (
     validate_relax_cli_args,
     validate_relax_scale,
 )
+from core.console import (
+    StreamTable,
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
+)
 from core.constants import (
     CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
     CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
@@ -72,6 +78,7 @@ from engine import (
     dump_prepared_pose,
     emit_export,
     format_elapsed,
+    format_prep_summary_lines,
     get_residues_by_chain,
     get_secondary_structure,
     partition_interface_waters,
@@ -152,6 +159,7 @@ def define_protocol(
     seed: int | None = None,
     dump_all_dir: str | None = None,
     output_format: str = "auto",
+    detailed: bool = False,
     verbose: bool = True,
 ) -> dict:
     """Generate jittered bound clones and sample ΔG across separation distances per clone."""
@@ -202,8 +210,16 @@ def define_protocol(
     interface_name = f"{''.join(group_a)}-{''.join(group_b)}"
     interface_config = {interface_name: {"group_a": list(group_a), "group_b": list(group_b)}}
 
+    show_detail = bool(verbose and detailed)
+    show_stream = bool(verbose and not detailed)
+
     _, jump_a_id, jump_b_id = build_interface_fold_tree(
-        pose, prepared.virtual_root, group_a, group_b, verbose=verbose
+        pose,
+        prepared.virtual_root,
+        group_a,
+        group_b,
+        verbose=verbose,
+        detailed=detailed,
     )
     prepared.initial = pose.clone()
 
@@ -218,7 +234,7 @@ def define_protocol(
         leading_blank=False,
         scorefxn_name=eff_scorefxn_name,
         include_waters=prepared.score_waters,
-        verbose=verbose,
+        verbose=show_detail,
     )
 
     pairwise, interface_residues = collect_group_interface_residues(
@@ -232,6 +248,28 @@ def define_protocol(
     separated_interface_dict = build_separated_interface_dict(
         pose, prepared.chain_ids, group_a, group_b
     )
+
+    if verbose:
+        print_kv_block(
+            [
+                ("Input", os.path.basename(prepared.input_pdb_path)),
+                *format_prep_summary_lines(prepared.prep_summary),
+                (
+                    "Interface",
+                    f"{''.join(group_a)} vs {''.join(group_b)} "
+                    f"({len(interface_residues)} res, cutoff={interface_cutoff:g} Å)",
+                ),
+                (
+                    "Distances",
+                    f"{len(all_dists)} points (0..{all_dists[-1]:g} Å) | "
+                    f"ref={ref_distance:g} Å ({pull_mode})",
+                ),
+                (
+                    "Schedule",
+                    f"{num_clones} clones | jitter={eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+                ),
+            ]
+        )
 
     resolved_mobile = resolve_mobility_selection(
         pose,
@@ -290,6 +328,8 @@ def define_protocol(
         "do_torsion": eff_do_torsion,
         "do_cartesian": eff_do_cartesian,
         "reference": reference,
+        "verbose_constraints_once": False,
+        "detailed": detailed,
         "verbose": False,
     }
 
@@ -311,10 +351,18 @@ def define_protocol(
     if dump_all_dir is not None and not score_only:
         os.makedirs(dump_all_dir, exist_ok=True)
 
+    stream_table: StreamTable | None = None
+    if show_stream:
+        stream_table = StreamTable(
+            ("Clone", "BoundΔG", "MeanΔG", "EndΔG", "AUC"),
+            (5, 8, 8, 8, 9),
+            (">", ">", ">", ">", ">"),
+        )
+        stream_table.print_header(leading_blank=True)
+
     for clone in range(num_clones):
-        if verbose:
-            print(f"=== PER-DISTANCE DISSOCIATION ANALYSIS : CLONE {clone + 1}/{num_clones} ===")
-            print()
+        if show_detail:
+            print_section(f"PER-DISTANCE DISSOCIATION ANALYSIS : CLONE {clone + 1}/{num_clones}")
 
         pose_complexed = pose.clone()
         pose_complexed.remove_constraints()
@@ -336,10 +384,10 @@ def define_protocol(
                 smallshear_residues,
                 smallshear_mult,
                 trailing_blank=True,
-                verbose=verbose,
+                verbose=show_detail,
             )
 
-        if verbose:
+        if show_detail:
             print("Per-distance score difference (weighted REU):")
             print()
 
@@ -471,7 +519,7 @@ def define_protocol(
                 ref_score = float(ref_metrics["separated_score"])
                 curve[0.0] = float(ref_metrics["interface_ΔG"])
                 dg_w = max(len(f"{curve[0.0]:.2f}"), 7)
-                if verbose:
+                if show_detail:
                     print(f"d = {0.0:{dist_w}.{dist_prec}f} Å -> ΔG = {curve[0.0]:{dg_w}.2f}")
             else:
                 if prepared.score_waters:
@@ -491,11 +539,20 @@ def define_protocol(
                     )
                 dg = dist_score - ref_score
                 curve[dist] = dg
-                if verbose:
+                if show_detail:
                     print(f"d = {dist:{dist_w}.{dist_prec}f} Å -> ΔG = {dg:{dg_w}.2f}")
 
-        if verbose:
-            print()
+        if stream_table is not None:
+            _, single_summary = compute_dissociation_metrics([curve], all_dists)
+            stream_table.print_row(
+                [
+                    str(clone + 1),
+                    f"{curve[0.0]:.2f}",
+                    f"{single_summary['mean_gradient_dg_reu']:.2f}",
+                    f"{curve[all_dists[-1]]:.2f}",
+                    f"{single_summary['mean_auc_reu_ang']:.2f}",
+                ]
+            )
         clone_curves.append(curve)
 
     per_distance, summary = compute_dissociation_metrics(clone_curves, all_dists)
@@ -508,14 +565,12 @@ def define_protocol(
             summary,
             ref_distance=float(ref_distance),
         )
-        if dump_all_dir is not None and not score_only:
-            print(f"Dumped {dumped_count} bound/pull pose(s) to {dump_all_dir}")
-            print()
 
     return {
         "clone_curves": clone_curves,
         "per_distance": per_distance,
         "summary": summary,
+        "dumped_count": dumped_count,
     }
 
 
@@ -536,21 +591,30 @@ def run_protocol(
     """Execute defined protocol."""
     t_start = time.perf_counter()
     prep_kw = normalize_prepare_kwargs(prepare_kwargs)
-    prepared = prepare_pose(input_pdb, **prep_kw)
-    group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
-
     proto_kw = dict(protocol_kwargs or {})
     proto_kw.setdefault("seed", prep_kw.get("seed"))
     proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
+    proto_kw.setdefault("detailed", prep_kw.get("detailed", False))
     proto_kw.setdefault("output_format", output_format)
-    if dump_all and not proto_kw.get("score_only", False):
-        proto_kw.setdefault(
+    verbose = bool(proto_kw["verbose"])
+    is_batch = _exporter is not None and _exporter.is_batch
+
+    if verbose and not is_batch:
+        print_protocol_banner("DISSOCIATE")
+
+    prepared = prepare_pose(input_pdb, **prep_kw)
+    group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
+
+    score_only = bool(proto_kw.get("score_only", False))
+    dump_all_dir = None
+    if dump_all and not score_only:
+        dump_all_dir = proto_kw.setdefault(
             "dump_all_dir",
             resolve_dump_all_dir(prepared.input_pdb_path, out_dir),
         )
     result = define_protocol(prepared, group_a=group_a, group_b=group_b, **proto_kw)
 
-    verbose = proto_kw.get("verbose", prep_kw.get("verbose", True))
+    export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:
         csv_rows, json_obj = build_dissociate_export(
             result,
@@ -558,9 +622,9 @@ def run_protocol(
             group_a=group_a,
             group_b=group_b,
             ref_distance=float(proto_kw.get("ref_distance", INTERFACE_SEPARATION_DISTANCE)),
-            include_input=(_exporter is not None and _exporter.is_batch),
+            include_input=is_batch,
         )
-        emit_export(
+        export_summary = emit_export(
             csv_rows,
             json_obj,
             output_csv=output_csv,
@@ -570,8 +634,15 @@ def run_protocol(
         )
 
     if verbose:
-        print(f"(Total elapsed time: {format_elapsed(time.perf_counter() - t_start)})")
-        print()
+        rows: list[tuple[str, str | None]] = []
+        if dump_all_dir is not None and not score_only:
+            rows.append(
+                ("Dumped", f"{result['dumped_count']} bound/pull pose(s) -> {dump_all_dir}")
+            )
+        rows.append(("Export", export_summary))
+        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
+        print_section("OUTPUT")
+        print_kv_block(rows)
     return result
 
 
@@ -705,6 +776,7 @@ def main() -> None:
         "smallshear": args.smallshear,
         "full_relax": args.full_relax,
         "seed": args.seed,
+        "detailed": bool(args.verbose),
         "verbose": not args.quiet,
     }
 
@@ -723,6 +795,7 @@ def main() -> None:
             protocol_kwargs=protocol_kwargs,
             _exporter=exporter,
         ),
+        protocol_name="DISSOCIATE",
     )
 
 

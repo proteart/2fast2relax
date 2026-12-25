@@ -38,6 +38,12 @@ from core.cli import (
     validate_relax_scale,
     windows_to_wsl_path,
 )
+from core.console import (
+    StreamTable,
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
+)
 from core.constants import (
     CANONICAL_AA_ORDER,
     CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
@@ -67,7 +73,7 @@ from engine import (
     dump_prepared_pose,
     emit_export,
     format_elapsed,
-    format_sidechain_summary,
+    format_prep_summary_lines,
     get_mutation_wt_baseline,
     get_residue_sets,
     parse_aa_list,
@@ -145,6 +151,7 @@ def define_protocol(
     min_abs_ddg: float = DDG_MIN_ABS_THRESHOLD,
     force: bool = False,
     seed: int | None = None,
+    detailed: bool = False,
     verbose: bool = True,
 ) -> dict:
     """
@@ -345,6 +352,8 @@ def define_protocol(
         "scorefxn_name": eff_scorefxn_name,
         "base_scorefxn_torsion": base_scorefxn_torsion,
         "base_scorefxn_cartesian": base_scorefxn_cartesian,
+        "detailed": detailed,
+        "verbose": bool(verbose and detailed),
     }
     local_relax_kwargs = {
         **shared_relax_kwargs,
@@ -375,19 +384,51 @@ def define_protocol(
     results: list[dict] = []
     n_var = len(variants)
     is_single = n_var == 1
+    stream_mode = bool(verbose and not is_single and not detailed and not show_per_residue)
+
+    if verbose:
+        if full_relax:
+            mode_desc = "full relax"
+        elif local_relax:
+            mode_desc = f"local relax (<={shell_cutoff:g} Å)"
+        else:
+            mode_desc = "fixed-neighbor"
+        print_kv_block(
+            [
+                ("Input", os.path.basename(prepared.input_pdb_path)),
+                *format_prep_summary_lines(prepared.prep_summary),
+                ("Mode", mode_desc),
+                ("Variants", f"{n_var} variant(s)"),
+                ("Scorefxn", eff_scorefxn_name),
+            ]
+        )
+
+    stream_table: StreamTable | None = None
+    if stream_mode:
+        headers = ["#", "Variant", "Score", "ΔΔG", "Δshell", "Δfa_rep"]
+        widths = [3, 14, 8, 7, 7, 7]
+        aligns = [">", "<", ">", ">", ">", ">"]
+        if do_iface:
+            headers.extend(["Δi_e", "Δs_c", "ΔdSASA"])
+            widths.extend([6, 6, 7])
+            aligns.extend([">", ">", ">"])
+        headers.append("Sidechain")
+        widths.append(20)
+        aligns.append("<")
+        stream_table = StreamTable(headers, widths, aligns)
+        stream_table.print_header(leading_blank=True)
 
     for idx_v, (tag, mut_pairs) in enumerate(variants, start=1):
         mut_indices = [r for r, _ in mut_pairs]
 
-        if verbose:
+        if verbose and (detailed or show_per_residue):
             if full_relax:
                 mode_tag = "FULL RELAXATION"
             elif local_relax:
                 mode_tag = "LOCAL RELAXATION"
             else:
                 mode_tag = "MUTATE"
-            print(f"=== {mode_tag} : {tag} ({idx_v}/{n_var}) ===")
-            print()
+            print_section(f"{mode_tag} : {tag} ({idx_v}/{n_var})")
 
         if seed is not None:
             rosetta.numeric.random.rg().set_seed(int(seed))
@@ -485,40 +526,61 @@ def define_protocol(
         }
         results.append(entry)
 
-        if verbose:
-            print("Mutated sidechain geometry:")
-            print()
-            for line in format_sidechain_summary(sidechains):
-                print(line)
-            print()
-            if is_single or show_per_residue:
-                print_pose_ddg_report(
-                    ddg_res,
-                    show_per_residue=show_per_residue,
-                    top_n=top_n,
-                    min_abs_ddg=min_abs_ddg,
-                )
+        if stream_table is not None:
+            sc_parts = []
+            for s in sidechains:
+                chi_s = "/".join(f"{c:.0f}" for c in s["chis"]) if s["chis"] else "-"
+                sc_parts.append(f"{s['mut_aa1']}(chi={chi_s};c4={s['contacts_4A']})")
+            sc_summary = ", ".join(sc_parts)
+            row = [
+                str(idx_v),
+                tag,
+                f"{entry['mut_score']:.2f}",
+                f"{entry['ddg']:+.2f}",
+                f"{entry['shell_ddg']:+.2f}",
+                f"{entry['d_fa_rep']:+.2f}",
+            ]
+            if do_iface:
                 if iface_comp is not None:
-                    print_interface_comparison(
-                        f"{''.join(resolved_a)}-{''.join(resolved_b)}",
-                        iface_comp["wt"],
-                        iface_comp["mut"],
+                    row.extend(
+                        [
+                            f"{iface_comp['ddg_ie']:+.2f}",
+                            f"{iface_comp['d_sc']:+.3f}",
+                            f"{iface_comp['d_dsasa']:+.1f}",
+                        ]
                     )
-            else:
-                msg = (
-                    f"Score = {entry['mut_score']:.2f} REU | "
-                    f"ΔΔG = {entry['ddg']:+.2f} REU | "
-                    f"Δshell = {entry['shell_ddg']:+.2f} REU | "
-                    f"Δfa_rep = {entry['d_fa_rep']:+.2f}"
+                else:
+                    row.extend(["-", "-", "-"])
+            row.append(sc_summary)
+            stream_table.print_row(row)
+        elif verbose:
+            sc_rows = [
+                (
+                    sc["label"],
+                    (
+                        ", ".join(f"chi{i + 1}={val:.1f}°" for i, val in enumerate(sc["chis"]))
+                        if sc["chis"]
+                        else "no sidechain chi"
+                    )
+                    + f" | contacts (<=4 Å) = {sc['contacts_4A']}",
                 )
-                if iface_comp is not None:
-                    msg += (
-                        f" | Δi_e = {iface_comp['ddg_ie']:+.2f}"
-                        f" | Δs_c = {iface_comp['d_sc']:+.3f}"
-                        f" | ΔdSASA = {iface_comp['d_dsasa']:+.1f}"
-                    )
-                print(msg)
-                print()
+                for sc in sidechains
+            ]
+            if is_single and not detailed and not show_per_residue:
+                print_section(f"SIDECHAIN : {tag}")
+            print_kv_block(sc_rows)
+            print_pose_ddg_report(
+                ddg_res,
+                show_per_residue=show_per_residue,
+                top_n=top_n,
+                min_abs_ddg=min_abs_ddg,
+            )
+            if iface_comp is not None:
+                print_interface_comparison(
+                    f"{''.join(resolved_a)}-{''.join(resolved_b)}",
+                    iface_comp["wt"],
+                    iface_comp["mut"],
+                )
 
     if verbose and not is_single:
         print_mutation_ensemble_report(
@@ -552,11 +614,17 @@ def run_protocol(
     """Execute mutagenesis protocol and dump single mutant PDB or mutant ensemble folder."""
     t_start = time.perf_counter()
     prep_kw = normalize_prepare_kwargs(prepare_kwargs)
-    prepared = prepare_pose(input_pdb, **prep_kw)
-
     proto_kw = dict(protocol_kwargs or {})
     proto_kw.setdefault("seed", prep_kw.get("seed"))
     proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
+    proto_kw.setdefault("detailed", prep_kw.get("detailed", False))
+    verbose = bool(proto_kw["verbose"])
+    is_batch = _exporter is not None and _exporter.is_batch
+
+    if verbose and not is_batch:
+        print_protocol_banner("MUTATE")
+
+    prepared = prepare_pose(input_pdb, **prep_kw)
     result = define_protocol(
         prepared,
         group_a=group_a,
@@ -564,7 +632,6 @@ def run_protocol(
         **proto_kw,
     )
 
-    verbose = proto_kw.get("verbose", prep_kw.get("verbose", True))
     variants = result["variants"]
     raw_in = (
         prepared.input_pdb_path[:-3]
@@ -575,6 +642,7 @@ def run_protocol(
     base_stem = input_stem(prepared.input_pdb_path)
     out_ext = infer_output_ext(prepared.input_pdb_path, output_format)
     dumped_paths: list[str] = []
+    output_label: str | None = None
 
     if not no_dump:
         if len(variants) == 1:
@@ -586,8 +654,9 @@ def run_protocol(
                 f"_{v['tag']}{out_ext}",
                 output_format=output_format,
             )
-            dump_prepared_pose(prepared, out_pdb, pose=v["pose"], verbose=verbose)
+            dump_prepared_pose(prepared, out_pdb, pose=v["pose"], verbose=False, start_time=None)
             dumped_paths.append(out_pdb)
+            output_label = out_pdb
         else:
             if output_path is not None:
                 out_p = windows_to_wsl_path(output_path)
@@ -602,22 +671,23 @@ def run_protocol(
             os.makedirs(target_dir, exist_ok=True)
             for v in variants:
                 out_pdb = os.path.join(target_dir, f"{base_stem}_{v['tag']}{out_ext}")
-                dump_prepared_pose(prepared, out_pdb, pose=v["pose"], verbose=False)
+                dump_prepared_pose(
+                    prepared, out_pdb, pose=v["pose"], verbose=False, start_time=None
+                )
                 dumped_paths.append(out_pdb)
-            if verbose:
-                print(f"Dumped {len(dumped_paths)} mutant structure(s) to {target_dir}")
-                print()
+            output_label = f"{len(dumped_paths)} mutant structure(s) -> {target_dir}"
 
     result["dumped_paths"] = dumped_paths
 
+    export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:
         csv_rows, json_obj = build_mutate_export(
             result,
             input_pdb=prepared.input_pdb_path,
             show_per_residue=bool(proto_kw.get("show_per_residue", False)),
-            include_input=(_exporter is not None and _exporter.is_batch),
+            include_input=is_batch,
         )
-        emit_export(
+        export_summary = emit_export(
             csv_rows,
             json_obj,
             output_csv=output_csv,
@@ -627,8 +697,15 @@ def run_protocol(
         )
 
     if verbose:
-        print(f"(Total elapsed time: {format_elapsed(time.perf_counter() - t_start)})")
-        print()
+        rows: list[tuple[str, str | None]] = []
+        if len(variants) > 1:
+            best = result["best_variant"]
+            rows.append(("Best", f"{best['tag']} (ΔΔG {best['ddg']:+.2f} REU)"))
+        rows.append(("Output", output_label))
+        rows.append(("Export", export_summary))
+        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
+        print_section("OUTPUT")
+        print_kv_block(rows)
 
     return result
 
@@ -820,6 +897,7 @@ def main() -> None:
         "min_abs_ddg": args.min_ddg,
         "force": args.force,
         "seed": args.seed,
+        "detailed": bool(args.verbose),
         "verbose": not args.quiet,
     }
 
@@ -839,6 +917,7 @@ def main() -> None:
             protocol_kwargs=protocol_kwargs,
             _exporter=exporter,
         ),
+        protocol_name="MUTATE",
     )
 
 

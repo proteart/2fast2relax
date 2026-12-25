@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import time
 
 from core.cli import (
     add_input_pdb_flag,
@@ -9,13 +11,20 @@ from core.cli import (
     add_output_format_flag,
     add_ph_flag,
     add_seed_flag,
+    add_verbosity_flags,
     exclude_structure_suffixes,
+    format_elapsed,
     parse_keep_het,
     parse_ligand_params,
     parse_ligand_smiles,
     resolve_input_files,
     resolve_output_file,
     windows_to_wsl_path,
+)
+from core.console import (
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
 )
 from prep.params import (
     fetch_ccd_template_mol,
@@ -203,6 +212,7 @@ def main() -> None:
         action="store_true",
         help="Skip writing Rosetta .params files alongside the solvated PDB",
     )
+    add_verbosity_flags(parser)
     args = parser.parse_args()
 
     input_files = resolve_input_files(
@@ -230,8 +240,67 @@ def main() -> None:
     ligand_smiles = parse_ligand_smiles(args.ligand_smiles)
     ligand_params = parse_ligand_params(args.ligand_params)
     keep_het = parse_keep_het(args.keep_heterogens)
+    verbose = not args.quiet
+    detailed = bool(args.verbose)
+    is_batch = len(input_files) > 1
 
-    for in_path in input_files:
+    if is_batch:
+        t_batch = time.perf_counter()
+        if verbose:
+            print_protocol_banner("PROCESS", batch_count=len(input_files))
+        for idx, in_path in enumerate(input_files, start=1):
+            if verbose:
+                print_section(f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}")
+            out_path = resolve_output_file(
+                in_path,
+                args.output,
+                args.output_directory,
+                "_processed",
+                output_format=args.output_format,
+            )
+            solvate_fixed_pose(
+                input_pdb=in_path,
+                output_pdb=out_path,
+                padding_nm=args.padding,
+                shell_nm=args.solvent_shell,
+                ionic_strength_molar=args.ionic_strength,
+                equilibration_steps=args.steps,
+                timestep_fs=args.timestep_fs,
+                quench_iterations=args.quench_iter,
+                platform_name=args.platform,
+                strip_waters=not args.keep_waters,
+                add_h=not args.no_addh,
+                strip_heterogens=args.strip_heterogens,
+                strip_glycans=args.strip_glycans,
+                replace_nonstandard=not args.keep_nonstandard,
+                ligand_smiles=ligand_smiles,
+                ligand_params=ligand_params,
+                emit_params=not args.no_emit_params,
+                target_model=args.model,
+                strip_buffers=not args.keep_buffers,
+                keep_het=keep_het,
+                renumber_mode=args.renumber,
+                water_chain_override=args.water_chain,
+                max_loop_length=args.max_loop_length,
+                seed=args.seed,
+                structural_waters=args.structural_waters,
+                solvate=not args.no_solvation,
+                ph=args.ph,
+                output_format=args.output_format,
+                verbose=verbose,
+                detailed=detailed,
+                _in_batch=True,
+            )
+        if verbose:
+            print_section("BATCH SUMMARY")
+            print_kv_block(
+                [
+                    ("Completed", f"{len(input_files)}/{len(input_files)} structures"),
+                    ("Elapsed", format_elapsed(time.perf_counter() - t_batch)),
+                ]
+            )
+    else:
+        in_path = input_files[0]
         out_path = resolve_output_file(
             in_path,
             args.output,
@@ -268,6 +337,9 @@ def main() -> None:
             solvate=not args.no_solvation,
             ph=args.ph,
             output_format=args.output_format,
+            verbose=verbose,
+            detailed=detailed,
+            _in_batch=False,
         )
 
 

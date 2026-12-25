@@ -40,6 +40,12 @@ from core.cli import (
     validate_relax_cli_args,
     validate_relax_scale,
 )
+from core.console import (
+    StreamTable,
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
+)
 from core.constants import (
     CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
     CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
@@ -72,6 +78,7 @@ from engine import (
     dump_prepared_pose,
     emit_export,
     format_elapsed,
+    format_prep_summary_lines,
     get_secondary_structure,
     perturb_jump,
     print_interface_iteration_report,
@@ -145,6 +152,7 @@ def define_protocol(
     dump_all_dir: str | None = None,
     output_format: str = "auto",
     show_per_residue: bool = False,
+    detailed: bool = False,
     verbose: bool = True,
 ) -> list[dict[str, dict]]:
     """Multi-clone rigid-body perturbation, interface relaxation, and bound/unbound ΔG analysis."""
@@ -188,12 +196,16 @@ def define_protocol(
         interface_name: {"group_a": list(group_a), "group_b": list(group_b)},
     }
 
+    show_detail = bool(verbose and detailed)
+    show_stream = bool(verbose and not detailed)
+
     _, jump_a_id, jump_b_id = build_interface_fold_tree(
         pose,
         prepared.virtual_root,
         group_a,
         group_b,
         verbose=verbose,
+        detailed=detailed,
     )
     prepared.initial = pose.clone()
 
@@ -208,7 +220,7 @@ def define_protocol(
         leading_blank=False,
         scorefxn_name=eff_scorefxn_name,
         include_waters=prepared.score_waters,
-        verbose=verbose,
+        verbose=show_detail,
     )
 
     pairwise_interfaces, interface_residues = collect_group_interface_residues(
@@ -222,6 +234,24 @@ def define_protocol(
     separated_interface_dict = build_separated_interface_dict(
         pose, prepared.chain_ids, group_a, group_b
     )
+
+    if verbose:
+        print_kv_block(
+            [
+                ("Input", os.path.basename(prepared.input_pdb_path)),
+                *format_prep_summary_lines(prepared.prep_summary),
+                (
+                    "Interface",
+                    f"{''.join(group_a)} vs {''.join(group_b)} "
+                    f"({len(interface_residues)} res, cutoff={interface_cutoff:g} Å)",
+                ),
+                (
+                    "Schedule",
+                    f"{num_clones} clones | jitter={eff_trans_jitter:g} Å / "
+                    f"{eff_rot_jitter:g}° | sep={separation_distance:g} Å ({pull_mode})",
+                ),
+            ]
+        )
 
     resolved_mobile = resolve_mobility_selection(
         pose,
@@ -280,7 +310,8 @@ def define_protocol(
         "do_torsion": eff_do_torsion,
         "do_cartesian": eff_do_cartesian,
         "reference": reference,
-        "verbose_constraints_once": verbose,
+        "verbose_constraints_once": show_detail,
+        "detailed": detailed,
         "verbose": False,
     }
 
@@ -295,10 +326,18 @@ def define_protocol(
     if dump_all_dir is not None and not score_only:
         os.makedirs(dump_all_dir, exist_ok=True)
 
+    stream_table: StreamTable | None = None
+    if show_stream:
+        stream_table = StreamTable(
+            ("Clone", "Complex", "SepA", "SepB", "SepTot", "ΔG"),
+            (5, 9, 9, 9, 9, 8),
+            (">", ">", ">", ">", ">", ">"),
+        )
+        stream_table.print_header(leading_blank=True)
+
     for clone in range(num_clones):
-        if verbose:
-            print(f"=== INTERFACE SAMPLING : ITERATION {clone + 1}/{num_clones} ===")
-            print()
+        if show_detail:
+            print_section(f"INTERFACE SAMPLING : ITERATION {clone + 1}/{num_clones}")
             print("Processing complexed partners...")
             print()
 
@@ -324,7 +363,7 @@ def define_protocol(
                 smallshear_residues,
                 smallshear_mult,
                 trailing_blank=True,
-                verbose=verbose,
+                verbose=show_detail,
             )
 
         # 3. Union post-jitter interface contacts into relaxation/packing shell
@@ -376,7 +415,7 @@ def define_protocol(
             )
             dump_prepared_pose(prepared, clone_pdb, pose=pose_complexed, verbose=False)
 
-        if verbose:
+        if show_detail:
             print()
             print("Processing separated partners...")
             print()
@@ -418,7 +457,19 @@ def define_protocol(
         )
         clone_metrics.append(interface_metrics)
 
-        if verbose:
+        if stream_table is not None:
+            m = interface_metrics[interface_name]
+            stream_table.print_row(
+                [
+                    str(clone + 1),
+                    f"{m['complexed_score']:.2f}",
+                    f"{m['group_a_score_sep']:.2f}",
+                    f"{m['group_b_score_sep']:.2f}",
+                    f"{m['separated_score']:.2f}",
+                    f"{m['interface_ΔG']:.2f}",
+                ]
+            )
+        elif show_detail:
             print_interface_iteration_report(
                 pose_complexed,
                 interface_config,
@@ -433,9 +484,6 @@ def define_protocol(
             clone_metrics,
             show_per_residue=show_per_residue,
         )
-        if dump_all_dir is not None and not score_only:
-            print(f"Dumped {num_clones} complexed clone pose(s) to {dump_all_dir}")
-            print()
     return clone_metrics
 
 
@@ -456,15 +504,24 @@ def run_protocol(
     """Execute defined protocol."""
     t_start = time.perf_counter()
     prep_kw = normalize_prepare_kwargs(prepare_kwargs)
-    prepared = prepare_pose(input_pdb, **prep_kw)
-    group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
-
     proto_kw = dict(protocol_kwargs or {})
     proto_kw.setdefault("seed", prep_kw.get("seed"))
     proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
+    proto_kw.setdefault("detailed", prep_kw.get("detailed", False))
     proto_kw.setdefault("output_format", output_format)
-    if dump_all and not proto_kw.get("score_only", False):
-        proto_kw.setdefault(
+    verbose = bool(proto_kw["verbose"])
+    is_batch = _exporter is not None and _exporter.is_batch
+
+    if verbose and not is_batch:
+        print_protocol_banner("SAMPLE")
+
+    prepared = prepare_pose(input_pdb, **prep_kw)
+    group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
+
+    score_only = bool(proto_kw.get("score_only", False))
+    dump_all_dir = None
+    if dump_all and not score_only:
+        dump_all_dir = proto_kw.setdefault(
             "dump_all_dir",
             resolve_dump_all_dir(prepared.input_pdb_path, out_dir),
         )
@@ -475,15 +532,15 @@ def run_protocol(
         **proto_kw,
     )
 
-    verbose = proto_kw.get("verbose", prep_kw.get("verbose", True))
+    export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:
         csv_rows, json_obj = build_sample_interface_export(
             prepared.pose,
             metrics,
             input_pdb=prepared.input_pdb_path,
-            include_input=(_exporter is not None and _exporter.is_batch),
+            include_input=is_batch,
         )
-        emit_export(
+        export_summary = emit_export(
             csv_rows,
             json_obj,
             output_csv=output_csv,
@@ -493,9 +550,13 @@ def run_protocol(
         )
 
     if verbose:
-        total_elapsed = format_elapsed(time.perf_counter() - t_start)
-        print(f"(Total elapsed time: {total_elapsed})")
-        print()
+        rows: list[tuple[str, str | None]] = []
+        if dump_all_dir is not None and not score_only:
+            rows.append(("Dumped", f"{len(metrics)} complexed clone pose(s) -> {dump_all_dir}"))
+        rows.append(("Export", export_summary))
+        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
+        print_section("OUTPUT")
+        print_kv_block(rows)
     return metrics
 
 
@@ -623,6 +684,7 @@ def main() -> None:
         "full_relax": args.full_relax,
         "seed": args.seed,
         "show_per_residue": args.per_residue,
+        "detailed": bool(args.verbose),
         "verbose": not args.quiet,
     }
 
@@ -641,6 +703,7 @@ def main() -> None:
             protocol_kwargs=protocol_kwargs,
             _exporter=exporter,
         ),
+        protocol_name="SAMPLE",
     )
 
 
