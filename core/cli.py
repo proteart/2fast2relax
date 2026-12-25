@@ -3,9 +3,11 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import time
 from collections.abc import Callable
 from typing import Any
 
+from core.console import print_kv_block, print_protocol_banner, print_section
 from core.constants import (
     COORDINATE_CONSTRAINT_SCALE,
     DEFAULT_PULL_MODE,
@@ -207,12 +209,25 @@ def add_seed_flag(
     target.add_argument("--seed", type=int, default=None, help=help_text)
 
 
+def add_verbosity_flags(
+    target: argparse._ActionsContainer,
+    *,
+    quiet_help: str = "Suppress terminal output",
+    verbose_help: str = (
+        "Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs"
+    ),
+) -> None:
+    group = target.add_mutually_exclusive_group()
+    group.add_argument("--quiet", action="store_true", help=quiet_help)
+    group.add_argument("--verbose", action="store_true", help=verbose_help)
+
+
 def add_quiet_flag(
     target: argparse._ActionsContainer,
     *,
     help_text: str = "Suppress per-cycle score/RMSD logging",
 ) -> None:
-    target.add_argument("--quiet", action="store_true", help=help_text)
+    add_verbosity_flags(target, quiet_help=help_text)
 
 
 def add_pyrosetta_prep_flags(
@@ -782,6 +797,10 @@ def extract_prepare_kwargs(args: argparse.Namespace) -> dict:
         raise ValueError("Cannot specify both --exclude-waters and --keep-waters.")
     if no_waters and score_waters:
         raise ValueError("Cannot specify both --exclude-waters and --score-waters.")
+    quiet = bool(getattr(args, "quiet", False))
+    detailed = bool(getattr(args, "verbose", False))
+    if quiet and detailed:
+        raise ValueError("Cannot specify both --quiet and --verbose.")
     threads = int(args.threads)
     if threads < 1:
         raise ValueError(f"--threads must be >= 1 (got {args.threads}).")
@@ -799,7 +818,8 @@ def extract_prepare_kwargs(args: argparse.Namespace) -> dict:
         "deprotonate_coordinating": not args.no_deprotonate_metals,
         "pocket_cutoff": pocket_cutoff,
         "scorefxn_name": getattr(args, "scorefunction", SCORE_DEFAULT_SCOREFXN),
-        "verbose": not args.quiet,
+        "verbose": not quiet,
+        "detailed": detailed,
     }
 
 
@@ -978,12 +998,15 @@ def run_batch_cli(
     prepare_kwargs: dict,
     args: argparse.Namespace,
     run_one_fn: Callable[[str, dict, Any], Any],
+    *,
+    protocol_name: str | None = None,
 ) -> None:
     """Shared PyRosetta batch initialization, exporter lifecycle, and input loop."""
     from engine.export import BatchExporter
     from engine.prepare import init_batch_pyrosetta
 
     verbose = not bool(getattr(args, "quiet", False))
+    t_batch = time.perf_counter()
     prepare_kwargs = init_batch_pyrosetta(input_files, prepare_kwargs, verbose=verbose)
     is_batch = len(input_files) > 1
     exporter = BatchExporter(
@@ -993,10 +1016,21 @@ def run_batch_cli(
         verbose=verbose,
     )
 
-    for in_path in input_files:
+    if is_batch and verbose:
+        print_protocol_banner(protocol_name or "BATCH", batch_count=len(input_files))
+
+    for idx, in_path in enumerate(input_files, start=1):
         if is_batch and verbose:
-            print(f"=== PROCESSING INPUT : {in_path} ===")
-            print()
+            print_section(f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}")
         run_one_fn(in_path, prepare_kwargs, exporter)
 
-    exporter.finalize()
+    export_summary = exporter.finalize()
+    if is_batch and verbose:
+        print_section("BATCH SUMMARY")
+        print_kv_block(
+            [
+                ("Completed", f"{len(input_files)}/{len(input_files)} structures"),
+                ("Export", export_summary if isinstance(export_summary, str) else None),
+                ("Elapsed", format_elapsed(time.perf_counter() - t_batch)),
+            ]
+        )

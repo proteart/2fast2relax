@@ -201,6 +201,7 @@ def test_submodules_and_top_level_scripts_import_cleanly() -> None:
     for mod_name in (
         "core",
         "core.constants",
+        "core.console",
         "core.cli",
         "prep",
         "prep.reformat",

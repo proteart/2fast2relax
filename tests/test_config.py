@@ -6,8 +6,64 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.cli import run_batch_cli, validate_relax_cli_args
+from core.cli import (
+    add_quiet_flag,
+    add_verbosity_flags,
+    extract_prepare_kwargs,
+    run_batch_cli,
+    validate_relax_cli_args,
+)
 from engine import ConstraintConfig, RelaxConfig
+
+
+def _base_prepare_args(**overrides) -> argparse.Namespace:
+    defaults = {
+        "exclude_waters": False,
+        "keep_waters": False,
+        "score_waters": False,
+        "threads": 1,
+        "seed": None,
+        "extra_flags": "",
+        "no_pymol": True,
+        "no_deprotonate_metals": False,
+        "pocket_cutoff": 5.0,
+        "scorefunction": "ref2015_cart",
+        "quiet": False,
+        "verbose": False,
+    }
+    defaults.update(overrides)
+    return argparse.Namespace(**defaults)
+
+
+def test_extract_prepare_kwargs_verbosity() -> None:
+    default_kw = extract_prepare_kwargs(_base_prepare_args())
+    assert default_kw["verbose"] is True
+    assert default_kw["detailed"] is False
+
+    verbose_kw = extract_prepare_kwargs(_base_prepare_args(verbose=True))
+    assert verbose_kw["verbose"] is True
+    assert verbose_kw["detailed"] is True
+
+    quiet_kw = extract_prepare_kwargs(_base_prepare_args(quiet=True))
+    assert quiet_kw["verbose"] is False
+    assert quiet_kw["detailed"] is False
+
+    with pytest.raises(ValueError, match="Cannot specify both --quiet and --verbose."):
+        extract_prepare_kwargs(_base_prepare_args(quiet=True, verbose=True))
+
+    parser = argparse.ArgumentParser()
+    add_quiet_flag(parser)
+    parsed_v = parser.parse_args(["--verbose"])
+    assert parsed_v.verbose is True
+    assert parsed_v.quiet is False
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--quiet", "--verbose"])
+
+    parser2 = argparse.ArgumentParser()
+    add_verbosity_flags(parser2)
+    parsed_q = parser2.parse_args(["--quiet"])
+    assert parsed_q.quiet is True
+    assert parsed_q.verbose is False
 
 
 def test_constraint_config_frozen_and_from_args() -> None:
@@ -144,8 +200,9 @@ def test_run_batch_cli_lifecycle(
         def __init__(self, csv_p, json_p, *, is_batch: bool, verbose: bool = True) -> None:
             events.append(("exporter_init", csv_p, json_p, is_batch, verbose))
 
-        def finalize(self) -> None:
+        def finalize(self) -> str:
             events.append(("finalize",))
+            return "out.csv (2 rows)"
 
     monkeypatch.setattr(rosetta_init, "init_batch_pyrosetta", _fake_init)
     monkeypatch.setattr(export_mod, "BatchExporter", _FakeExporter)
@@ -157,6 +214,7 @@ def test_run_batch_cli_lifecycle(
         {"threads": 2},
         args,  # type: ignore[arg-type]
         lambda in_path, prep_kw, _exp: seen.append((in_path, prep_kw["initialized"])),
+        protocol_name="RELAX",
     )
 
     assert seen == [("a.pdb", True), ("b.pdb", True)]
@@ -164,5 +222,11 @@ def test_run_batch_cli_lifecycle(
     assert events[1] == ("exporter_init", "out.csv", None, True, True)
     assert events[-1] == ("finalize",)
     out = capsys.readouterr().out
-    assert "=== PROCESSING INPUT : a.pdb ===" in out
-    assert "=== PROCESSING INPUT : b.pdb ===" in out
+    assert "=== 2FAST2RELAX : RELAX (BATCH, 2 STRUCTURES) ===" in out
+    assert "=== [1/2] a.pdb ===" in out
+    assert "=== [2/2] b.pdb ===" in out
+    assert "=== BATCH SUMMARY ===" in out
+    assert "> Completed" in out
+    assert "> Export" in out
+    assert "out.csv (2 rows)" in out
+    assert "> Elapsed" in out
