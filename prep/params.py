@@ -14,6 +14,7 @@ import numpy as np
 import openmm as mm
 from openmm import app, unit
 
+from core.console import print_warn
 from prep.reformat import (
     CHROMOPHORE_RESIDUES,
     GLYCAN_RESIDUES,
@@ -2185,6 +2186,7 @@ def _resolve_ligand_mol(
     parsed_user_params: dict[str, dict],
     ligand_smiles: dict[str, str],
     ccd_cache: dict,
+    verbose: bool = True,
 ) -> tuple:
     """Build a protonated, PDB-named RDKit Mol for a non-standard residue (Tier 1/2/fallback)."""
     from rdkit import Chem
@@ -2271,10 +2273,11 @@ def _resolve_ligand_mol(
                     else Chem.AddHs(assigned, addCoords=True)
                 )
             except Exception as exc:
-                print(
-                    f"> Warning: Template bond-order assignment failed for {resname} ({exc}); "
-                    "falling back without template"
-                )
+                if verbose:
+                    print_warn(
+                        f"Template bond-order assignment failed for {resname} ({exc}); "
+                        "falling back without template"
+                    )
 
         if not template_applied:
             # Detect likely unsaturated/aromatic ligands parsed from PDB without bond orders
@@ -2289,12 +2292,13 @@ def _resolve_ligand_mol(
                         has_short_bond = True
                         break
             if not has_input_hs and has_short_bond:
-                print(
-                    f"> Warning: Ligand {resname} has short heavy-atom bonds (<1.43 Å) "
-                    "but no bond-order template (CCD/SMILES/.params); skipping AddHs to "
-                    "avoid saturating unsaturated rings; pass --ligand-smiles or "
-                    "--ligand-params for full GAFF2 parameterization"
-                )
+                if verbose:
+                    print_warn(
+                        f"Ligand {resname} has short heavy-atom bonds (<1.43 Å) "
+                        "but no bond-order template (CCD/SMILES/.params); skipping AddHs to "
+                        "avoid saturating unsaturated rings; pass --ligand-smiles or "
+                        "--ligand-params for full GAFF2 parameterization"
+                    )
                 mol.UpdatePropertyCache(strict=False)
                 is_sanitized = False
             else:
@@ -2397,6 +2401,7 @@ def _register_forcefield_template(
     t3_deferred_angles: list[str],
     gaff_registered: list[str],
     tier3_registered: list[str],
+    verbose: bool = True,
 ) -> dict[int, float] | None:
     """Register a GAFF2 or Tier-3 frozen-solute XML template for a ligand in OpenMM ForceField."""
     Molecule = molecule_cls
@@ -2423,10 +2428,10 @@ def _register_forcefield_template(
             gaff_registered.append(resname)
             used_gaff2 = True
         except Exception as exc:
-            print(
-                f"> Warning: GAFF2 failed for {resname} ({exc}); "
-                "falling back to Tier-3 frozen-solute XML"
-            )
+            if verbose:
+                print_warn(
+                    f"GAFF2 failed for {resname} ({exc}); falling back to Tier-3 frozen-solute XML"
+                )
 
     if not used_gaff2:
         charges = _compute_ligand_partial_charges(mol)
@@ -2468,17 +2473,24 @@ def _emit_params_file(
     emit_params_dir: str | None,
     params_prefix: str | None,
     emitted_params_paths: list[str],
+    verbose: bool = True,
+    detailed: bool = False,
+    log_out: dict | None = None,
 ) -> None:
     """Emit or copy a PyRosetta-ready .params file for a non-standard residue."""
+    show_detail = bool(verbose and detailed)
     if (
         poly_conn_res is not None
         and resname in NATIVE_PTM_RESIDUES
         and resname not in parsed_user_params
     ):
-        print(
-            f"> Skipping .params emission for native PyRosetta PTM {resname} "
-            "(handled natively by fa_standard patch)"
-        )
+        if log_out is not None:
+            log_out.setdefault("native_ptms", []).append(resname)
+        if show_detail:
+            print(
+                f"> Skipping .params emission for native PyRosetta PTM {resname} "
+                "(handled natively by fa_standard patch)"
+            )
     elif emit_params and emit_params_dir:
         params_filename = (
             f"{params_prefix}_{resname}.params" if params_prefix else f"{resname}.params"
@@ -2490,7 +2502,12 @@ def _emit_params_file(
                 os.makedirs(emit_params_dir, exist_ok=True)
                 shutil.copy2(src_params, dest_params)
             emitted_params_paths.append(dest_params)
-            print(f"> Using user-supplied Rosetta params for {resname}: {dest_params}")
+            if log_out is not None:
+                log_out.setdefault("user_params", []).append(
+                    f"{resname} ({os.path.basename(dest_params)})"
+                )
+            if show_detail:
+                print(f"> Using user-supplied Rosetta params for {resname}: {dest_params}")
         else:
             out_p, rt_err = generate_rosetta_params(
                 mol=mol,
@@ -2501,12 +2518,22 @@ def _emit_params_file(
             )
             emitted_params_paths.append(out_p)
             q_src = "AM1-BCC" if gaff_charges is not None else "Gasteiger/fallback"
-            print(
-                f"> Emitted Rosetta params for {resname}: {out_p} "
-                f"(charges: {q_src}, ICOOR round-trip max err: {rt_err:.4f} Å)"
-            )
+            if log_out is not None:
+                log_out.setdefault("emitted_params", []).append(
+                    f"{resname} ({q_src}, err {rt_err:.4f} Å)"
+                )
+            if show_detail:
+                print(
+                    f"> Emitted Rosetta params for {resname}: {out_p} "
+                    f"(charges: {q_src}, ICOOR round-trip max err: {rt_err:.4f} Å)"
+                )
     elif resname in parsed_user_params:
-        emitted_params_paths.append(parsed_user_params[resname]["path"])
+        src_params = parsed_user_params[resname]["path"]
+        emitted_params_paths.append(src_params)
+        if log_out is not None:
+            log_out.setdefault("user_params", []).append(
+                f"{resname} ({os.path.basename(src_params)})"
+            )
 
 
 def register_unknown_ligands(
@@ -2519,6 +2546,9 @@ def register_unknown_ligands(
     emit_params: bool = True,
     params_prefix: str | None = None,
     ph: float = 7.4,
+    verbose: bool = True,
+    detailed: bool = False,
+    log_out: dict | None = None,
 ) -> tuple[app.Modeller, list[str]]:
     """
     3-Tier non-standard ligand engine:
@@ -2527,6 +2557,16 @@ def register_unknown_ligands(
       - Tier 3: Frozen-solute XML fallback (ELEMENT_LJ_PARAMS + charges) when GAFF2 fails
     Also auto-emits PyRosetta-ready .params files alongside the output PDB when emit_params=True.
     """
+    show_detail = bool(verbose and detailed)
+    if log_out is not None:
+        log_out.setdefault("gaff_registered", [])
+        log_out.setdefault("tier3_registered", [])
+        log_out.setdefault("added_atoms", 0)
+        log_out.setdefault("added_bonds", 0)
+        log_out.setdefault("emitted_params", [])
+        log_out.setdefault("user_params", [])
+        log_out.setdefault("native_ptms", [])
+
     if not any(
         res.name.strip().upper() not in STANDARD_RESIDUES for res in modeller.topology.residues()
     ):
@@ -2546,14 +2586,16 @@ def register_unknown_ligands(
         if removable:
             rem_names = sorted({res.name.strip().upper() for res in removable})
             modeller.delete(removable)
-            print(f"> Stripped unrecognized heterogens: {', '.join(rem_names)}")
+            if show_detail:
+                print(f"> Stripped unrecognized heterogens: {', '.join(rem_names)}")
         if not kept_inline:
             return modeller, []
         kept_names = sorted({res.name.strip().upper() for res in kept_inline})
-        print(
-            f"> Preserved inline backbone residue(s) despite --strip-heterogens: "
-            f"{', '.join(kept_names)}"
-        )
+        if show_detail:
+            print(
+                f"> Preserved inline backbone residue(s) despite --strip-heterogens: "
+                f"{', '.join(kept_names)}"
+            )
         if removable:
             (
                 unknown_residues,
@@ -2564,9 +2606,9 @@ def register_unknown_ligands(
             ) = _scan_unknown_links(modeller)
 
     unknown_names = sorted({res.name.strip().upper() for res in unknown_residues})
-    if abs(float(ph) - 7.4) > 0.5:
-        print(
-            f"> Note: --pH {ph:g} applies to OpenMM polymer protonation; non-standard ligands/PTMs "
+    if abs(float(ph) - 7.4) > 0.5 and verbose:
+        print_warn(
+            f"--pH {ph:g} applies to OpenMM polymer protonation; non-standard ligands/PTMs "
             f"({', '.join(unknown_names)}) require explicit protonated "
             "--ligand-smiles or --ligand-params"
         )
@@ -2657,6 +2699,7 @@ def register_unknown_ligands(
             parsed_user_params,
             ligand_smiles,
             ccd_cache,
+            verbose=verbose,
         )
 
         if tmpl_key not in rep_mol_by_key:
@@ -2672,13 +2715,14 @@ def register_unknown_ligands(
     modeller, added_atoms, added_bonds = _sync_ligand_topology_from_mols(
         modeller, resolved_mols_by_res_index
     )
-    if added_atoms > 0:
-        print(f"> Injected {added_atoms} missing ligand atom(s)/hydrogen(s) into topology")
-    if added_bonds > 0:
-        print(
-            f"> Synchronized {added_bonds} intra-ligand covalent bond(s) "
-            f"across {len(resolved_mols_by_res_index)} ligand instance(s)"
-        )
+    if show_detail:
+        if added_atoms > 0:
+            print(f"> Injected {added_atoms} missing ligand atom(s)/hydrogen(s) into topology")
+        if added_bonds > 0:
+            print(
+                f"> Synchronized {added_bonds} intra-ligand covalent bond(s) "
+                f"across {len(resolved_mols_by_res_index)} ligand instance(s)"
+            )
 
     coulomb14, lj14 = _get_nonbonded_14_scales(forcefield)
     gaff_registered: list[str] = []
@@ -2756,6 +2800,7 @@ def register_unknown_ligands(
             t3_deferred_angles=t3_deferred_angles,
             gaff_registered=gaff_registered,
             tier3_registered=tier3_registered,
+            verbose=verbose,
         )
 
         if resname in params_handled_resnames:
@@ -2772,6 +2817,9 @@ def register_unknown_ligands(
             emit_params_dir=emit_params_dir,
             params_prefix=params_prefix,
             emitted_params_paths=emitted_params_paths,
+            verbose=verbose,
+            detailed=detailed,
+            log_out=log_out,
         )
 
     if t3_deferred_bonds or t3_deferred_angles:
@@ -2791,9 +2839,18 @@ def register_unknown_ligands(
         link_xml_parts.append("</ForceField>")
         forcefield.loadFile(io.StringIO("\n".join(link_xml_parts)))
 
-    if gaff_registered:
-        print(f"> Registered GAFF2 templates for: {', '.join(gaff_registered)}")
-    if tier3_registered:
-        print(f"> Registered Tier-3 frozen-solute XML templates for: {', '.join(tier3_registered)}")
+    if log_out is not None:
+        log_out["gaff_registered"] = gaff_registered
+        log_out["tier3_registered"] = tier3_registered
+        log_out["added_atoms"] = added_atoms
+        log_out["added_bonds"] = added_bonds
+
+    if show_detail:
+        if gaff_registered:
+            print(f"> Registered GAFF2 templates for: {', '.join(gaff_registered)}")
+        if tier3_registered:
+            print(
+                f"> Registered Tier-3 frozen-solute XML templates for: {', '.join(tier3_registered)}"
+            )
 
     return modeller, emitted_params_paths

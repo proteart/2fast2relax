@@ -11,6 +11,7 @@ import openmm as mm
 from openmm import app, unit
 from pdbfixer import PDBFixer
 
+from core.console import print_warn
 from core.constants import (
     CHAIN_ID_POOL,
     CHROMOPHORE_RESIDUES,
@@ -1441,6 +1442,9 @@ def standardize_solute_topology(
     renumber_mode: str = "per-chain",
     keep_het: set[str] | None = None,
     strip_heterogens: bool = False,
+    verbose: bool = True,
+    detailed: bool = False,
+    log_out: dict | None = None,
 ) -> tuple[app.Modeller, int, int, list[tuple[str, str, str]]]:
     """
     Order solute chains deterministically, rename chains sequentially from 'A',
@@ -1551,7 +1555,11 @@ def standardize_solute_topology(
             nucleic_groups.append(curr_nuc)
 
     if stripped_heterogen_names:
-        print(f"> Stripped unrecognized heterogens: {', '.join(sorted(stripped_heterogen_names))}")
+        het_str = ", ".join(sorted(stripped_heterogen_names))
+        if log_out is not None:
+            log_out.setdefault("cleaned_parts", []).append(f"heterogens={het_str}")
+        if verbose and detailed:
+            print(f"> Stripped unrecognized heterogens: {het_str}")
     ordered_groups: list[tuple[str, list[app.Residue]]] = []
     for g in protein_groups:
         ordered_groups.append(("Protein", g))
@@ -1792,6 +1800,9 @@ def prepare_cleaned_solute(
     add_h: bool = True,
     renumber_mode: str = "per-chain",
     ph: float = 7.4,
+    verbose: bool = True,
+    detailed: bool = False,
+    log_out: dict | None = None,
 ) -> tuple[app.Modeller, int, int, list[tuple[str, str, str]]]:
     """
     Full PDB/mmCIF cleanup pipeline before ligand parameterization & solvation:
@@ -1800,6 +1811,11 @@ def prepare_cleaned_solute(
       3. Strip pre-existing polymer hydrogens if re-protonating at pH 7.4.
       4. Standardize solute chain order, chain IDs, and residue numbering.
     """
+    show_detail = bool(verbose and detailed)
+    cleaned_parts: list[str] = []
+    repaired_parts: list[str] = []
+    warnings: list[str] = []
+
     keep_het = {
         RESNAME_NORMALIZATION.get(h.strip().upper(), h.strip().upper()) for h in (keep_het or set())
     }
@@ -1814,77 +1830,112 @@ def prepare_cleaned_solute(
         split_unmodeled_gaps=(max_loop_length <= 0),
     )
 
-    print()
-    print(f"=== PROCESSING INPUT ({os.path.basename(input_pdb)}) ===")
-    print()
+    if show_detail:
+        print()
+        print(f"=== PROCESSING INPUT ({os.path.basename(input_pdb)}) ===")
+        print()
     if clean_stats["models_seen"] > 1:
-        print(f"> Extracted MODEL {target_model} (of {clean_stats['models_seen']} models)")
+        cleaned_parts.append(f"model {target_model}/{clean_stats['models_seen']}")
+        if show_detail:
+            print(f"> Extracted MODEL {target_model} (of {clean_stats['models_seen']} models)")
     if clean_stats["altloc_residues_resolved"] > 0:
-        print(
-            "> Resolved alternate conformations (AltLoc) in "
-            f"{clean_stats['altloc_residues_resolved']} residue(s)"
-        )
+        cleaned_parts.append(f"{clean_stats['altloc_residues_resolved']} AltLoc")
+        if show_detail:
+            print(
+                "> Resolved alternate conformations (AltLoc) in "
+                f"{clean_stats['altloc_residues_resolved']} residue(s)"
+            )
     if clean_stats["buffer_residues_stripped"]:
         buf_list = ", ".join(clean_stats["buffer_residues_stripped"])
-        print(
-            f"> Stripped {len(clean_stats['buffer_residues_stripped'])} "
-            f"buffer/artifact residue(s): {buf_list}"
-        )
+        cleaned_parts.append(f"{len(clean_stats['buffer_residues_stripped'])} buffers")
+        if show_detail:
+            print(
+                f"> Stripped {len(clean_stats['buffer_residues_stripped'])} "
+                f"buffer/artifact residue(s): {buf_list}"
+            )
     if clean_stats["glycans_stripped"]:
         gly_list = ", ".join(clean_stats["glycans_stripped"])
-        print(f"> Stripped {len(clean_stats['glycans_stripped'])} glycan residue(s): {gly_list}")
+        cleaned_parts.append(f"{len(clean_stats['glycans_stripped'])} glycans")
+        if show_detail:
+            print(
+                f"> Stripped {len(clean_stats['glycans_stripped'])} glycan residue(s): {gly_list}"
+            )
     if clean_stats["waters_stripped_early"] > 0:
-        print(
-            f"> Stripped {clean_stats['waters_stripped_early']} "
-            "pre-existing crystal water molecule(s)"
-        )
+        cleaned_parts.append(f"{clean_stats['waters_stripped_early']} crystal HOH")
+        if show_detail:
+            print(
+                f"> Stripped {clean_stats['waters_stripped_early']} "
+                "pre-existing crystal water molecule(s)"
+            )
     if clean_stats["zero_occ_atoms_stripped"] > 0:
-        print(f"> Stripped {clean_stats['zero_occ_atoms_stripped']} zero-occupancy atom(s)")
+        cleaned_parts.append(f"{clean_stats['zero_occ_atoms_stripped']} zero-occ atoms")
+        if show_detail:
+            print(f"> Stripped {clean_stats['zero_occ_atoms_stripped']} zero-occupancy atom(s)")
     if clean_stats["nan_atoms_stripped"] > 0:
-        print(f"> Stripped {clean_stats['nan_atoms_stripped']} non-finite/NaN coordinate atom(s)")
+        cleaned_parts.append(f"{clean_stats['nan_atoms_stripped']} NaN atoms")
+        if show_detail:
+            print(
+                f"> Stripped {clean_stats['nan_atoms_stripped']} non-finite/NaN coordinate atom(s)"
+            )
     if clean_stats["chain_breaks_split"] > 0:
-        print(
-            f"> Split {clean_stats['chain_breaks_split']} "
-            "unmodeled internal polymer chain break(s) with TER"
-        )
+        cleaned_parts.append(f"{clean_stats['chain_breaks_split']} gaps split")
+        if show_detail:
+            print(
+                f"> Split {clean_stats['chain_breaks_split']} "
+                "unmodeled internal polymer chain break(s) with TER"
+            )
     if clean_stats["single_res_stubs_dropped"]:
         stub_list = ", ".join(clean_stats["single_res_stubs_dropped"])
-        print(
-            f"> Dropped {len(clean_stats['single_res_stubs_dropped'])} "
-            f"isolated 1-residue polymer stub(s)/orphan cap(s): {stub_list}"
-        )
+        cleaned_parts.append(f"{len(clean_stats['single_res_stubs_dropped'])} stubs dropped")
+        if show_detail:
+            print(
+                f"> Dropped {len(clean_stats['single_res_stubs_dropped'])} "
+                f"isolated 1-residue polymer stub(s)/orphan cap(s): {stub_list}"
+            )
     if clean_stats["five_prime_phosphates_stripped"] > 0:
-        print(
-            "> Stripped 5'-terminal phosphate group(s) from "
-            f"{clean_stats['five_prime_phosphates_stripped']} nucleic acid chain(s)"
-        )
+        cleaned_parts.append(f"{clean_stats['five_prime_phosphates_stripped']} 5'-P stripped")
+        if show_detail:
+            print(
+                "> Stripped 5'-terminal phosphate group(s) from "
+                f"{clean_stats['five_prime_phosphates_stripped']} nucleic acid chain(s)"
+            )
     if clean_stats["ligand_atom_names_deduped"] > 0:
-        print(
-            f"> Deduplicated {clean_stats['ligand_atom_names_deduped']} "
-            "colliding ligand atom name(s)"
-        )
+        cleaned_parts.append(f"{clean_stats['ligand_atom_names_deduped']} lig names deduped")
+        if show_detail:
+            print(
+                f"> Deduplicated {clean_stats['ligand_atom_names_deduped']} "
+                "colliding ligand atom name(s)"
+            )
     if clean_stats["metal_conects_stripped"] > 0:
-        print(f"> Stripped {clean_stats['metal_conects_stripped']} metal/ion/water CONECT link(s)")
+        cleaned_parts.append(f"{clean_stats['metal_conects_stripped']} metal CONECTs")
+        if show_detail:
+            print(
+                f"> Stripped {clean_stats['metal_conects_stripped']} metal/ion/water CONECT link(s)"
+            )
     if clean_stats.get("conect_overflow_skipped"):
         extra_msg = (
             " (including inline chromophore peptide links!)"
             if clean_stats.get("chromophore_conect_overflow")
             else ""
         )
-        print(
-            f"> Warning: Solute exceeded 99,999 PDB atom serials; "
-            f"skipped CONECT emission{extra_msg}"
-        )
+        warn_msg = f"Solute exceeded 99,999 PDB atom serials; skipped CONECT emission{extra_msg}"
+        warnings.append(warn_msg)
+        if verbose:
+            print_warn(warn_msg)
     if clean_stats.get("polymer_chromophores"):
-        print(
-            f"> Preserved {len(clean_stats['polymer_chromophores'])} covalently-linked backbone "
-            f"chromophore(s) inline: {', '.join(clean_stats['polymer_chromophores'])}"
-        )
+        repaired_parts.append(f"chrom {', '.join(clean_stats['polymer_chromophores'])}")
+        if show_detail:
+            print(
+                f"> Preserved {len(clean_stats['polymer_chromophores'])} covalently-linked backbone "
+                f"chromophore(s) inline: {', '.join(clean_stats['polymer_chromophores'])}"
+            )
     if clean_stats.get("inline_ptms"):
-        print(
-            f"> Preserved {len(clean_stats['inline_ptms'])} native Rosetta PTM residue(s) "
-            f"inline for relaxation: {', '.join(clean_stats['inline_ptms'])}"
-        )
+        repaired_parts.append(f"PTMs {', '.join(clean_stats['inline_ptms'])}")
+        if show_detail:
+            print(
+                f"> Preserved {len(clean_stats['inline_ptms'])} native Rosetta PTM residue(s) "
+                f"inline for relaxation: {', '.join(clean_stats['inline_ptms'])}"
+            )
 
     fixer = PDBFixer(pdbfile=io.StringIO(cleaned_pdb_str))
     if replace_nonstandard:
@@ -1905,7 +1956,9 @@ def prepare_cleaned_solute(
         if fixer.nonstandardResidues:
             replaced = [f"{r.name}->{rep}" for r, rep in fixer.nonstandardResidues]
             fixer.replaceNonstandardResidues()
-            print(f"> Replaced non-standard polymer residues: {', '.join(replaced)}")
+            repaired_parts.append(f"nonstd {','.join(replaced)}")
+            if show_detail:
+                print(f"> Replaced non-standard polymer residues: {', '.join(replaced)}")
 
     fixer.findMissingResidues()
     if max_loop_length > 0 and fixer.missingResidues:
@@ -1917,9 +1970,12 @@ def prepare_cleaned_solute(
         }
         fixer.missingResidues = kept_loops
         if kept_loops:
-            print(
-                f"> Rebuilding {len(kept_loops)} short internal loop(s) (<= {max_loop_length} res)"
-            )
+            repaired_parts.append(f"{len(kept_loops)} loops rebuilt")
+            if show_detail:
+                print(
+                    f"> Rebuilding {len(kept_loops)} short internal loop(s) "
+                    f"(<= {max_loop_length} res)"
+                )
     else:
         fixer.missingResidues = {}
 
@@ -1929,7 +1985,9 @@ def prepare_cleaned_solute(
     )
     fixer.addMissingAtoms()
     if n_missing_heavy > 0:
-        print(f"> Rebuilt {n_missing_heavy} missing heavy/terminal atom(s)")
+        repaired_parts.append(f"{n_missing_heavy} heavy/term atoms")
+        if show_detail:
+            print(f"> Rebuilt {n_missing_heavy} missing heavy/terminal atom(s)")
 
     if max_loop_length > 0:
         raw_pos_nm = fixer.positions.value_in_unit(unit.nanometers)
@@ -2015,10 +2073,12 @@ def prepare_cleaned_solute(
                             p = raw_pos_nm[a.index]
                             split_pos.append(mm.Vec3(float(p.x), float(p.y), float(p.z)))
             if dropped_split_stubs:
-                print(
-                    f"> Dropped {len(dropped_split_stubs)} post-split 1-residue "
-                    f"polymer stub(s)/orphan cap(s): {', '.join(dropped_split_stubs)}"
-                )
+                cleaned_parts.append(f"{len(dropped_split_stubs)} post-split stubs")
+                if show_detail:
+                    print(
+                        f"> Dropped {len(dropped_split_stubs)} post-split 1-residue "
+                        f"polymer stub(s)/orphan cap(s): {', '.join(dropped_split_stubs)}"
+                    )
             for a1, a2 in fixer.topology.bonds():
                 if a1 in old_to_new and a2 in old_to_new:
                     na1, na2 = old_to_new[a1], old_to_new[a2]
@@ -2036,10 +2096,14 @@ def prepare_cleaned_solute(
             fixer.findMissingAtoms()
             n_term_patched = sum(len(v) for v in fixer.missingTerminals.values())
             fixer.addMissingAtoms()
-            print(
-                f"> Split {len(split_before_res_indices)} unbuilt internal break(s) "
-                f"(> {max_loop_length} res) and patched {n_term_patched} terminal atom(s)"
-            )
+            cleaned_parts.append(f"{len(split_before_res_indices)} unbuilt breaks split")
+            if n_term_patched > 0:
+                repaired_parts.append(f"{n_term_patched} term atoms")
+            if show_detail:
+                print(
+                    f"> Split {len(split_before_res_indices)} unbuilt internal break(s) "
+                    f"(> {max_loop_length} res) and patched {n_term_patched} terminal atom(s)"
+                )
 
     modeller = app.Modeller(fixer.topology, fixer.positions)
     if add_h:
@@ -2051,10 +2115,17 @@ def prepare_cleaned_solute(
         ]
         if input_hs:
             modeller.delete(input_hs)
-            print(
-                f"> Stripped {len(input_hs)} input polymer hydrogen(s) "
-                f"for clean pH {ph:g} re-protonation"
-            )
+            repaired_parts.append(f"{len(input_hs)} H stripped")
+            if show_detail:
+                print(
+                    f"> Stripped {len(input_hs)} input polymer hydrogen(s) "
+                    f"for clean pH {ph:g} re-protonation"
+                )
+
+    if log_out is not None:
+        log_out["cleaned_parts"] = cleaned_parts
+        log_out["repaired_parts"] = repaired_parts
+        log_out["warnings"] = warnings
 
     return standardize_solute_topology(
         modeller=modeller,
@@ -2062,4 +2133,7 @@ def prepare_cleaned_solute(
         renumber_mode=renumber_mode,
         keep_het=keep_het,
         strip_heterogens=strip_heterogens,
+        verbose=verbose,
+        detailed=detailed,
+        log_out=log_out,
     )

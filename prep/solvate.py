@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import time
 
 import numpy as np
@@ -10,6 +11,14 @@ from openmm import app, unit
 from scipy.spatial import cKDTree
 
 from core.cli import format_elapsed, infer_output_ext, is_cif_path, windows_to_wsl_path
+from core.console import (
+    format_table,
+    join_parts,
+    print_kv_block,
+    print_protocol_banner,
+    print_section,
+    print_warn,
+)
 from core.constants import (
     CHAIN_ID_POOL,
     METAL_COORDINATION_CUTOFF,
@@ -39,6 +48,7 @@ def _create_simulation_with_fallback(
     friction_per_ps: float,
     platform_name: str = "auto",
     seed: int | None = None,
+    verbose: bool = True,
 ) -> tuple[app.Simulation, mm.Platform]:
     """Create OpenMM Simulation with automatic platform fallback when platform_name == 'auto'."""
     available = [mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())]
@@ -64,11 +74,8 @@ def _create_simulation_with_fallback(
             return sim, plat
         except Exception as exc:
             last_exc = exc
-            if len(candidates) > 1:
-                print(
-                    f"> Warning: OpenMM platform '{cand}' failed ({exc}); "
-                    "trying fallback platform..."
-                )
+            if len(candidates) > 1 and verbose:
+                print_warn(f"OpenMM platform '{cand}' failed ({exc}); trying fallback platform...")
     raise RuntimeError(f"Could not initialize any OpenMM platform: {last_exc}") from last_exc
 
 
@@ -76,6 +83,7 @@ def get_metal_aware_variants(
     topology: app.Topology,
     positions: unit.Quantity,
     cutoff_nm: float = METAL_COORDINATION_CUTOFF * 0.1,
+    verbose: bool = True,
 ) -> list[str | None]:
     """
     Assign CYX (for CYM thiolate) / HID / HIE / ASP / GLU variants for
@@ -113,11 +121,12 @@ def get_metal_aware_variants(
             sg = [a.index for a in res.atoms() if a.name == "SG" and a.index not in disulfide_sgs]
             if sg and np.linalg.norm(metal_coords - pos_nm[sg[0]], axis=1).min() < cutoff_nm:
                 if res.index in terminal_res_indices:
-                    print(
-                        f"> Warning: Terminal cysteine {res.chain.id}:{res.id} coordinates "
-                        "a metal, but Amber14 lacks NCYM/CCYM templates; keeping default "
-                        "protonation"
-                    )
+                    if verbose:
+                        print_warn(
+                            f"Terminal cysteine {res.chain.id}:{res.id} coordinates "
+                            "a metal, but Amber14 lacks NCYM/CCYM templates; keeping default "
+                            "protonation"
+                        )
                     variants.append(None)
                 else:
                     variants.append("CYX")
@@ -128,10 +137,12 @@ def get_metal_aware_variants(
             d_nd1 = np.linalg.norm(metal_coords - pos_nm[nd1[0]], axis=1).min() if nd1 else 999.0
             d_ne2 = np.linalg.norm(metal_coords - pos_nm[ne2[0]], axis=1).min() if ne2 else 999.0
             if d_nd1 < cutoff_nm and d_ne2 < cutoff_nm:
-                print(
-                    f"> Warning: Bridging histidine {res.chain.id}:{res.id} coordinates metals "
-                    "on both ND1 and NE2; leaving default protonation (Amber14 lacks imidazolate)"
-                )
+                if verbose:
+                    print_warn(
+                        f"Bridging histidine {res.chain.id}:{res.id} coordinates metals "
+                        "on both ND1 and NE2; leaving default protonation "
+                        "(Amber14 lacks imidazolate)"
+                    )
                 variants.append(None)
                 continue
             if min(d_nd1, d_ne2) < cutoff_nm:
@@ -217,7 +228,12 @@ def wrap_waters_minimum_image(
     return [mm.Vec3(float(p[0]), float(p[1]), float(p[2])) for p in pos_nm] * unit.nanometers
 
 
-def _protonate_bare_waters(modeller: app.Modeller) -> app.Modeller:
+def _protonate_bare_waters(
+    modeller: app.Modeller,
+    *,
+    verbose: bool = True,
+    detailed: bool = False,
+) -> app.Modeller:
     """Add TIP3P hydrogens to any kept crystal water residue that lacks hydrogens."""
     bare_waters = {
         res.index
@@ -271,7 +287,8 @@ def _protonate_bare_waters(modeller: app.Modeller) -> app.Modeller:
     for a1, a2 in new_bonds:
         new_top.addBond(a1, a2)
 
-    print(f"> Added TIP3P hydrogens to {len(bare_waters)} bare kept water molecule(s)")
+    if verbose and detailed:
+        print(f"> Added TIP3P hydrogens to {len(bare_waters)} bare kept water molecule(s)")
     quant_pos = [
         mm.Vec3(float(p[0]), float(p[1]), float(p[2])) for p in new_pos_nm
     ] * unit.nanometers
@@ -430,6 +447,30 @@ def _find_non_structural_waters(
     return pruned
 
 
+_MAPPING_LEFT_RE = re.compile(
+    r"^Chain\s+(\S+)\s+\(\s*([^,]+?)\s*,\s*(\d+)\s+res\)(?:\s*\(([^)]+)\))?$"
+)
+
+
+def _mapping_entries_to_chain_rows(
+    mapping_entries: list[tuple[str, str, str]],
+) -> list[tuple[str, str, str, str, str]]:
+    """Parse standardization mapping_entries into (Chain, Class, Res, Original, Standardized)."""
+    rows: list[tuple[str, str, str, str, str]] = []
+    for left, mid, right in mapping_entries:
+        m = _MAPPING_LEFT_RE.match(left.strip())
+        if m:
+            cid, cls_raw, res_count, extra = m.groups()
+            cls_label = f"{cls_raw.strip()} ({extra.strip()})" if extra else cls_raw.strip()
+        else:
+            cid, cls_label, res_count = left.strip(), "", ""
+        orig = mid.strip()
+        if orig.startswith("original "):
+            orig = orig[len("original ") :]
+        rows.append((cid, cls_label, res_count, orig, right.strip()))
+    return rows
+
+
 def solvate_fixed_pose(
     input_pdb: str,
     output_pdb: str | None = None,
@@ -459,8 +500,12 @@ def solvate_fixed_pose(
     solvate: bool = True,
     ph: float = 7.4,
     output_format: str = "auto",
+    verbose: bool = True,
+    detailed: bool = False,
+    _in_batch: bool = False,
 ) -> str:
     t_start = time.perf_counter()
+    show_detail = bool(verbose and detailed)
     if not (0.0 <= float(ph) <= 14.0):
         raise ValueError(f"--pH must be between 0 and 14 (got {ph}).")
     if int(quench_iterations) < -1:
@@ -493,7 +538,36 @@ def solvate_fixed_pose(
         output_pdb = _default_output_pdb_path(input_pdb, output_format=output_format)
     output_dir = os.path.dirname(os.path.abspath(output_pdb))
 
+    if not solvate:
+        platform_label = "none (--no-solvation)"
+    elif platform_name and platform_name.lower() != "auto":
+        platform_label = platform_name
+    else:
+        available_plats = [
+            mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())
+        ]
+        platform_label = next(
+            (c for c in ("CUDA", "OpenCL", "CPU", "Reference") if c in available_plats),
+            "auto",
+        )
+
+    if verbose and not _in_batch:
+        opts = f"pH={ph:g} | renumber={renumber_mode}" + (
+            " | no-solvation"
+            if not solvate
+            else f" | pad={padding_nm:g} nm | shell={shell_nm:g} nm"
+        )
+        print_protocol_banner("PROCESS")
+        print_kv_block(
+            [
+                ("Input", os.path.basename(input_pdb)),
+                ("Platform", platform_label),
+                ("Options", opts),
+            ]
+        )
+
     # 1-4. Clean raw PDB/mmCIF, patch via PDBFixer, and standardize solute topology
+    clean_log: dict = {}
     modeller, _, last_global_res, mapping_entries = prepare_cleaned_solute(
         input_pdb=input_pdb,
         target_model=target_model,
@@ -507,12 +581,16 @@ def solvate_fixed_pose(
         add_h=add_h,
         renumber_mode=renumber_mode,
         ph=ph,
+        verbose=verbose,
+        detailed=detailed,
+        log_out=clean_log,
     )
 
     # 5. Load Amber14 + TIP3P and parameterize non-standard ligands
     #    (GAFF2 + Tier-3 fallback + .params)
     forcefield = app.ForceField("amber14-all.xml", "amber14/tip3p.xml")
     params_prefix = os.path.splitext(os.path.basename(output_pdb))[0]
+    param_log: dict = {}
     modeller, emitted_params = register_unknown_ligands(
         modeller=modeller,
         forcefield=forcefield,
@@ -523,34 +601,63 @@ def solvate_fixed_pose(
         emit_params=emit_params,
         params_prefix=params_prefix,
         ph=ph,
+        verbose=verbose,
+        detailed=detailed,
+        log_out=param_log,
     )
-    if keep_het:
+
+    if verbose:
+        ligands_parts: list[str] = []
+        if param_log.get("gaff_registered"):
+            ligands_parts.append(f"GAFF2={','.join(param_log['gaff_registered'])}")
+        if param_log.get("tier3_registered"):
+            ligands_parts.append(f"Tier3={','.join(param_log['tier3_registered'])}")
+        if param_log.get("user_params"):
+            ligands_parts.append(f"user={','.join(param_log['user_params'])}")
+        if param_log.get("emitted_params"):
+            ligands_parts.append(f"params={','.join(param_log['emitted_params'])}")
+        if param_log.get("native_ptms"):
+            ligands_parts.append(f"PTM={','.join(param_log['native_ptms'])}")
+        if param_log.get("added_atoms", 0) > 0:
+            ligands_parts.append(f"+{param_log['added_atoms']} atoms")
+        print_section("SANITIZE & PARAMETERIZE")
+        print_kv_block(
+            [
+                ("Cleaned", join_parts(*clean_log.get("cleaned_parts", ())) or "none"),
+                ("Repaired", join_parts(*clean_log.get("repaired_parts", ())) or "none"),
+                ("Ligands", join_parts(*ligands_parts) if ligands_parts else None),
+            ]
+        )
+
+    if keep_het and verbose:
         norm_keep = {
             RESNAME_NORMALIZATION.get(h.strip().upper(), h.strip().upper()) for h in keep_het
         }
         if "CL" in norm_keep:
-            print(
-                "> Warning: Kept 'CL' ion uses Amber14 without a .params file; "
+            print_warn(
+                "Kept 'CL' ion uses Amber14 without a .params file; "
                 "verify your PyRosetta fa_standard build enables CL"
             )
         exotic_metals = norm_keep & {"CD", "HG", "PB", "SR", "BA", "RB", "CS", "LI"}
         if exotic_metals:
-            print(
-                f"> Warning: Kept ion(s) {', '.join(sorted(exotic_metals))} are emitted "
+            print_warn(
+                f"Kept ion(s) {', '.join(sorted(exotic_metals))} are emitted "
                 "as TYPE LIGAND .params (not METAL) for PyRosetta"
             )
 
     # 6. Register disulfide bonds and add hydrogens at target pH with metal-aware variants
     modeller.topology.createDisulfideBonds(modeller.positions)
     if add_h:
-        variants = get_metal_aware_variants(modeller.topology, modeller.positions)
+        variants = get_metal_aware_variants(modeller.topology, modeller.positions, verbose=verbose)
         modeller.addHydrogens(forcefield, pH=float(ph), variants=variants)
     elif not strip_waters:
-        modeller = _protonate_bare_waters(modeller)
+        modeller = _protonate_bare_waters(modeller, verbose=verbose, detailed=detailed)
 
     num_fixed_atoms = modeller.topology.getNumAtoms()
     if num_fixed_atoms == 0:
         raise ValueError("No solute atoms remain after cleanup/filtering; cannot solvate.")
+
+    dynamics_summary: str
     if solvate:
         nonbonded_cutoff_nm = 1.0
         pos_arr = np.array(
@@ -608,16 +715,18 @@ def solvate_fixed_pose(
             friction_per_ps=2.0,
             platform_name=platform_name,
             seed=seed,
+            verbose=verbose,
         )
         simulation.context.setPositions(modeller.positions)
 
         # 10. Tight initial minimization -> 1 ps gentle 1 fs warmup ->
         #     NVT equilibration -> Post-MD quench
-        print()
-        print(
-            f"Minimizing solvent around {num_fixed_atoms} fixed solute atoms "
-            f"on {platform.getName()}..."
-        )
+        if show_detail:
+            print()
+            print(
+                f"Minimizing solvent around {num_fixed_atoms} fixed solute atoms "
+                f"on {platform.getName()}..."
+            )
         simulation.minimizeEnergy(
             tolerance=1.0 * unit.kilojoule_per_mole / unit.nanometer,
             maxIterations=2000,
@@ -652,10 +761,12 @@ def solvate_fixed_pose(
 
         if equilibration_steps > 0:
             sim_ps = equilibration_steps * dt_ps
-            print(
-                "Warming (1.0 ps at 1.0 fs) & equilibrating solvent "
-                f"({equilibration_steps} steps = {sim_ps:.1f} ps at {timestep_fs:.1f} fs)..."
-            )
+            if show_detail:
+                print(
+                    "Warming (1.0 ps at 1.0 fs) & equilibrating solvent "
+                    f"({equilibration_steps} steps = {sim_ps:.1f} ps at {timestep_fs:.1f} fs)..."
+                )
+            retried_safe = False
             try:
                 _run_thermalize_and_equilibrate(
                     dt_ps, equilibration_steps, prod_friction=2.0, salt=0
@@ -663,12 +774,14 @@ def solvate_fixed_pose(
             except mm.OpenMMException as exc:
                 if "nan" not in str(exc).lower():
                     raise
+                retried_safe = True
                 safe_dt_ps = min(dt_ps, 0.001)
                 safe_steps = max(equilibration_steps, round(sim_ps / safe_dt_ps))
-                print(
-                    f"> Warning: OpenMM NaN at {timestep_fs:.1f} fs; resetting and retrying "
-                    f"at {safe_dt_ps * 1000:.1f} fs with stronger damping..."
-                )
+                if verbose:
+                    print_warn(
+                        f"OpenMM NaN at {timestep_fs:.1f} fs; resetting and retrying "
+                        f"at {safe_dt_ps * 1000:.1f} fs with stronger damping..."
+                    )
                 simulation.context.reinitialize(preserveState=False)
                 simulation.context.setPeriodicBoxVectors(*min_box)
                 simulation.context.setPositions(min_positions)
@@ -682,14 +795,31 @@ def solvate_fixed_pose(
                 simulation.integrator.setTemperature(cool_temp * unit.kelvin)
                 simulation.step(500)
 
+            quench_part = None
             if quench_iterations >= 0:
-                print(
-                    f"Quenching thermal water collisions (maxIterations = {quench_iterations})..."
-                )
+                quench_part = f"quench={quench_iterations}"
+                if show_detail:
+                    print(
+                        "Quenching thermal water collisions "
+                        f"(maxIterations = {quench_iterations})..."
+                    )
                 simulation.minimizeEnergy(
                     tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
                     maxIterations=quench_iterations,
                 )
+            eff_dt_fs = min(timestep_fs, 1.0) if retried_safe else timestep_fs
+            dynamics_summary = join_parts(
+                f"{platform.getName()}",
+                f"{num_fixed_atoms} fixed atoms",
+                f"eq={sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
+                quench_part,
+            )
+        else:
+            dynamics_summary = join_parts(
+                f"{platform.getName()}",
+                f"{num_fixed_atoms} fixed atoms",
+                "min only",
+            )
 
         # 11. Wrap waters to nearest periodic solute image and strip added bulk counterions
         state = simulation.context.getState(getPositions=True, enforcePeriodicBox=False)
@@ -741,6 +871,7 @@ def solvate_fixed_pose(
 
         clean_modeller.delete(distant_waters)
     else:
+        dynamics_summary = "skipped (--no-solvation)"
         clean_modeller = modeller
         distant_waters = []
         if structural_waters:
@@ -755,9 +886,9 @@ def solvate_fixed_pose(
     }
     if water_chain_override and water_chain_override.strip():
         water_cid = water_chain_override.strip()[0]
-        if water_cid in used_solute_cids:
-            print(
-                f"> Warning: --water-chain '{water_cid}' collides with a solute chain; "
+        if water_cid in used_solute_cids and verbose:
+            print_warn(
+                f"--water-chain '{water_cid}' collides with a solute chain; "
                 "selecting next free chain ID"
             )
     else:
@@ -781,34 +912,39 @@ def solvate_fixed_pose(
         f"{left:<{max_left}s} : {mid:<{max_mid}s} -> {right}"
         for left, mid, right in mapping_entries
     ]
-    print()
+
     if not solvate:
         if structural_waters:
-            print(
-                "> Skipped OpenMM solvation/equilibration (--no-solvation); "
-                f"pruned {len(distant_waters)} non-structural crystal waters, "
-                f"kept {kept_waters} structural water(s)"
+            waters_summary = (
+                f"{kept_waters} kept (structural, {len(distant_waters)} non-structural pruned)"
             )
         else:
-            print(
-                "> Skipped OpenMM solvation/equilibration (--no-solvation); "
-                f"kept {kept_waters} water(s)"
-            )
+            waters_summary = f"{kept_waters} kept (no solvation)"
     elif structural_waters:
-        print(
-            f"> Pruned {len(distant_waters)} non-structural waters; "
-            f"kept {kept_waters} metal/bridging structural waters"
-        )
+        waters_summary = f"{kept_waters} kept (structural, {len(distant_waters)} pruned)"
     else:
-        print(
-            f"> Pruned {len(distant_waters)} bulk waters; "
-            f"kept {kept_waters} shell waters within {shell_nm} nm"
+        waters_summary = (
+            f"{kept_waters} kept (shell <= {shell_nm:g} nm, {len(distant_waters)} pruned)"
         )
-    print()
-    print("=== CHAIN & RESIDUE STANDARDIZATION SUMMARY ===")
-    print()
-    for mline in mapping_lines:
-        print(f"> {mline}")
+
+    if verbose:
+        print_section("SOLVATION & STANDARDIZATION")
+        print_kv_block(
+            [
+                ("Dynamics", dynamics_summary),
+                ("Waters", waters_summary),
+            ]
+        )
+        chain_rows = _mapping_entries_to_chain_rows(mapping_entries)
+        if chain_rows:
+            print()
+            print(
+                format_table(
+                    ("Chain", "Class", "Res", "Original", "Standardized"),
+                    chain_rows,
+                    alignments=("<", "<", ">", "<", "<"),
+                )
+            )
 
     for chain in clean_modeller.topology.chains():
         chain_res = list(chain.residues())
@@ -876,10 +1012,13 @@ def solvate_fixed_pose(
             f.write(pdb_buf.getvalue())
 
     total_elapsed = format_elapsed(time.perf_counter() - t_start)
-    print()
-    if emitted_params:
-        print(f"Rosetta params ready: {', '.join(emitted_params)}")
-        print()
-    print(f"Saved: {output_pdb} (Total elapsed time: {total_elapsed})")
-    print()
+    if verbose:
+        print_section("OUTPUT")
+        print_kv_block(
+            [
+                ("Structure", output_pdb),
+                ("Params", join_parts(*emitted_params) if emitted_params else None),
+                ("Elapsed", total_elapsed),
+            ]
+        )
     return output_pdb
