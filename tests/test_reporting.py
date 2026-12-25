@@ -71,10 +71,16 @@ def test_format_constraints_summary() -> None:
         "coord=301 | iface=24 | metal=4d/6a/4χ | basepair=12hb/6cop | chrom=2b/4a/2ω | coord=off"
     )
     assert format_constraints_summary({"metal": (0, 0, 0), "disabled": ["metal"]}) == "metal=off"
+    assert (
+        format_constraints_summary({"coord": 12, "metal": (2, 0, 0)}) == "coord=12 | metal=2d/0a/0χ"
+    )
 
 
 def test_format_rmsd_summary_lines() -> None:
     assert format_rmsd_summary_lines({}) == []
+    assert format_rmsd_summary_lines({"ca_rmsd": 0.25, "overall_heavy_rmsd": 0.4}) == [
+        ("RMSD", "Cα 0.250 Å | Heavy 0.400 Å")
+    ]
     lines = format_rmsd_summary_lines(
         {
             "ca_rmsd": 0.1234,
@@ -141,7 +147,9 @@ def test_export_summary_and_batch_exporter(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert format_export_summary(None, 0, None) is None
+    assert format_export_summary(None, 0, "b.json") == "b.json"
     assert format_export_summary("a.csv", 1, None) == "a.csv (1 row)"
+    assert format_export_summary("a.csv", 2, None) == "a.csv (2 rows)"
     assert format_export_summary("a.csv", 3, "b.json") == "a.csv (3 rows) | b.json"
 
     csv_single = tmp_path / "single.csv"
@@ -155,6 +163,15 @@ def test_export_summary_and_batch_exporter(
     assert summary == f"{csv_single} (1 row) | {json_single}"
     assert capsys.readouterr().out == ""
     assert csv_single.is_file() and json_single.is_file()
+
+    csv_direct = tmp_path / "direct.csv"
+    json_direct = tmp_path / "direct.json"
+    single_exp = BatchExporter(str(csv_direct), str(json_direct), is_batch=False, verbose=True)
+    direct_summary = single_exp.add([{"x": 1}], {"x": 1})
+    assert direct_summary == f"{csv_direct} (1 row) | {json_direct}"
+    assert single_exp.finalize() is None
+    assert csv_direct.is_file() and json_direct.is_file()
+    assert capsys.readouterr().out == ""
 
     csv_batch = tmp_path / "batch.csv"
     exp = BatchExporter(str(csv_batch), None, is_batch=True, verbose=True)

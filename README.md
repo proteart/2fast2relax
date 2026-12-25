@@ -110,6 +110,8 @@ input_pdb                                               Path to input structure 
 --ligand-smiles RES=SMILES                              Explicit SMILES for ligand bond-order assignment (repeatable)
 --ligand-params [RES=]PATH                              Existing Rosetta .params file for a ligand (repeatable)
 --no-emit-params                                        Skip writing Rosetta .params files alongside the solvated PDB
+--quiet                                                 Suppress terminal output
+--verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 ```
 
 ### 2fast2relax-relax (protocols.relax)
@@ -143,6 +145,7 @@ input_pdb                                               Path to input structure 
 --metal-constraint {on,off}                             Enable or disable metal coordination constraints (default: on)
 --basepair-constraint {on,off}                          Enable or disable nucleic acid Watson-Crick base-pair constraints (default: on)
 --quiet                                                 Suppress per-cycle score/RMSD logging
+--verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 --relax-scale N                                         Multiplier for the centralized 4+1 relaxation schedule (ramp=4×N, plateau=1×N, total=5×N; e.g. 1=4+1, 2=8+2, 4=16+4, 5=20+5; default: 2)
 --torsion-iterations INT                                Max iterations per torsion minimization (default: 75)
 --cartesian-iterations INT                              Max iterations per Cartesian minimization (default: 50)
@@ -175,6 +178,7 @@ input_pdb                                               Path to input structure 
 --score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
 --no-deprotonate-metals                                 Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues
 --quiet                                                 Suppress terminal score/ΔΔG reports
+--verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 --ddg MUT_STRUCTURE                                     Mutated structure (.pdb/.cif) to compare against input_pdb (computes Mut - WT ΔΔG)
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
 --per-residue                                           Print per-residue energy ranking (single mode) or per-residue ΔΔG table (--ddg mode)
@@ -215,6 +219,7 @@ input_pdb                                               Path to input structure 
 --metal-constraint {on,off}                             Enable or disable metal coordination constraints (default: on)
 --basepair-constraint {on,off}                          Enable or disable nucleic acid Watson-Crick base-pair constraints (default: on)
 --quiet                                                 Suppress per-variant and summary logging
+--verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 --mutate MUT [MUT ...]                                  Single/multi-point mutation(s); space/'+' groups co-mutations into one variant, commas separate independent variants (e.g. --mutate E166A F85W, R42D)
 --saturate SITE [SITE ...]                              Site(s) for saturation mutagenesis; space/'+' couples symmetric sites into simultaneous mutants, commas separate independent site groups (e.g. --saturate E166, F85 or --saturate A53 B53, A54 B54)
 --aa AAS                                                Allowed target 1-letter amino acids for --saturate (default: ACDEFGHIKLMNPQRSTVWY)
@@ -280,6 +285,7 @@ input_pdb                                               Path to input structure 
 --metal-constraint {on,off}                             Enable or disable metal coordination constraints (default: on)
 --basepair-constraint {on,off}                          Enable or disable nucleic acid Watson-Crick base-pair constraints (default: on)
 --quiet                                                 Suppress per-iteration and summary logging
+--verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 --clones INT                                            Number of perturbation/relaxation replicates (default: 10)
 --translation-jitter FLOAT                              Max rigid-body translation jitter in Å (default: 0.25)
 --rotation-jitter FLOAT                                 Max rigid-body rotation jitter in degrees (default: 1.25)
@@ -430,7 +436,7 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 
 ```text
 2fast2relax/
-├── core/                 # Shared constants and CLI flag/batch helpers (cli.py, constants.py)
+├── core/                 # Shared constants, console formatters, and CLI flag/batch helpers (cli.py, console.py, constants.py)
 ├── prep/                 # OpenMM / PDBFixer / RDKit prep stack (params.py, reformat.py, solvate.py)
 ├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
 ├── protocols/            # 8 importable CLI protocol & utility modules

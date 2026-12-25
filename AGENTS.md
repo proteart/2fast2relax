@@ -35,11 +35,11 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 
 ### Lazy Converger & Pure-Python Submodules (`test_engine_lazy_import_no_pyrosetta`)
 
-- `engine/__init__.py` exposes 113 symbols in `__all__` mapped 1-to-1 in `_SYMBOL_MAP` and loaded on demand via PEP 562 `__getattr__` (static imports live under `if TYPE_CHECKING:`).
+- `engine/__init__.py` exposes 116 symbols in `__all__` mapped 1-to-1 in `_SYMBOL_MAP` and loaded on demand via PEP 562 `__getattr__` (static imports live under `if TYPE_CHECKING:`).
 - Four `engine` submodules have **zero top-level `pyrosetta` imports** and execute in bare NumPy/SciPy CI:
   - `engine/config.py` (`ConstraintConfig`, `RelaxConfig`)
   - `engine/primitives.py` (duck-typed residue predicates, schedule/ramp math, site/variant parsers, dock/dissociation ranking & metrics)
-  - `engine/reporting.py` (`format_table`, `print_rmsd_report`, and terminal report formatters)
+  - `engine/reporting.py` (`format_table`, `format_constraints_summary`, `format_rmsd_summary_lines`, `format_prep_summary_lines`, `print_rmsd_report`, and terminal report formatters)
   - `engine/export.py` (`BatchExporter`, `build_*_export`, CSV/JSON writers; `Pose` isinstance checks in `_is_rosetta_pose` run only when `"pyrosetta" in sys.modules`)
 - `protocols/__init__.py` contains no eager imports, keeping `python -m protocols.<module>` decoupled across OpenMM vs. PyRosetta environments.
 
@@ -60,14 +60,15 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 8 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 57 pytest tests (35 pure-Python CI + 22 `@pytest.mark.{openmm,pyrosetta}`)
+└── tests/                     # 70 pytest tests (48 pure-Python CI + 22 `@pytest.mark.{openmm,pyrosetta}`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
 | --- | --- | --- |
-| `core/__init__.py` | None | Exposes `cli` and `constants` submodules. |
+| `core/__init__.py` | None | Exposes `cli`, `console`, and `constants` submodules. |
 | `core/constants.py` | None | Physical cutoffs, restraint tolerances/stddevs, score weights, `CHAIN_ID_POOL`, residue sets, protocol defaults. |
-| `core/cli.py` | None | `argparse` flag builders, path/WSL normalizers, mode/DOF/scale validators, `run_batch_cli`. |
+| `core/cli.py` | None | `argparse` flag builders (including `add_verbosity_flags` for `--quiet`/`--verbose`), path/WSL normalizers, mode/DOF/scale validators, `run_batch_cli`. |
+| `core/console.py` | None | Stdlib console formatting: `section`, `protocol_banner`, `kv_block`, `warn`, `join_parts`, `format_table`, and live `StreamTable`. |
 | `prep/__init__.py` | OpenMM stack | Re-exports `generate_rosetta_params`, `parse_rosetta_params`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`. |
 | `prep/reformat.py` | OpenMM, PDBFixer | L0: Raw PDB/mmCIF sanitization, AltLoc/chain-break handling, PDBFixer heavy-atom/loop repair, chain/residue standardization. |
 | `prep/params.py` | OpenMM, RDKit, OpenFF | L1: 3-tier ligand/PTM/chromophore parameterization (user `.params`, GAFF2, Tier-3 frozen XML) and `.params` ICOOR generation. |
@@ -78,8 +79,8 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `engine/structures.py` | PyRosetta | L0: `strip_virtual_root`, `.gz` reader, `REMARK 3` discovery/injection (`ROSETTA_PARAMS`, `FIXED_CHROMOPHORE`), `dump_final_pose`, `dump_prepared_pose`. |
 | `engine/constraints.py` | PyRosetta, NumPy | L1: Coordinate (DSSP/pocket/ligand/water/chromophore), interface, Watson-Crick base-pair, metal, chromophore-link, and tether constraints. |
 | `engine/operations.py` | PyRosetta, NumPy | L2: Residue/chain selectors, jump maps, rigid-body perturbation/separation, subpose extraction, SVD patch-normal frames, mobility resolution. |
-| `engine/reporting.py` | None | L3: `format_table` and structured console tables for RMSD, score/ddG, mutagenesis, interface, dissociation, and docking reports. |
-| `engine/export.py` | NumPy | L3: `BatchExporter`, `emit_export`, `_sanitize_for_json`, CSV/JSON writers, and `build_{score,mutate,sample_interface,dissociate,dock,relax}_export`. |
+| `engine/reporting.py` | None | L3: `format_table` (via `core.console`), `format_*_summary*` helpers, and structured console tables for RMSD, score/ddG, mutagenesis, interface, dissociation, and docking reports. |
+| `engine/export.py` | NumPy | L3: `BatchExporter`, `emit_export`, `format_export_summary`, `_sanitize_for_json`, CSV/JSON writers, and `build_{score,mutate,sample_interface,dissociate,dock,relax}_export`. |
 | `engine/scoring.py` | PyRosetta, NumPy | L4: Torsion/Cartesian `ScoreFunction` factories, dry scoring, aligned Cα/heavy RMSD, `InterfaceAnalyzerMover` metrics, per-residue energy & pose ΔΔG. |
 | `engine/prepare.py` | PyRosetta | L5: `PreparedPose`, `init_pyrosetta`, `init_batch_pyrosetta`, colliding `.params` resolution, `load_pose`, water pruning, star/interface `FoldTree`, metal deprotonation. |
 | `engine/relaxation.py` | PyRosetta | L5: `MoveMap`/`PackerTask` builders, Small/Shear moves, centralized 4+1 `run_constrained_relax`, and `run_{local,full,interface}_relax`. |
@@ -96,8 +97,10 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `tests/test_architecture.py` | Pure + markers | Enforces `engine` DAG, 4-package boundaries, lazy imports, `engine.__all__` parity, and `pyproject.toml`/`protocols` sync. |
 | `tests/test_cli.py` | None | Unit tests for `core/cli.py` parsers, output resolution, execution flags, relax scale, and `--ligand-params` error paths. |
 | `tests/test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, and `run_batch_cli` lifecycle. |
+| `tests/test_console.py` | None | Pure-Python unit tests for `core/console.py` helpers (`section`, `protocol_banner`, `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`). |
 | `tests/test_primitives.py` | NumPy | Pure-Python tests for `engine/primitives.py` math/parsers and all `engine/export.py` `build_*_export` schemas (including `--ddg`). |
 | `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, and CLI fail-fast validation. |
+| `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, standardized report printers, `format_export_summary`, and `BatchExporter` single/batch behavior. |
 | `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ). |
 | `tests/test_params.py` | `openmm` marker | Tests `prep.params` dihedral/ICOOR roundtrip math and `parse_rosetta_params`. |
 | `tests/test_cif.py` | `openmm` marker | Tests `prep.solvate._sanitize_openmm_cif_lines` occupancy normalization and `_struct_conn` filtering. |
@@ -144,6 +147,7 @@ All commands can also be invoked via `python -m protocols.<module>` (e.g., `pyth
 | Maintenance / Extension Task | Files & Symbols to Edit | Required Sync & Test Updates |
 | --- | --- | --- |
 | Add or modify a shared CLI flag or numeric validator | `core/cli.py` (`add_*_flag`, `extract_*`, `validate_relax_cli_args`); thread into `engine/config.py` (`ConstraintConfig` / `RelaxConfig`) if part of relax/constraint config | Add unit tests in `tests/test_cli.py` and `tests/test_config.py`; update CLI flag blocks in `README.md`. |
+| Modify terminal banners, KV blocks, streaming tables, or verbosity formatting | `core/console.py` (`section`, `protocol_banner`, `kv_block`, `warn`, `format_table`, `StreamTable`), `core/cli.py` (`add_verbosity_flags`), `engine/reporting.py` (`format_*_summary*`, `print_*_report`) | Update `tests/test_console.py` and `tests/test_reporting.py`; keep `core/console.py` stdlib-only and `engine/reporting.py` free of top-level `pyrosetta` imports. |
 | Change physical cutoffs, restraint weights, or protocol defaults | `core/constants.py` (single source of truth for cutoffs, tolerances, stddevs, score weights, default scales/clones) | Check dependent math/assertions in `tests/test_primitives.py`, `tests/test_config.py`, and `README.md` defaults. |
 | Add a pure-Python helper (math, site/variant parsing, ranking) to `engine` | `engine/primitives.py` (L0; stdlib + `numpy` + `core` only); re-export in consuming higher-layer module with `foo as foo` if needed | Register in `engine/__init__.py` (`TYPE_CHECKING`, `_SYMBOL_MAP`, `__all__`) and `EXPECTED_EXPORTS` in `tests/test_architecture.py`; test in `tests/test_primitives.py`. |
 | Export/remove any public symbol on `engine` | Source `engine/<submodule>.py` + `engine/__init__.py` (`TYPE_CHECKING` block, `_SYMBOL_MAP`, `__all__`) | Update `EXPECTED_EXPORTS` in `tests/test_architecture.py` (`test_engine_all_parity` & `test_engine_lazy_import_no_pyrosetta`). |
@@ -183,12 +187,12 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 35 passed, 22 deselected, 0 skipped
+#    Expect: 48 passed, 22 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 35 passed, 22 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 57 passed, 0 skipped
+#    - In bare env (no OpenMM/PyRosetta): 48 passed, 22 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 70 passed, 0 skipped
 pytest -v
 
 # 4. Editable install (exposes 2fast2relax-* CLI commands without pulling PyPI deps over conda)
