@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import statistics
-from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from core.console import (
+    format_table as format_table,
+)
+from core.console import (
+    join_parts,
+    print_kv_block,
+    print_section,
+)
 from core.constants import DDG_MIN_ABS_THRESHOLD
 from engine.primitives import _residue_display_label
 
@@ -11,50 +18,129 @@ if TYPE_CHECKING:
     from pyrosetta.rosetta.core.pose import Pose
 
 
-def format_table(
-    headers: Sequence[str],
-    rows: Sequence[Sequence[str]],
+def _format_chain_label(chains: object) -> str:
+    """Format a chain ID or sequence of chain IDs without Python list repr brackets."""
+    if isinstance(chains, (list, tuple)):
+        return ",".join(str(c) for c in chains)
+    return str(chains)
+
+
+def format_constraints_summary(counts: dict) -> str:
+    """Format an active/disabled restraint counts dictionary into a compact one-line summary."""
+    parts: list[str] = []
+    coord = int(counts.get("coord", 0) or 0)
+    if coord > 0:
+        parts.append(f"coord={coord}")
+
+    iface = int(counts.get("iface", 0) or 0)
+    if iface > 0:
+        parts.append(f"iface={iface}")
+
+    metal = counts.get("metal")
+    if metal is not None and any(metal):
+        d, a, chi = metal
+        parts.append(f"metal={d}d/{a}a/{chi}χ")
+
+    basepair = counts.get("basepair")
+    if basepair is not None and any(basepair):
+        hb, cop = basepair
+        parts.append(f"basepair={hb}hb/{cop}cop")
+
+    chromophore = counts.get("chromophore")
+    if chromophore is not None and any(chromophore):
+        b, a, d = chromophore
+        parts.append(f"chrom={b}b/{a}a/{d}ω")
+
+    for key in counts.get("disabled", ()):
+        parts.append(f"{key}=off")
+
+    return join_parts(*parts) or "none"
+
+
+def format_rmsd_summary_lines(metrics: dict[str, float]) -> list[tuple[str, str]]:
+    """Format RMSD and contact delta metrics into compact key-value summary rows."""
+    lines: list[tuple[str, str]] = []
+    rmsd_parts: list[str] = []
+    for key, label in (
+        ("ca_rmsd", "Cα"),
+        ("protein_heavy_rmsd", "Prot"),
+        ("chromophore_rmsd", "Chrom"),
+        ("nucleic_heavy_rmsd", "Nuc"),
+        ("ligand_heavy_rmsd", "Lig"),
+        ("overall_heavy_rmsd", "Heavy"),
+    ):
+        if key in metrics:
+            rmsd_parts.append(f"{label} {metrics[key]:.3f} Å")
+    if rmsd_parts:
+        lines.append(("RMSD", join_parts(*rmsd_parts)))
+
+    contact_parts: list[str] = []
+    if "ligand_polar_contact_mean_dd" in metrics:
+        mean_d = metrics["ligand_polar_contact_mean_dd"]
+        max_d = metrics.get("ligand_polar_contact_max_dd", mean_d)
+        contact_parts.append(f"Lig polar Δd {mean_d:.3f}/{max_d:.3f} Å")
+    if "metal_contact_mean_dd" in metrics:
+        mean_d = metrics["metal_contact_mean_dd"]
+        max_d = metrics.get("metal_contact_max_dd", mean_d)
+        contact_parts.append(f"Metal Δd {mean_d:.3f}/{max_d:.3f} Å")
+    if contact_parts:
+        lines.append(("Contacts", join_parts(*contact_parts)))
+
+    return lines
+
+
+def format_prep_summary_lines(
+    prep_summary: dict,
     *,
-    rule: bool = True,
-    sep: str = "  ",
-    alignments: Sequence[str] | None = None,
-    min_widths: Sequence[int] | None = None,
-    footer_row: Sequence[str] | None = None,
-) -> str:
-    """Format a column-aligned ASCII table from headers and string rows."""
-    n_cols = len(headers)
-    if n_cols == 0:
-        return ""
-    all_rows = [*rows, footer_row] if footer_row is not None else rows
-    widths = [
-        max(
-            [
-                len(headers[i]),
-                *(len(row[i]) for row in all_rows),
-                min_widths[i] if min_widths is not None else 0,
-            ]
-        )
-        for i in range(n_cols)
-    ]
+    label_prefix: str = "",
+) -> list[tuple[str, str]]:
+    """Format PreparedPose.prep_summary into compact Pose/Prep (or single prefixed) KV rows."""
+    n_res = prep_summary.get("n_residues")
+    chains = prep_summary.get("chains") or ()
+    pose_val = join_parts(
+        f"{n_res} res" if n_res is not None else None,
+        ", ".join(str(c) for c in chains) if chains else None,
+    )
 
-    def _fmt_row(cells: Sequence[str]) -> str:
-        if alignments is not None:
-            return sep.join(
-                f"{val:{align}{w}}" for val, align, w in zip(cells, alignments, widths, strict=True)
-            )
-        if n_cols == 1:
-            return str(cells[0])
-        prefix = sep.join(f"{val:<{w}}" for val, w in zip(cells[:-1], widths[:-1], strict=True))
-        return f"{prefix}{sep}{cells[-1]}"
+    prep_parts: list[str] = []
+    waters_mode = prep_summary.get("waters_mode")
+    waters_kept = int(prep_summary.get("waters_kept", 0) or 0)
+    waters_removed = int(prep_summary.get("waters_removed", 0) or 0)
+    if waters_mode == "excluded" and waters_removed:
+        prep_parts.append(f"waters 0 kept ({waters_removed} stripped)")
+    elif waters_mode == "all" and waters_kept:
+        prep_parts.append(f"waters {waters_kept} kept (all)")
+    elif waters_kept or waters_removed:
+        prep_parts.append(f"waters {waters_kept} kept ({waters_removed} pruned)")
 
-    header_line = _fmt_row(headers)
-    lines = [header_line, ("-" * len(header_line)) if rule else ""]
-    lines.extend(_fmt_row(row) for row in rows)
-    if footer_row is not None:
-        if rule:
-            lines.append("-" * len(header_line))
-        lines.append(_fmt_row(footer_row))
-    return "\n".join(lines)
+    metal_swaps = prep_summary.get("metal_swaps") or ()
+    if metal_swaps:
+        prep_parts.append(f"metal swaps {', '.join(str(s) for s in metal_swaps)}")
+
+    chromophores = prep_summary.get("chromophores") or ()
+    if chromophores:
+        prep_parts.append(f"chrom {', '.join(str(c) for c in chromophores)}")
+
+    ptms = prep_summary.get("ptms") or ()
+    if ptms:
+        prep_parts.append(f"PTMs {', '.join(str(p) for p in ptms)}")
+
+    params = prep_summary.get("params") or ()
+    if params:
+        prep_parts.append(f"params {', '.join(str(p) for p in params)}")
+
+    prep_val = join_parts(*prep_parts)
+
+    if label_prefix:
+        combined = join_parts(pose_val or None, prep_val or None)
+        return [(label_prefix, combined)] if combined else []
+
+    out: list[tuple[str, str]] = []
+    if pose_val:
+        out.append(("Pose", pose_val))
+    if prep_val:
+        out.append(("Prep", prep_val))
+    return out
 
 
 def print_rmsd_report(
@@ -114,29 +200,31 @@ def print_interface_iteration_report(
     interface_metrics: dict[str, dict],
     show_per_residue: bool = False,
 ) -> None:
-    """Print legacy terminal interface report verbatim (plus optional per-residue breakdown)."""
+    """Print terminal interface report (plus optional per-residue breakdown)."""
     pdb_info = pose_complexed.pdb_info()
-    print()
     for interface_name in interface_config:
         metrics = interface_metrics[interface_name]
-        print(f"{interface_name} - SCORE DECOMPOSITION (REU):")
-        print()
-        print(
-            f"{metrics['chains'][0]} + {metrics['chains'][1]} score (complexed): "
-            f"{metrics['complexed_score']:.2f}"
-        )
-        print(f"{metrics['chains'][0]} score (separated): {metrics['group_a_score_sep']:.2f}")
-        print(f"{metrics['chains'][1]} score (separated): {metrics['group_b_score_sep']:.2f}")
-        print(
-            f"{interface_name} ΔG: {metrics['interface_ΔG']:.2f} "
-            f"(complexed: {metrics['complexed_score']:.2f}, "
-            f"separated: {metrics['separated_score']:.2f})"
+        chain_a = _format_chain_label(metrics["chains"][0])
+        chain_b = _format_chain_label(metrics["chains"][1])
+        print_section(f"{interface_name} - SCORE DECOMPOSITION (REU)")
+        print_kv_block(
+            [
+                (f"{chain_a} + {chain_b} (complexed)", f"{metrics['complexed_score']:.2f}"),
+                (f"{chain_a} (separated)", f"{metrics['group_a_score_sep']:.2f}"),
+                (f"{chain_b} (separated)", f"{metrics['group_b_score_sep']:.2f}"),
+                (
+                    f"{interface_name} ΔG",
+                    (
+                        f"{metrics['interface_ΔG']:.2f} "
+                        f"(complexed: {metrics['complexed_score']:.2f}, "
+                        f"separated: {metrics['separated_score']:.2f})"
+                    ),
+                ),
+            ]
         )
 
         if show_per_residue:
-            print()
-            print(f"{interface_name} - PER-RESIDUE ΔG (REU, ΔG = Pair + Reorg):")
-            print()
+            print_section(f"{interface_name} - PER-RESIDUE ΔG (REU, ΔG = Pair + Reorg)")
             pair_map = metrics.get("per_residue_pair_ΔG", {})
             reorg_map = metrics.get("per_residue_reorg_ΔG", {})
             ranked = sorted(metrics["per_residue_ΔG"].items(), key=lambda x: x[1])
@@ -165,15 +253,18 @@ def print_interface_iteration_report(
                 format_table(
                     ("Rank", "Chain", "Residue", "ΔG", "Pair", "Reorg"),
                     rows,
-                    rule=False,
-                    sep=" ",
-                    alignments=("<", "<", "<", ">", ">", ">"),
+                    alignments=(">", "<", "<", ">", ">", ">"),
                     min_widths=(4, 5, 7, 6, 6, 6),
                 )
             )
-            print()
-            print(
-                f"Sum check: interface residues ({metrics.get('interface_res_sum', 0.0):.2f}) "
+            comp = metrics["composition"]
+            comp_str = (
+                f"hydrophobic: {comp['hydrophobic']}, "
+                f"polar: {comp['polar']}, "
+                f"charged: {comp['charged']}"
+            )
+            sum_check = (
+                f"interface ({metrics.get('interface_res_sum', 0.0):.2f}) "
                 f"+ non-interface reorg ({metrics.get('non_interface_reorg', 0.0):.2f})"
                 + (
                     f" + whole-body ({metrics.get('whole_body_residual', 0.0):.2f})"
@@ -182,17 +273,14 @@ def print_interface_iteration_report(
                 )
                 + f" = {metrics['interface_ΔG']:.2f} REU"
             )
-            print()
-            comp = metrics["composition"]
-            comp_str = (
-                f"hydrophobic: {comp['hydrophobic']}, "
-                f"polar: {comp['polar']}, "
-                f"charged: {comp['charged']}"
+            print_kv_block(
+                [
+                    ("Sum check", sum_check),
+                    ("Size", f"{metrics['size']} residues"),
+                    ("Composition", comp_str),
+                ],
+                leading_blank=True,
             )
-            print(f"{interface_name}:")
-            print(f"Size: {metrics['size']} residues")
-            print(f"Composition: {comp_str}")
-    print()
 
 
 def print_interface_summary_report(
@@ -213,15 +301,14 @@ def print_interface_summary_report(
         return mean_v, sd_v, med_v, min(vals), max(vals)
 
     pdb_info = pose_template.pdb_info()
-    print(f"=== INTERFACE SAMPLING SUMMARY ({n} iterations) ===")
-    print()
+    print_section(f"INTERFACE SAMPLING SUMMARY ({n} iterations)")
 
     for interface_name in interface_config:
         entries = [m[interface_name] for m in clone_metrics]
-        chains_a, chains_b = entries[0]["chains"]
+        chains_a = _format_chain_label(entries[0]["chains"][0])
+        chains_b = _format_chain_label(entries[0]["chains"][1])
 
-        print(f"{interface_name} ({chains_a} vs {chains_b}) - ENSEMBLE SUMMARY (REU):")
-        print()
+        print_section(f"{interface_name} ({chains_a} vs {chains_b}) - ENSEMBLE SUMMARY (REU)")
         rows = [
             (f"{chains_a} + {chains_b} (complexed)", [e["complexed_score"] for e in entries]),
             (f"{chains_a} (separated)", [e["group_a_score_sep"] for e in entries]),
@@ -230,22 +317,25 @@ def print_interface_summary_report(
             ("Interface ΔG", [e["interface_ΔG"] for e in entries]),
         ]
         stat_rows = [(lbl, *_stats(vals)) for lbl, vals in rows]
-        lbl_w = max(len(lbl) for lbl, *_ in stat_rows)
         mean_w = max(len(f"{r[1]:.2f}") for r in stat_rows)
         sd_w = max(len(f"{r[2]:.2f}") for r in stat_rows)
         med_w = max(len(f"{r[3]:.2f}") for r in stat_rows)
         min_w = max(len(f"{r[4]:.2f}") for r in stat_rows)
         max_w = max(len(f"{r[5]:.2f}") for r in stat_rows)
-        for lbl, mean_v, sd_v, med_v, min_v, max_v in stat_rows:
-            print(
-                f"> {lbl:<{lbl_w}} : {mean_v:{mean_w}.2f} ± {sd_v:{sd_w}.2f}  "
-                f"(median: {med_v:{med_w}.2f}, min: {min_v:{min_w}.2f}, max: {max_v:{max_w}.2f})"
+        kv_rows = [
+            (
+                lbl,
+                (
+                    f"{mean_v:{mean_w}.2f} ± {sd_v:{sd_w}.2f}  "
+                    f"(median: {med_v:{med_w}.2f}, min: {min_v:{min_w}.2f}, max: {max_v:{max_w}.2f})"
+                ),
             )
+            for lbl, mean_v, sd_v, med_v, min_v, max_v in stat_rows
+        ]
+        print_kv_block(kv_rows)
 
         if show_per_residue and any(e["per_residue_ΔG"] for e in entries):
-            print()
-            print(f"{interface_name} - MEAN PER-RESIDUE ΔG (REU, ΔG = Pair + Reorg):")
-            print()
+            print_section(f"{interface_name} - MEAN PER-RESIDUE ΔG (REU, ΔG = Pair + Reorg)")
             res_keys = list(dict.fromkeys(r for e in entries for r in e["per_residue_ΔG"]))
             agg_res = [
                 (
@@ -290,9 +380,7 @@ def print_interface_summary_report(
                 format_table(
                     ("Rank", "Chain", "Residue", "Mean", "SD", "Pair", "Reorg"),
                     pr_rows,
-                    rule=False,
-                    sep=" ",
-                    alignments=("<", "<", "<", ">", ">", ">", ">"),
+                    alignments=(">", "<", "<", ">", ">", ">", ">"),
                     min_widths=(4, 5, 7, 6, 6, 6, 6),
                 )
             )
@@ -300,14 +388,13 @@ def print_interface_summary_report(
             mean_non_iface = statistics.mean([e.get("non_interface_reorg", 0.0) for e in entries])
             mean_whole_body = statistics.mean([e.get("whole_body_residual", 0.0) for e in entries])
             mean_total_dg = statistics.mean([e["interface_ΔG"] for e in entries])
-            print()
-            print(
-                f"Mean sum check: interface ({mean_iface_sum:.2f}) "
+            mean_check = (
+                f"interface ({mean_iface_sum:.2f}) "
                 f"+ non-interface reorg ({mean_non_iface:.2f})"
                 + (f" + whole-body ({mean_whole_body:.2f})" if abs(mean_whole_body) >= 0.01 else "")
                 + f" = {mean_total_dg:.2f} REU"
             )
-        print()
+            print_kv_block([("Mean check", mean_check)], leading_blank=True)
 
 
 def print_dissociation_summary_report(
@@ -318,35 +405,43 @@ def print_dissociation_summary_report(
     ref_distance: float,
 ) -> None:
     """Print aggregate per-distance ΔG and pure-REU gradient summary across replicate clones."""
-    print(
-        "=== PER-DISTANCE DISSOCIATION ANALYSIS SUMMARY "
-        f"({interface_name}, {num_clones} clones, ref={ref_distance:.1f} Å) ==="
+    print_section(
+        f"PER-DISTANCE DISSOCIATION ANALYSIS SUMMARY "
+        f"({interface_name}, {num_clones} clones, ref={ref_distance:.1f} Å)"
     )
-    print()
     dist_prec = max(
         2,
         *(len(f"{row['distance']:.6f}".rstrip("0").split(".")[1]) for row in per_distance),
     )
-    dist_w = max((len(f"{row['distance']:.{dist_prec}f}") for row in per_distance), default=1)
-    mean_w = max((len(f"{row['mean_dg']:.2f}") for row in per_distance), default=1)
-    sd_w = max((len(f"{row['sd_dg']:.2f}") for row in per_distance), default=1)
-    for row in per_distance:
-        print(
-            f"d = {row['distance']:{dist_w}.{dist_prec}f} Å : "
-            f"{row['mean_dg']:{mean_w}.2f} ± {row['sd_dg']:{sd_w}.2f}"
+    dist_rows = [
+        (
+            f"{row['distance']:.{dist_prec}f}",
+            f"{row['mean_dg']:.2f}",
+            f"{row['sd_dg']:.2f}",
         )
-    print()
+        for row in per_distance
+    ]
+    print(
+        format_table(
+            ("Distance (Å)", "Mean ΔG (REU)", "SD (REU)"),
+            dist_rows,
+            alignments=(">", ">", ">"),
+        )
+    )
     summary_rows = [
         ("Bound ΔG", summary["mean_bound_dg_reu"], summary["sd_bound_dg_reu"]),
         ("Gradient mean ΔG", summary["mean_gradient_dg_reu"], summary["sd_gradient_dg_reu"]),
         ("Integrated ΔG (AUC)", summary["mean_auc_reu_ang"], summary["sd_auc_reu_ang"]),
     ]
-    lbl_w = max(len(lbl) for lbl, _, _ in summary_rows)
     s_mean_w = max(len(f"{mean_v:.2f}") for _, mean_v, _ in summary_rows)
     s_sd_w = max(len(f"{sd_v:.2f}") for _, _, sd_v in summary_rows)
-    for lbl, mean_v, sd_v in summary_rows:
-        print(f"{lbl:<{lbl_w}} : {mean_v:{s_mean_w}.2f} ± {sd_v:{s_sd_w}.2f}")
-    print()
+    print_kv_block(
+        [
+            (lbl, f"{mean_v:{s_mean_w}.2f} ± {sd_v:{s_sd_w}.2f}")
+            for lbl, mean_v, sd_v in summary_rows
+        ],
+        leading_blank=True,
+    )
 
 
 def print_dock_summary_report(
@@ -375,10 +470,8 @@ def print_dock_summary_report(
         )
         for rank, p in enumerate(shown, start=1)
     ]
-    print(f"=== POSE DOCKING SUMMARY ({interface_name}, {n} clones) ===")
-    print()
-    print(format_table(headers, rows))
-    print()
+    print_section(f"POSE DOCKING SUMMARY ({interface_name}, {n} clones)")
+    print(format_table(headers, rows, alignments=(">", ">", ">", ">", ">", ">", ">", ">", ">")))
 
 
 def print_per_residue_energy_report(
@@ -412,10 +505,8 @@ def print_per_residue_energy_report(
         if (top_n > 0 and len(shown) < len(ranked))
         else f"all {len(shown)}"
     )
-    print(f"=== PER-RESIDUE ENERGY BREAKDOWN ({label_suffix}, weighted REU) ===")
-    print()
-    print(format_table(headers, rows))
-    print()
+    print_section(f"PER-RESIDUE ENERGY BREAKDOWN ({label_suffix}, weighted REU)")
+    print(format_table(headers, rows, alignments=(">", "<", "<", ">", ">", ">", ">", ">", ">")))
 
 
 def print_pose_ddg_report(
@@ -429,11 +520,9 @@ def print_pose_ddg_report(
     Print whole-pose term-by-term ΔΔG, local-vs-remote shell summary,
     and optional per-residue table.
     """
-    print(
-        "=== WHOLE-POSE ΔΔG DECOMPOSITION "
-        f"(Mut - WT, {ddg_result['scorefxn_name']}, weighted REU) ==="
+    print_section(
+        f"WHOLE-POSE ΔΔG DECOMPOSITION (Mut - WT, {ddg_result['scorefxn_name']}, weighted REU)"
     )
-    print()
 
     headers = ("Term", "WT", "Mut", "ΔΔG")
     rows = [
@@ -446,15 +535,14 @@ def print_pose_ddg_report(
         f"{ddg_result['mut_score']:.3f}",
         f"{ddg_result['total_ddg']:+.3f}",
     )
-    print(format_table(headers, rows, footer_row=total_row))
-    print()
+    print(format_table(headers, rows, alignments=("<", ">", ">", ">"), footer_row=total_row))
 
     mut_rows = ddg_result["mutated_residues"]
+    summary_rows: list[tuple[str, str | None]]
     if mut_rows:
         mut_tags = ", ".join(f"{r['chain']}:{r['residue']}" for r in mut_rows)
-        print(f"Mutated residue(s) ({len(mut_rows)}): {mut_tags}")
-        print()
         summary_rows = [
+            (f"Mutated ({len(mut_rows)})", mut_tags),
             (
                 f"Mutated site(s) ({len(mut_rows)} res)",
                 (
@@ -476,9 +564,8 @@ def print_pose_ddg_report(
             ("Aligned Cα RMSD", f"{ddg_result['ca_rmsd']:.3f} Å"),
         ]
     else:
-        print("No sequence differences detected between WT and Mutant poses.")
-        print()
         summary_rows = [
+            ("Mutated", "none (no sequence differences detected)"),
             ("Aligned Cα RMSD", f"{ddg_result['ca_rmsd']:.3f} Å"),
         ]
 
@@ -495,10 +582,7 @@ def print_pose_ddg_report(
             )
         )
 
-    lbl_w = max(len(lbl) for lbl, _ in summary_rows)
-    for lbl, val in summary_rows:
-        print(f"> {lbl:<{lbl_w}} = {val}")
-    print()
+    print_kv_block(summary_rows, leading_blank=True)
 
     if not show_per_residue:
         return
@@ -509,9 +593,12 @@ def print_pose_ddg_report(
     filtered.sort(key=lambda r: (not r["is_mutated"], -abs(r["ddg"])))
     shown = filtered[:top_n] if top_n > 0 else filtered
 
+    print_section(
+        f"PER-RESIDUE ΔΔG BREAKDOWN ({len(shown)}/{len(filtered)} residues, "
+        f"|ΔΔG| >= {min_abs_ddg:g} REU)"
+    )
     if not shown:
-        print(f"No per-residue ΔΔG entries with |ΔΔG| >= {min_abs_ddg:.2f} REU")
-        print()
+        print_kv_block([("Entries", f"none with |ΔΔG| >= {min_abs_ddg:.2f} REU")])
         return
 
     pr_headers = (
@@ -546,12 +633,12 @@ def print_pose_ddg_report(
         for rank, r in enumerate(shown, start=1)
     ]
     print(
-        f"=== PER-RESIDUE ΔΔG BREAKDOWN ({len(shown)}/{len(filtered)} residues, "
-        f"|ΔΔG| >= {min_abs_ddg:g} REU) ==="
+        format_table(
+            pr_headers,
+            pr_rows,
+            alignments=(">", "<", "<", ">", ">", ">", ">", ">", ">", ">", ">", "<"),
+        )
     )
-    print()
-    print(format_table(pr_headers, pr_rows))
-    print()
 
 
 def _format_mutation_table(
@@ -574,8 +661,10 @@ def _format_mutation_table(
             "ΔdSASA",
             "Sidechain",
         )
+        alignments = (">", "<", ">", ">", ">", ">", ">", ">", ">", "<")
     else:
         headers = ("Rank", "Variant", "Score", "ΔΔG", "Δshell", "Δfa_rep", "Sidechain")
+        alignments = (">", "<", ">", ">", ">", ">", "<")
 
     rows: list[tuple[str, ...]] = []
     for rank, e in enumerate(ranked_entries, start=1):
@@ -609,10 +698,11 @@ def _format_mutation_table(
         else:
             rows.append((*base, sc_summary))
 
-    print(title)
-    print()
-    print(format_table(headers, rows))
-    print()
+    clean_title = title.strip()
+    if clean_title.startswith("=== ") and clean_title.endswith(" ==="):
+        clean_title = clean_title[4:-4]
+    print_section(clean_title)
+    print(format_table(headers, rows, alignments=alignments))
 
 
 def print_mutation_ensemble_report(
@@ -648,15 +738,15 @@ def print_mutation_ensemble_report(
             site_lbl = "+".join(site_key)
             group_ranked = sorted(group_entries, key=lambda e: e["ddg"])
             _format_mutation_table(
-                f"=== PER-SITE MUTAGENESIS SUMMARY : {site_lbl} "
-                f"({len(group_ranked)} variants, {mode_lbl}) ===",
+                f"PER-SITE MUTAGENESIS SUMMARY : {site_lbl} "
+                f"({len(group_ranked)} variants, {mode_lbl})",
                 group_ranked,
                 has_interface=has_interface,
             )
 
     ranked = sorted(entries, key=lambda e: e["ddg"])
     _format_mutation_table(
-        f"=== GLOBAL MUTAGENESIS SUMMARY ({len(ranked)} variants, {mode_lbl}) ===",
+        f"GLOBAL MUTAGENESIS SUMMARY ({len(ranked)} variants, {mode_lbl})",
         ranked,
         has_interface=has_interface,
     )
@@ -669,19 +759,20 @@ def print_interface_comparison(
 ) -> None:
     """Print single-pose InterfaceAnalyzerMover metrics or a WT vs Mutant delta table."""
     if mut_metrics is None:
-        print(f"=== INTERFACE METRICS ({interface_name}) ===")
-        print()
-        print(f"> i_e    = {wt_metrics['interface_energy']:.2f} REU")
-        print(f"> s_c    = {wt_metrics['sc']:.3f}")
-        print(f"> dSASA  = {wt_metrics['dSASA']:.1f} Å²")
-        print(f"> nres   = {wt_metrics['nres_int']}")
-        print(f"> hb_bb  = {wt_metrics['hbond_bb']:.2f}")
-        print(f"> fa_rep = {wt_metrics['fa_rep']:.2f}")
-        print()
+        print_section(f"INTERFACE METRICS ({interface_name})")
+        print_kv_block(
+            [
+                ("i_e", f"{wt_metrics['interface_energy']:.2f} REU"),
+                ("s_c", f"{wt_metrics['sc']:.3f}"),
+                ("dSASA", f"{wt_metrics['dSASA']:.1f} Å²"),
+                ("nres", f"{wt_metrics['nres_int']}"),
+                ("hb_bb", f"{wt_metrics['hbond_bb']:.2f}"),
+                ("fa_rep", f"{wt_metrics['fa_rep']:.2f}"),
+            ]
+        )
         return
 
-    print(f"=== INTERFACE ΔΔG COMPARISON ({interface_name}, Mut - WT) ===")
-    print()
+    print_section(f"INTERFACE ΔΔG COMPARISON ({interface_name}, Mut - WT)")
     headers = ("Metric", "WT", "Mut", "Δ")
     rows = [
         (
@@ -721,8 +812,7 @@ def print_interface_comparison(
             f"{mut_metrics['fa_rep'] - wt_metrics['fa_rep']:+.2f}",
         ),
     ]
-    print(format_table(headers, rows))
-    print()
+    print(format_table(headers, rows, alignments=("<", ">", ">", ">")))
 
 
 def format_sidechain_summary(sidechains: list[dict]) -> list[str]:

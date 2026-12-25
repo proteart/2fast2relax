@@ -72,7 +72,10 @@ EXPECTED_EXPORTS = {
     "emit_export",
     "extract_subpose_by_chains",
     "extract_subpose_by_residues",
+    "format_constraints_summary",
     "format_elapsed",
+    "format_prep_summary_lines",
+    "format_rmsd_summary_lines",
     "format_sidechain_summary",
     "format_table",
     "get_coordinating_residues",
@@ -306,6 +309,7 @@ def test_engine_lazy_import_no_pyrosetta() -> None:
         "import sys; "
         "from engine import ("
         "ConstraintConfig, RelaxConfig, format_table, print_rmsd_report, "
+        "format_constraints_summary, format_rmsd_summary_lines, format_prep_summary_lines, "
         "is_water, is_metal, is_ligand, is_chromophore, "
         "sinusoidal_ramp, resolve_smallshear_scale, resolve_relax_schedule, "
         "rank_dock_poses, compute_dissociation_metrics, "

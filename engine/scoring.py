@@ -10,6 +10,7 @@ from pyrosetta.rosetta.core.pose import Pose, append_pose_to_pose
 from pyrosetta.rosetta.core.scoring import ScoreFunction, ScoreFunctionFactory, score_type_from_name
 from pyrosetta.rosetta.protocols.analysis import InterfaceAnalyzerMover
 
+from core.console import format_table
 from core.constants import (
     ANGLE,
     ATOM_PAIR,
@@ -493,13 +494,14 @@ def score_and_report_dry(
         if leading_blank:
             print()
         print(header)
-        print()
-        name_w = max((len(name) for name, _ in term_rows), default=0)
-        val_w = max((len(f"{val:.3f}") for _, val in term_rows), default=1)
-        for term_name, weighted_val in term_rows:
-            print(f"> {term_name:<{name_w}} = {weighted_val:{val_w}.3f}")
-        print()
-        print(f"Total score (weighted REU) = {score_clean:.3f}")
+        print(
+            format_table(
+                ("Term", "REU"),
+                [(term_name, f"{weighted_val:.3f}") for term_name, weighted_val in term_rows],
+                alignments=("<", ">"),
+                footer_row=("Total score", f"{score_clean:.3f}"),
+            )
+        )
         print()
         if (
             show_rmsd

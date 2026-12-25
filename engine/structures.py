@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from pyrosetta.rosetta.core.pose import Pose
 
 from core.cli import format_elapsed, is_cif_path, windows_to_wsl_path
+from core.console import print_kv_block
 
 
 def strip_virtual_root(pose: Pose) -> Pose:
@@ -167,12 +168,18 @@ def dump_final_pose(
                 f.write(pdb_body)
 
     if verbose:
-        print(f"Dumped final pose to {output_pdb_path}")
-        if start_time is not None:
-            total_elapsed = format_elapsed(time.perf_counter() - start_time)
-            print()
-            print(f"(Total elapsed time: {total_elapsed})")
-        print()
+        print_kv_block(
+            [
+                ("Output", output_pdb_path),
+                (
+                    "Elapsed",
+                    format_elapsed(time.perf_counter() - start_time)
+                    if start_time is not None
+                    else None,
+                ),
+            ],
+            leading_blank=True,
+        )
     return output_pdb_path
 
 

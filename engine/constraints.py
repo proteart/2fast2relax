@@ -728,7 +728,9 @@ def add_metal_coordination_constraints(
     chi_stddev_deg: float = METAL_DIHEDRAL_STDDEV,
     constrain_proton_chi: bool = False,
     verbose: bool = True,
-) -> int:
+    *,
+    return_breakdown: bool = False,
+) -> int | tuple[int, int, int]:
     """
     Add:
       1. Flat-harmonic AtomPairConstraints (distance) between metal and donors.
@@ -833,6 +835,8 @@ def add_metal_coordination_constraints(
             f"{n_pair_constraints} distances, {n_angle_constraints} angles, and "
             f"{n_dihedral_constraints} internal dihedrals constraints added"
         )
+    if return_breakdown:
+        return n_pair_constraints, n_angle_constraints, n_dihedral_constraints
     return n_pair_constraints + n_angle_constraints + n_dihedral_constraints
 
 
@@ -846,7 +850,9 @@ def add_chromophore_link_constraints(
     angle_tol_deg: float = CHROMOPHORE_LINK_ANGLE_TOLERANCE,
     omega_stddev_deg: float = CHROMOPHORE_LINK_OMEGA_STDDEV,
     verbose: bool = True,
-) -> int:
+    *,
+    return_breakdown: bool = False,
+) -> int | tuple[int, int, int]:
     """
     Preserve exact covalent peptide bond lengths, flanking bond angles, and omega torsions
     entering/leaving each fixed polymer chromophore during Cartesian minimization.
@@ -968,6 +974,8 @@ def add_chromophore_link_constraints(
             "Chromophore links - "
             f"{n_bonds} bonds, {n_angles} angles, and {n_dihedrals} omegas constrained"
         )
+    if return_breakdown:
+        return n_bonds, n_angles, n_dihedrals
     return n_bonds + n_angles + n_dihedrals
 
 
@@ -1064,11 +1072,13 @@ def add_constraints(
     interface_tolerance: float = INTERFACE_DISTANCE_TOLERANCE,
     interface_scale: float | None = INTERFACE_CONSTRAINT_SCALE,
     verbose: bool = True,
-) -> None:
+    detailed: bool = False,
+) -> dict:
     """
     Meta constraint setter: attach coordinate, interface, metal, base-pair,
-    and chromophore link constraints as applicable.
+    and chromophore link constraints as applicable. Returns counts breakdown dict.
     """
+    child_verbose = bool(verbose and detailed)
     _, has_nucleic, _, _, _, has_metal, _ = detect_residue_types(pose)
 
     chrom_indices = set(chromophore_res_indices or ()) | {
@@ -1082,6 +1092,13 @@ def add_constraints(
     else:
         eff_term_tol = float(coord_terminus_tolerance)
 
+    n_coord = 0
+    n_iface = 0
+    metal_counts: tuple[int, int, int] = (0, 0, 0)
+    bp_counts: tuple[int, int] = (0, 0)
+    chrom_counts: tuple[int, int, int] = (0, 0, 0)
+    disabled: list[str] = []
+
     if coordinate_scale is not None and float(coordinate_scale) < 0.0:
         raise ValueError(f"coordinate_scale must be >= 0 or None (got {coordinate_scale}).")
     eff_coord_on = add_coordinate and (coordinate_scale is not None)
@@ -1092,7 +1109,7 @@ def add_constraints(
         and initial is not None
         and current is not None
     ):
-        add_coordinate_constraints(
+        n_coord = add_coordinate_constraints(
             pose,
             anchor_atom_id,
             coordinate_stddev=coord_stddev,
@@ -1111,10 +1128,12 @@ def add_constraints(
             scale_ligand=scale_ligand,
             tolerance=float(coord_tolerance),
             terminus_tolerance=eff_term_tol,
-            verbose=verbose,
+            verbose=child_verbose,
         )
-    elif not eff_coord_on and verbose:
-        print("Coordinates - disabled (--coordinate-scale off)")
+    elif not eff_coord_on:
+        disabled.append("coord")
+        if child_verbose:
+            print("Coordinates - disabled (--coordinate-scale off)")
 
     if interface_scale is not None and float(interface_scale) < 0.0:
         raise ValueError(f"interface_scale must be >= 0 or None (got {interface_scale}).")
@@ -1124,43 +1143,68 @@ def add_constraints(
         interface_residues_dict and any(v.get("residues") for v in interface_residues_dict.values())
     )
     if eff_interface_on and interface_scale is not None and has_interface_residues:
-        add_interface_constraints(
+        n_iface = add_interface_constraints(
             pose,
             interface_residues_dict,
             distance_stddev=interface_stddev,
             distance_cutoff=interface_cutoff,
             tolerance=interface_tolerance,
             scale=float(interface_scale),
-            verbose=verbose,
+            verbose=child_verbose,
         )
-    elif eff_interface_on and verbose:
+    elif eff_interface_on and child_verbose:
         print("No interacting partner detected - skipping interface constraints")
-    elif not eff_interface_on and verbose:
-        print("Interfaces - disabled (--interface-scale off)")
+    elif not eff_interface_on:
+        disabled.append("iface")
+        if child_verbose:
+            print("Interfaces - disabled (--interface-scale off)")
 
     if add_metal and has_metal:
-        add_metal_coordination_constraints(pose, ref_pose=initial, verbose=verbose)
-    elif add_metal and verbose:
+        metal_res = add_metal_coordination_constraints(
+            pose,
+            ref_pose=initial,
+            verbose=child_verbose,
+            return_breakdown=True,
+        )
+        assert isinstance(metal_res, tuple)
+        metal_counts = metal_res
+    elif add_metal and child_verbose:
         print("No metal residues detected - skipping metal coordination constraints")
-    elif not add_metal and verbose:
-        print("Metal coordination - disabled (--metal-constraint off)")
+    elif not add_metal:
+        disabled.append("metal")
+        if child_verbose:
+            print("Metal coordination - disabled (--metal-constraint off)")
 
     if add_basepair and has_nucleic:
-        add_basepair_constraints(
+        bp_counts = add_basepair_constraints(
             pose,
             hbond_stddev=WATSON_CRICK_DISTANCE_STDDEV,
             coplanarity_stddev_deg=WATSON_CRICK_COPLANARITY_STDDEV,
-            verbose=verbose,
+            verbose=child_verbose,
         )
-    elif add_basepair and verbose:
+    elif add_basepair and child_verbose:
         print("No nucleic acid residues detected - skipping base-pairing constraints")
-    elif not add_basepair and verbose:
-        print("Base-pairing - disabled (--basepair-constraint off)")
+    elif not add_basepair:
+        disabled.append("basepair")
+        if child_verbose:
+            print("Base-pairing - disabled (--basepair-constraint off)")
 
     if add_chromophore and chrom_indices:
-        add_chromophore_link_constraints(
+        chrom_res = add_chromophore_link_constraints(
             pose,
             chrom_indices,
             ref_pose=initial,
-            verbose=verbose,
+            verbose=child_verbose,
+            return_breakdown=True,
         )
+        assert isinstance(chrom_res, tuple)
+        chrom_counts = chrom_res
+
+    return {
+        "coord": n_coord,
+        "iface": n_iface,
+        "metal": metal_counts,
+        "basepair": bp_counts,
+        "chromophore": chrom_counts,
+        "disabled": disabled,
+    }

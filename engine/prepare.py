@@ -25,6 +25,7 @@ from pyrosetta.rosetta.core.scoring import ScoreFunction
 from pyrosetta.rosetta.utility import vector1_core_chemical_VariantType
 
 from core.cli import is_cif_path, windows_to_wsl_path
+from core.console import print_warn
 from core.constants import (
     METAL_COORDINATION_CUTOFF,
     METAL_COORDINATION_PREFILTER_PAD,
@@ -107,6 +108,7 @@ class PreparedPose:
     score_waters: bool = False
     scorefxn_name: str = SCORE_DEFAULT_SCOREFXN
     relax_history: list[dict] = field(default_factory=list)
+    prep_summary: dict = field(default_factory=dict)
 
     def clone(self) -> PreparedPose:
         """Return an independent copy suitable for branching (e.g., bound/unbound or WT/mutant)."""
@@ -137,6 +139,7 @@ class PreparedPose:
             score_waters=self.score_waters,
             scorefxn_name=self.scorefxn_name,
             relax_history=[dict(row) for row in self.relax_history],
+            prep_summary=dict(self.prep_summary),
         )
 
 
@@ -267,15 +270,17 @@ def init_pyrosetta(
     seed: int | None = None,
     extra_flags: str = "",
     verbose: bool = True,
+    detailed: bool = False,
 ) -> None:
     """
     Initialize PyRosetta with multithreading, water retention, rotamer flags,
     and muted log channels.
     """
+    show_detail = bool(verbose and detailed)
     if pyrosetta.rosetta.basic.was_init_called():
         if seed is not None:
             pyrosetta.rosetta.numeric.random.rg().set_seed(int(seed))
-        if verbose:
+        if show_detail:
             print()
             print("PyRosetta already initialized; skipping re-initialization")
         return
@@ -300,7 +305,7 @@ def init_pyrosetta(
         tail_parts.append(extra_flags.strip())
     extra_tail = (" " + " ".join(tail_parts)) if tail_parts else ""
 
-    if verbose:
+    if show_detail:
         print()
         print("Initializing PyRosetta...")
         if extra_params:
@@ -319,16 +324,21 @@ def init_pyrosetta(
     )
     _LOADED_INIT_PARAMS.update(os.path.abspath(p) for p in raw_params)
 
-    if verbose:
+    if show_detail:
         print()
         print("PyRosetta initialized")
 
 
-def init_pymol_mover(keep_history: bool = True, verbose: bool = True) -> PyMOLMover:
+def init_pymol_mover(
+    keep_history: bool = True,
+    verbose: bool = True,
+    *,
+    detailed: bool = False,
+) -> PyMOLMover:
     """Create and configure a PyMOLMover."""
     pmm = PyMOLMover()
     pmm.keep_history(keep_history)
-    if verbose:
+    if verbose and detailed:
         print()
         print("PyMOL Mover initialized")
     return pmm
@@ -338,6 +348,8 @@ def load_pose(
     input_pdb_path: str,
     extra_params: Iterable[str] | None = None,
     verbose: bool = True,
+    *,
+    detailed: bool = False,
 ) -> Pose:
     """Load a pose from PDB, registering any post-init .params on PoseResidueTypeSet if needed."""
     params_list = [p for p in (extra_params or ()) if os.path.isfile(p)]
@@ -396,7 +408,7 @@ def load_pose(
     if pose.total_residue() == 0:
         raise ValueError(f"Loaded empty pose (0 residues) from {input_pdb_path}.")
 
-    if verbose:
+    if verbose and detailed:
         print()
         print(f"Input structure: {input_pdb_path}")
     return pose
@@ -410,6 +422,9 @@ def strip_non_interacting_waters(
     polar_only: bool = True,
     polar_elements: tuple[str, ...] = WATER_POLAR_ELEMENTS,
     verbose: bool = True,
+    *,
+    detailed: bool = False,
+    counts_out: list[int] | None = None,
 ) -> Pose:
     """
     Retain structural waters that directly stabilize the complex:
@@ -444,6 +459,8 @@ def strip_non_interacting_waters(
                 target_res_atoms.append(res_atoms)
 
     if not water_indices:
+        if counts_out is not None:
+            counts_out[:] = [0, 0]
         return pose
 
     waters_to_delete: list[int] = []
@@ -487,7 +504,9 @@ def strip_non_interacting_waters(
         delete_residues_fast(pose, waters_to_delete)
 
     kept = len(water_indices) - len(waters_to_delete)
-    if verbose:
+    if counts_out is not None:
+        counts_out[:] = [kept, len(waters_to_delete)]
+    if verbose and detailed:
         print()
         print(f"Kept {kept} structural waters, removed {len(waters_to_delete)} surface/bulk waters")
     return pose
@@ -588,6 +607,7 @@ def build_interface_fold_tree(
     *,
     metal_cutoff: float = METAL_COORDINATION_CUTOFF,
     verbose: bool = True,
+    detailed: bool = False,
 ) -> tuple[FoldTree, int, int]:
     """
     Build and attach a grouped FoldTree rooted at `virtual_root` for rigid-body
@@ -764,7 +784,7 @@ def build_interface_fold_tree(
         elif edge.start() == virtual_root and edge.stop() == anchor_b:
             jump_b_id = j
 
-    if verbose:
+    if verbose and detailed:
         water_jumps = 0
         jump_rows: list[tuple[str, str, str]] = []
         for j in range(1, ft.num_jump() + 1):
@@ -796,6 +816,9 @@ def deprotonate_all_coordinating_residues(
     unprotonate_residues: tuple[str, ...] = METAL_UNPROTONATE_RESIDUES,
     deprotonate_residues: tuple[str, ...] = METAL_DEPROTONATE_RESIDUES,
     verbose: bool = True,
+    *,
+    detailed: bool = False,
+    swaps_out: list[tuple[int, str, str]] | None = None,
 ) -> Pose:
     """
     Safely adjust protonation/tautomer states ONLY for protein residues that
@@ -806,13 +829,14 @@ def deprotonate_all_coordinating_residues(
     Backbone carbonyl/amide coordination, waters, ligands, and neutral hydroxyls
     (SER/THR/TYR unless opted in) are left untouched.
     """
+    show_detail = bool(verbose and detailed)
     metal_indices = [
         i
         for i in range(1, pose.total_residue() + 1)
         if not pose.residue(i).is_virtual_residue() and is_metal(pose.residue(i))
     ]
     if not metal_indices:
-        if verbose:
+        if show_detail:
             print("No metal ions detected - skipping coordinating residue deprotonation")
             print()
         return pose
@@ -856,7 +880,7 @@ def deprotonate_all_coordinating_residues(
             coordinating_res_ids.add(r_idx)
 
     if not coordinating_res_ids:
-        if verbose:
+        if show_detail:
             print("No eligible sidechain-coordinating residues detected")
             print()
         return pose
@@ -896,8 +920,8 @@ def deprotonate_all_coordinating_residues(
 
                 if d_nd1 <= distance_cutoff and d_ne2 <= distance_cutoff:
                     if verbose:
-                        print(
-                            f"Warning: Bridging histidine residue {r_idx} ({old_full_name}) "
+                        print_warn(
+                            f"Bridging histidine residue {r_idx} ({old_full_name}) "
                             "coordinates metals on both ND1 and NE2; leaving tautomer unchanged"
                         )
                 else:
@@ -963,8 +987,8 @@ def deprotonate_all_coordinating_residues(
                 pose.replace_residue(r_idx, new_res, True)
                 did_swap = True
             elif verbose:
-                print(
-                    f"Warning: no DEPROTONATED/CYZ ResidueType found for residue {r_idx} "
+                print_warn(
+                    f"No DEPROTONATED/CYZ ResidueType found for residue {r_idx} "
                     f"({old_full_name}); leaving unchanged"
                 )
 
@@ -974,8 +998,11 @@ def deprotonate_all_coordinating_residues(
                 pose.set_chi(c_idx, r_idx, orig_chis[c_idx - 1])
             swapped.append((r_idx, old_full_name, new_res.name()))
 
+    if swaps_out is not None:
+        swaps_out.extend(swapped)
+
     pose.update_residue_neighbors()
-    if verbose:
+    if show_detail:
         colon = ":" if swapped else ""
         print(
             f"Swapped {len(swapped)} sidechain-coordinating residues to unprotonated states{colon}"
@@ -988,6 +1015,54 @@ def deprotonate_all_coordinating_residues(
                 print(f"Residue {idx:>{idx_w}}: {old_n:<{old_w}} -> {new_n}")
         print()
     return pose
+
+
+def _summarize_chain_tags(pose: Pose, chain_starts: list[int], chain_ends: list[int]) -> list[str]:
+    """Build compact per-chain summary tags like 'A(185 prot)', 'C(ATP)', or 'E(18 HOH)'."""
+    pdb_info = pose.pdb_info()
+    tags: list[str] = []
+    for i, (start, end) in enumerate(zip(chain_starts, chain_ends, strict=True), start=1):
+        res_indices = [r for r in range(start, end + 1) if not pose.residue(r).is_virtual_residue()]
+        if not res_indices:
+            continue
+        cid = pdb_info.chain(res_indices[0]).strip() if pdb_info is not None else str(i)
+        n_prot = 0
+        n_dna = 0
+        n_rna = 0
+        n_wat = 0
+        het_names: list[str] = []
+        for r in res_indices:
+            res = pose.residue(r)
+            if is_water(res):
+                n_wat += 1
+            elif res.is_DNA():
+                n_dna += 1
+            elif res.is_RNA():
+                n_rna += 1
+            elif res.is_protein() and not is_chromophore(res):
+                n_prot += 1
+            else:
+                het_names.append(res.name3().strip())
+        total = len(res_indices)
+        if n_wat == total:
+            tags.append(f"{cid}({total} HOH)")
+        elif n_prot == total:
+            tags.append(f"{cid}({total} prot)")
+        elif n_dna == total:
+            tags.append(f"{cid}({total} dna)")
+        elif n_rna == total:
+            tags.append(f"{cid}({total} rna)")
+        elif len(het_names) == total:
+            uniq = list(dict.fromkeys(het_names))
+            if total == 1:
+                tags.append(f"{cid}({uniq[0]})")
+            elif len(uniq) == 1:
+                tags.append(f"{cid}({total} {uniq[0]})")
+            else:
+                tags.append(f"{cid}({','.join(uniq)})")
+        else:
+            tags.append(f"{cid}({total} res)")
+    return tags
 
 
 def prepare_pose(
@@ -1010,6 +1085,7 @@ def prepare_pose(
     pocket_cutoff: float = POCKET_RESIDUE_DISTANCE_CUTOFF,
     scorefxn_name: str | None = SCORE_DEFAULT_SCOREFXN,
     verbose: bool = True,
+    detailed: bool = False,
 ) -> PreparedPose:
     """
     Meta pose-preparation pipeline shared across protocol wrappers:
@@ -1019,6 +1095,7 @@ def prepare_pose(
       4. Adjust metal-coordinating residue protonation/tautomer states.
       5. Snapshot `initial`, detect chains, coordinating residues, and ligand/metal pocket residues.
     """
+    show_detail = bool(verbose and detailed)
     input_pdb_path = windows_to_wsl_path(input_pdb)
     extra_params = discover_rosetta_params(input_pdb_path)
 
@@ -1029,22 +1106,33 @@ def prepare_pose(
             seed=seed,
             extra_flags=extra_flags,
             verbose=verbose,
+            detailed=detailed,
         )
     elif seed is not None:
         pyrosetta.rosetta.numeric.random.rg().set_seed(int(seed))
 
-    pmm = init_pymol_mover(keep_history=True, verbose=verbose) if use_pymol else None
-    pose = load_pose(input_pdb_path, extra_params=extra_params, verbose=verbose)
+    pmm = (
+        init_pymol_mover(keep_history=True, verbose=verbose, detailed=detailed)
+        if use_pymol
+        else None
+    )
+    pose = load_pose(input_pdb_path, extra_params=extra_params, verbose=verbose, detailed=detailed)
 
+    waters_kept = 0
+    waters_removed = 0
     if strip_all_waters:
+        waters_mode = "excluded"
         wat_indices = [i for i in range(1, pose.total_residue() + 1) if is_water(pose.residue(i))]
         if wat_indices:
+            waters_removed = len(wat_indices)
             delete_residues_fast(pose, wat_indices)
             pose.update_residue_neighbors()
-            if verbose:
+            if show_detail:
                 print()
                 print(f"Stripped all {len(wat_indices)} waters (--exclude-waters)")
     elif strip_waters:
+        waters_mode = "structural"
+        wat_counts: list[int] = [0, 0]
         pose = strip_non_interacting_waters(
             pose,
             hbond_cutoff=hbond_cutoff,
@@ -1052,12 +1140,18 @@ def prepare_pose(
             min_polar_residues=min_polar_residues,
             polar_only=polar_only,
             verbose=verbose,
+            detailed=detailed,
+            counts_out=wat_counts,
         )
-    elif verbose:
-        n_kept = sum(1 for i in range(1, pose.total_residue() + 1) if is_water(pose.residue(i)))
-        if n_kept:
+        waters_kept, waters_removed = wat_counts
+    else:
+        waters_mode = "all"
+        waters_kept = sum(
+            1 for i in range(1, pose.total_residue() + 1) if is_water(pose.residue(i))
+        )
+        if show_detail and waters_kept:
             print()
-            print(f"Kept all {n_kept} input waters (--keep-waters)")
+            print(f"Kept all {waters_kept} input waters (--keep-waters)")
 
     addVirtualResAsRoot(pose)
     anchor_res = pose.total_residue()
@@ -1076,7 +1170,7 @@ def prepare_pose(
     chain_ends = [pose.chain_end(i + 1) for i in range(n_chains)]
     virtual_root = pose.total_residue()
 
-    if verbose:
+    if show_detail:
         print()
         print(f"Chains detected: {n_chains}")
         print()
@@ -1088,13 +1182,20 @@ def prepare_pose(
             print(f"Chain {chain_id}: {chain_starts[i]}-{chain_ends[i]}")
 
     build_fold_tree(pose, virtual_root)
-    if verbose:
+    if show_detail:
         print()
         print("=== INPUT POSE ===")
         print()
 
+    metal_swaps_raw: list[tuple[int, str, str]] = []
     if deprotonate_coordinating:
-        deprotonate_all_coordinating_residues(pose, distance_cutoff=metal_cutoff, verbose=verbose)
+        deprotonate_all_coordinating_residues(
+            pose,
+            distance_cutoff=metal_cutoff,
+            verbose=verbose,
+            detailed=detailed,
+            swaps_out=metal_swaps_raw,
+        )
 
     initial = pose.clone()
 
@@ -1103,9 +1204,15 @@ def prepare_pose(
         pdb_info.chain(pose.chain_begin(i)) if pdb_info is not None else str(i)
         for i in range(1, n_chains + 1)
     ]
-    if verbose:
+    if show_detail:
         print("Detected chain IDs:", chain_ids)
         print()
+
+    metal_swap_labels: list[str] = []
+    for idx, old_name, new_name in metal_swaps_raw:
+        old_base = old_name.split(":", 1)[0].strip()
+        num_lbl = f"{pdb_info.number(idx)}{pdb_info.icode(idx).strip()}" if pdb_info else str(idx)
+        metal_swap_labels.append(f"{old_base} {num_lbl} -> {new_name}")
 
     remark_chroms = discover_fixed_chromophore_remarks(input_pdb_path)
     chromophore_res_indices: set[int] = set()
@@ -1122,32 +1229,42 @@ def prepare_pose(
             if (cid, rid, res.name3().strip().upper()) in remark_chroms:
                 chromophore_res_indices.add(i)
 
-    if verbose and chromophore_res_indices:
-        labels = []
-        for idx in sorted(chromophore_res_indices):
-            rname = pose.residue(idx).name3().strip()
-            if pdb_info is not None:
-                labels.append(f"{idx} ({rname} {pdb_info.chain(idx)}:{pdb_info.number(idx)})")
-            else:
-                labels.append(f"{idx} ({rname})")
-        print(f"Fixed chromophore residue(s): {', '.join(labels)}")
+    chromophore_labels: list[str] = []
+    for idx in sorted(chromophore_res_indices):
+        rname = pose.residue(idx).name3().strip()
+        if pdb_info is not None:
+            chromophore_labels.append(
+                f"{rname} {pdb_info.chain(idx).strip()}:{pdb_info.number(idx)}"
+            )
+        else:
+            chromophore_labels.append(f"{rname} {idx}")
+    if show_detail and chromophore_res_indices:
+        detail_labels = [
+            f"{idx} ({lbl})"
+            for idx, lbl in zip(sorted(chromophore_res_indices), chromophore_labels, strict=True)
+        ]
+        print(f"Fixed chromophore residue(s): {', '.join(detail_labels)}")
         print()
 
     ptm_res_indices = [i for i in range(1, pose.total_residue() + 1) if is_ptm(pose.residue(i))]
-    if verbose and ptm_res_indices:
-        ptm_labels = []
-        for idx in ptm_res_indices:
-            full_name = pose.residue(idx).type().name()
-            if pdb_info is not None:
-                ptm_labels.append(
-                    f"{idx} ({full_name} {pdb_info.chain(idx)}:{pdb_info.number(idx)})"
-                )
-            else:
-                ptm_labels.append(f"{idx} ({full_name})")
-        print(f"Relaxable PTM residue(s): {', '.join(ptm_labels)}")
+    ptm_labels: list[str] = []
+    ptm_detail_labels: list[str] = []
+    for idx in ptm_res_indices:
+        res_name3 = pose.residue(idx).name3().strip()
+        full_name = pose.residue(idx).type().name()
+        if pdb_info is not None:
+            cid = pdb_info.chain(idx).strip()
+            rnum = pdb_info.number(idx)
+            ptm_labels.append(f"{res_name3} {cid}:{rnum}")
+            ptm_detail_labels.append(f"{idx} ({full_name} {cid}:{rnum})")
+        else:
+            ptm_labels.append(f"{res_name3} {idx}")
+            ptm_detail_labels.append(f"{idx} ({full_name})")
+    if show_detail and ptm_res_indices:
+        print(f"Relaxable PTM residue(s): {', '.join(ptm_detail_labels)}")
         print()
 
-    if verbose:
+    if show_detail:
         (
             has_protein,
             _has_nucleic,
@@ -1175,6 +1292,24 @@ def prepare_pose(
         extra_target_indices=chromophore_res_indices,
     )
 
+    n_residues = sum(
+        1 for i in range(1, pose.total_residue() + 1) if not pose.residue(i).is_virtual_residue()
+    )
+    prep_summary = {
+        "input_name": os.path.basename(input_pdb_path),
+        "n_residues": n_residues,
+        "chains": _summarize_chain_tags(pose, chain_starts, chain_ends),
+        "waters_kept": waters_kept,
+        "waters_removed": waters_removed,
+        "waters_mode": waters_mode,
+        "metal_swaps": metal_swap_labels,
+        "chromophores": chromophore_labels,
+        "ptms": ptm_labels,
+        "params": [os.path.basename(p) for p in extra_params],
+        "scorefxn_name": eff_scorefxn_name,
+        "score_waters": score_waters,
+    }
+
     return PreparedPose(
         pose=pose,
         initial=initial,
@@ -1193,6 +1328,7 @@ def prepare_pose(
         pmm=pmm,
         score_waters=score_waters,
         scorefxn_name=eff_scorefxn_name,
+        prep_summary=prep_summary,
     )
 
 
@@ -1211,6 +1347,7 @@ def init_batch_pyrosetta(
             seed=prepare_kwargs.get("seed"),
             extra_flags=prepare_kwargs.get("extra_flags", ""),
             verbose=verbose,
+            detailed=bool(prepare_kwargs.get("detailed", False)),
         )
         return {**prepare_kwargs, "init_rosetta": False}
     return prepare_kwargs

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from core.cli import windows_to_wsl_path
+from core.console import join_parts
 from engine.primitives import _residue_display_label
 
 if TYPE_CHECKING:
@@ -23,6 +24,20 @@ def _is_rosetta_pose(obj: object) -> bool:
     from pyrosetta.rosetta.core.pose import Pose
 
     return isinstance(obj, Pose)
+
+
+def format_export_summary(
+    csv_path: str | None,
+    n_rows: int,
+    json_path: str | None,
+) -> str | None:
+    """Format written CSV/JSON export paths into a compact one-line summary, or None."""
+    csv_part = None
+    if csv_path is not None:
+        row_word = "row" if n_rows == 1 else "rows"
+        csv_part = f"{csv_path} ({n_rows} {row_word})"
+    summary = join_parts(csv_part, json_path)
+    return summary or None
 
 
 class BatchExporter:
@@ -44,26 +59,28 @@ class BatchExporter:
         self.csv_rows: list[dict] = []
         self.json_records: list[dict] = []
 
-    def add(self, csv_rows: list[dict], json_obj: dict) -> None:
+    def add(self, csv_rows: list[dict], json_obj: dict) -> str | None:
         if not self.enabled:
-            return
+            return None
         if self.is_batch:
             self.csv_rows.extend(csv_rows)
             self.json_records.append(json_obj)
-        else:
-            self._write(csv_rows, json_obj)
+            return None
+        return self._write(csv_rows, json_obj)
 
-    def finalize(self) -> None:
+    def finalize(self) -> str | None:
         if self.is_batch and self.enabled:
-            self._write(self.csv_rows, self.json_records)
+            return self._write(self.csv_rows, self.json_records)
+        return None
 
-    def _write(self, csv_rows: list[dict], json_payload) -> None:
+    def _write(self, csv_rows: list[dict], json_payload) -> str | None:
+        csv_written = None
+        json_written = None
         if self.output_csv is not None:
-            write_csv_export(self.output_csv, csv_rows, verbose=self.verbose)
+            csv_written = write_csv_export(self.output_csv, csv_rows, verbose=False)
         if self.output_json is not None:
-            write_json_export(self.output_json, json_payload, verbose=self.verbose)
-        if self.verbose:
-            print()
+            json_written = write_json_export(self.output_json, json_payload, verbose=False)
+        return format_export_summary(csv_written, len(csv_rows), json_written)
 
 
 def emit_export(
@@ -74,14 +91,15 @@ def emit_export(
     output_json: str | None = None,
     exporter: BatchExporter | None = None,
     verbose: bool = True,
-) -> None:
+) -> str | None:
     """Route export rows/JSON into a shared BatchExporter or write immediately."""
     if exporter is not None:
-        exporter.add(csv_rows, json_obj)
-    elif output_csv is not None or output_json is not None:
-        BatchExporter(output_csv, output_json, is_batch=False, verbose=verbose).add(
+        return exporter.add(csv_rows, json_obj)
+    if output_csv is not None or output_json is not None:
+        return BatchExporter(output_csv, output_json, is_batch=False, verbose=verbose).add(
             csv_rows, json_obj
         )
+    return None
 
 
 def _sanitize_for_json(obj):

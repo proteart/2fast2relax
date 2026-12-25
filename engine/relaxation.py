@@ -21,6 +21,7 @@ from core.cli import (
     input_stem,
     resolve_execution_flags,
 )
+from core.console import StreamTable, print_kv_block, print_section
 from core.constants import (
     CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
     CONSTRAINED_MINIMIZER_TOLERANCE,
@@ -67,6 +68,7 @@ from engine.primitives import (
 from engine.primitives import (
     sinusoidal_ramp as sinusoidal_ramp,
 )
+from engine.reporting import format_constraints_summary
 from engine.scoring import (
     reset_score_weights,
     resolve_base_scorefunctions,
@@ -562,6 +564,8 @@ def run_constrained_relax(
     output_format: str = "auto",
     verbose_constraints_once: bool = False,
     verbose: bool = True,
+    detailed: bool = False,
+    constraint_counts_out: dict | None = None,
 ) -> Pose:
     """
     Centralized 4+1 constrained torsion + Cartesian relaxation engine
@@ -605,10 +609,13 @@ def run_constrained_relax(
     native_fa_rep = float(sfxn_base_torsion.get_weight(score_type_from_name("fa_rep")))
     target_fa_rep = native_fa_rep if native_fa_rep > 0.0 else float(FA_REP)
 
+    show_detail = bool(verbose and detailed)
+    show_table = bool(verbose and not detailed)
     need_scores = bool(verbose or record_history or score_only)
     terms = None
     init_score = 0.0
     prev_score = 0.0
+    init_rmsd_map: dict[str, float] = {}
     history: list[dict] = []
     if is_standalone:
         prepared.relax_history = history
@@ -621,7 +628,7 @@ def run_constrained_relax(
             leading_blank=False,
             scorefxn_name=eff_scorefxn_name,
             include_waters=prepared.score_waters,
-            verbose=verbose,
+            verbose=show_detail,
             return_breakdown=True,
         )
         prev_score = float(init_score)
@@ -642,6 +649,8 @@ def run_constrained_relax(
             )
 
     if score_only:
+        if show_table:
+            print_kv_block([("Score", f"{init_score:.3f} REU ({eff_scorefxn_name})")])
         return pose
 
     if reference not in (None, "initial", "current"):
@@ -751,6 +760,68 @@ def run_constrained_relax(
         else None
     )
 
+    show_ss_col = bool(movemap_smallshear is not None and smallshear_mult > 0.0)
+    show_lig_col = "ligand_heavy_rmsd" in init_rmsd_map or bool(res_sets["ligand"])
+    show_met_col = "metal_contact_mean_dd" in init_rmsd_map
+
+    def _build_stream_table(include_lig: bool, include_met: bool) -> StreamTable:
+        headers: list[str] = ["Cycle", "fa_rep", "alpha"]
+        widths: list[int] = [5, 6, 5]
+        aligns: list[str] = [">", ">", ">"]
+        if show_ss_col:
+            headers.append("SS")
+            widths.append(5)
+            aligns.append(">")
+        headers.extend(["Total", "Δinit", "Δprev", "Cα(Å)", "Heavy(Å)"])
+        widths.extend([9, 8, 8, 6, 8])
+        aligns.extend([">", ">", ">", ">", ">"])
+        if include_lig:
+            headers.append("Lig(Å)")
+            widths.append(6)
+            aligns.append(">")
+        if include_met:
+            headers.append("MetΔd(Å)")
+            widths.append(8)
+            aligns.append(">")
+        return StreamTable(headers, widths, aligns)
+
+    def _format_stream_cells(
+        cycle_num: int,
+        fa_rep_val: float,
+        alpha_val: float,
+        ss_val: float,
+        total_val: float,
+        d_init: float,
+        d_prev: float,
+        rmsd_map: dict[str, float],
+        include_lig: bool,
+        include_met: bool,
+    ) -> list[str]:
+        cells = [str(cycle_num), f"{fa_rep_val:.2f}", f"{alpha_val:.2f}"]
+        if show_ss_col:
+            cells.append(f"{ss_val:.2f}")
+        cells.extend(
+            [
+                f"{total_val:.2f}",
+                f"{d_init:+.2f}",
+                f"{d_prev:+.2f}",
+                f"{rmsd_map['ca_rmsd']:.3f}" if "ca_rmsd" in rmsd_map else "-",
+                f"{rmsd_map.get('overall_heavy_rmsd', 0.0):.3f}",
+            ]
+        )
+        if include_lig:
+            cells.append(
+                f"{rmsd_map['ligand_heavy_rmsd']:.3f}" if "ligand_heavy_rmsd" in rmsd_map else "-"
+            )
+        if include_met:
+            cells.append(
+                f"{rmsd_map['metal_contact_mean_dd']:.3f}"
+                if "metal_contact_mean_dd" in rmsd_map
+                else "-"
+            )
+        return cells
+
+    stream_table: StreamTable | None = None
     cyc_w = max(2, len(str(num_cycles)))
     base_stem = input_stem(prepared.input_pdb_path)
     out_ext = infer_output_ext(prepared.input_pdb_path, output_format)
@@ -758,9 +829,8 @@ def run_constrained_relax(
         os.makedirs(dump_all_dir, exist_ok=True)
 
     for cycle in range(num_cycles):
-        if verbose:
-            print(f"=== CONSTRAINED RELAXATION : CYCLE {cycle + 1}/{num_cycles} ===")
-            print()
+        if show_detail:
+            print_section(f"CONSTRAINED RELAXATION : CYCLE {cycle + 1}/{num_cycles}")
 
         get_secondary_structure(pose)
         eff_add_interface = bool(add_interface) and (interface_scale is not None)
@@ -797,9 +867,9 @@ def run_constrained_relax(
             alpha = alpha_ramp[cycle]
 
         eff_add_coordinate = bool(add_coordinate) and (coordinate_scale is not None)
-        verb_cstr = verbose or (verbose_constraints_once and cycle == 0)
+        verb_cstr = show_detail or (verbose_constraints_once and cycle == 0)
 
-        add_constraints(
+        c_counts = add_constraints(
             pose,
             cycle_interface_dict,
             anchor_atom_id=prepared.anchor_atom_id,
@@ -823,7 +893,31 @@ def run_constrained_relax(
             interface_tolerance=interface_tolerance,
             interface_scale=interface_scale,
             verbose=verb_cstr,
+            detailed=detailed,
         )
+        if cycle == 0 and constraint_counts_out is not None:
+            constraint_counts_out.clear()
+            constraint_counts_out.update(c_counts)
+
+        if show_table and cycle == 0:
+            print_kv_block([("Restraints", format_constraints_summary(c_counts))])
+            stream_table = _build_stream_table(show_lig_col, show_met_col)
+            stream_table.print_header()
+            stream_table.print_row(
+                _format_stream_cells(
+                    0,
+                    target_fa_rep,
+                    1.0,
+                    0.0,
+                    float(init_score),
+                    0.0,
+                    0.0,
+                    init_rmsd_map,
+                    show_lig_col,
+                    show_met_col,
+                )
+            )
+
         if extra_constraints_fn is not None:
             extra_constraints_fn(pose, cycle, alpha, verb_cstr)
 
@@ -851,7 +945,7 @@ def run_constrained_relax(
                 ss_scale,
                 report_mult=smallshear_mult,
                 constant=smallshear_constant,
-                verbose=verbose,
+                verbose=show_detail,
             )
 
         if eff_do_pack:
@@ -897,10 +991,27 @@ def run_constrained_relax(
                 leading_blank=True,
                 scorefxn_name=eff_scorefxn_name,
                 include_waters=prepared.score_waters,
-                verbose=verbose,
+                verbose=show_detail,
                 return_breakdown=True,
             )
             cyc_f = float(cyc_score)
+            d_init = cyc_f - float(init_score)
+            d_prev = cyc_f - prev_score
+            if show_table and stream_table is not None:
+                stream_table.print_row(
+                    _format_stream_cells(
+                        cycle + 1,
+                        float(current_fa_rep),
+                        float(alpha),
+                        float(ss_scale),
+                        cyc_f,
+                        d_init,
+                        d_prev,
+                        cyc_rmsd_map,
+                        show_lig_col,
+                        show_met_col,
+                    )
+                )
             if record_history:
                 history.append(
                     {
@@ -910,8 +1021,8 @@ def run_constrained_relax(
                         "alpha": float(alpha),
                         "smallshear_scale": float(ss_scale),
                         "total_score": cyc_f,
-                        "delta_initial": cyc_f - float(init_score),
-                        "delta_prev": cyc_f - prev_score,
+                        "delta_initial": d_init,
+                        "delta_prev": d_prev,
                         "rmsd": cyc_rmsd_map,
                         "terms": cyc_term_map,
                     }
@@ -927,7 +1038,7 @@ def run_constrained_relax(
             )
             dump_prepared_pose(prepared, cyc_pdb, pose=pose, verbose=False)
 
-    if dump_all_dir is not None and verbose:
+    if dump_all_dir is not None and show_detail:
         print(f"Dumped {num_cycles} per-cycle pose(s) to {dump_all_dir}")
         print()
 
@@ -1002,6 +1113,8 @@ def run_local_relax(
     interface_residues_dict: dict[str, dict] | None = None,
     verbose_constraints_once: bool = False,
     verbose: bool = False,
+    detailed: bool = False,
+    constraint_counts_out: dict | None = None,
 ) -> set[int] | None:
     """Run restricted 4+1 relaxation using explicit interface MoveMaps or a mutation shell."""
     eff_chrom = chromophore_res_indices
@@ -1044,6 +1157,8 @@ def run_local_relax(
             interface_residues_dict=interface_residues_dict,
             verbose_constraints_once=verbose_constraints_once,
             verbose=verbose,
+            detailed=detailed,
+            constraint_counts_out=constraint_counts_out,
         )
         return None
 
@@ -1157,6 +1272,8 @@ def run_local_relax(
         fixed_packer_residues=local_fixed_packer,
         verbose_constraints_once=verbose_constraints_once,
         verbose=verbose,
+        detailed=detailed,
+        constraint_counts_out=constraint_counts_out,
     )
     return shell_residues
 
@@ -1201,6 +1318,8 @@ def run_full_relax(
     interface_residues_dict: dict[str, dict] | None = None,
     verbose_constraints_once: bool = False,
     verbose: bool = False,
+    detailed: bool = False,
+    constraint_counts_out: dict | None = None,
 ) -> None:
     """Run full-pose 4+1 relaxation (with explicit full-pose MoveMaps or full-pose default)."""
     eff_chrom = chromophore_res_indices
@@ -1277,6 +1396,8 @@ def run_full_relax(
         interface_residues_dict=interface_residues_dict,
         verbose_constraints_once=verbose_constraints_once,
         verbose=verbose,
+        detailed=detailed,
+        constraint_counts_out=constraint_counts_out,
     )
 
 
@@ -1289,6 +1410,8 @@ def run_interface_relax(
     full_relax: bool = False,
     score_only: bool = False,
     interface_residues_dict: dict[str, dict] | None = None,
+    detailed: bool = False,
+    constraint_counts_out: dict | None = None,
     **relax_kwargs,
 ) -> None:
     """Dispatch bound or separated interface relaxation (local vs full) from a setup dict."""
@@ -1304,6 +1427,8 @@ def run_interface_relax(
             repack_residues=setup["repack_residues"],
             fixed_packer_residues=setup["fixed_packer_residues"],
             interface_residues_dict=interface_residues_dict,
+            detailed=detailed,
+            constraint_counts_out=constraint_counts_out,
             **relax_kwargs,
         )
     else:
@@ -1315,5 +1440,7 @@ def run_interface_relax(
             repack_residues=setup["repack_residues"],
             fixed_packer_residues=setup["fixed_packer_residues"],
             interface_residues_dict=interface_residues_dict,
+            detailed=detailed,
+            constraint_counts_out=constraint_counts_out,
             **relax_kwargs,
         )
