@@ -216,11 +216,16 @@ def test_run_batch_cli_lifecycle(
 
     args = SimpleNamespace(quiet=False, output_csv="out.csv", output_json=None)
     seen: list[tuple[str, bool]] = []
+
+    def _run_one(in_path: str, prep_kw: dict, _exp: object) -> None:
+        seen.append((in_path, prep_kw["initialized"]))
+        print(f"> Output : {in_path}")
+
     run_batch_cli(
         ["a.pdb", "b.pdb"],
         {"threads": 2},
         args,  # type: ignore[arg-type]
-        lambda in_path, prep_kw, _exp: seen.append((in_path, prep_kw["initialized"])),
+        _run_one,
         protocol_name="RELAX",
     )
 
