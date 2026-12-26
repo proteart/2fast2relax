@@ -37,6 +37,7 @@ from core.cli import (
     validate_relax_cli_args,
 )
 from core.console import (
+    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -200,10 +201,9 @@ def run_protocol(
     )
     proto_kw.setdefault("record_history", bool(verbose or want_export))
 
-    if verbose and not is_batch:
-        print_protocol_banner("RELAX")
-
     prepared = prepare_pose(input_pdb, **prep_kw)
+    if verbose and not is_batch:
+        print_protocol_banner("RELAX", leading_blank=True)
     output_pdb_path = resolve_output_file(
         prepared.input_pdb_path,
         output_pdb,
@@ -222,17 +222,20 @@ def run_protocol(
             proto_kw["output_format"] = "cif" if is_cif_path(output_pdb_path) else "pdb"
 
     r_scale = proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
-    total_cycles, ramp_cycles, plateau_cycles = resolve_relax_schedule(r_scale)
+    total_cycles, _, _ = resolve_relax_schedule(r_scale)
+    num_cycles = 0 if score_only else total_cycles
+    is_local = bool(proto_kw.get("shell_cutoff") is not None or proto_kw.get("mobile_residues"))
+    relax_label = "local relax" if is_local else "full relax"
     eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
     if verbose:
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
                 *format_prep_summary_lines(prepared.prep_summary),
+                ("Scorefunction", eff_sfxn),
                 (
                     "Schedule",
-                    f"{total_cycles} cycles ({ramp_cycles}+{plateau_cycles}, "
-                    f"scale={r_scale}) | {eff_sfxn}",
+                    join_parts(relax_label, f"{num_cycles} cycles (scale = {r_scale})"),
                 ),
             ]
         )
@@ -271,7 +274,9 @@ def run_protocol(
         if len(history) >= 2:
             init_s = float(history[0]["total_score"])
             final_s = float(history[-1]["total_score"])
-            rows.append(("Score", f"{init_s:.3f} -> {final_s:.3f} REU (Δ {final_s - init_s:+.3f})"))
+            rows.append(
+                ("Score", f"{init_s:.3f} -> {final_s:.3f} REU (Δ = {final_s - init_s:+.3f} REU)")
+            )
             last_rmsd = history[-1].get("rmsd") or {}
             if last_rmsd:
                 rows.extend(format_rmsd_summary_lines(last_rmsd))
@@ -285,7 +290,7 @@ def run_protocol(
             rows.append(("Dumped", f"{num_dumped_cycles} cycle poses -> {dump_all_dir}"))
         rows.append(("Export", export_summary))
         rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
-        print_section("FINAL SUMMARY")
+        print_section("CONSTRAINED RELAXATION SUMMARY")
         print_kv_block(rows)
 
     return dumped_path

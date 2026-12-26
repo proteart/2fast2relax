@@ -265,7 +265,10 @@ def main() -> None:
             print_protocol_banner("PROCESS", batch_count=len(input_files))
         for idx, in_path in enumerate(input_files, start=1):
             if verbose:
-                print_section(f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}")
+                print_section(
+                    f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}",
+                    leading_blank=(idx > 1),
+                )
             out_path = resolve_output_file(
                 in_path,
                 args.output,

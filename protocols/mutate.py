@@ -41,6 +41,7 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
+    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -90,6 +91,7 @@ from engine import (
     resolve_interface_chains,
     resolve_mobility_selection,
     resolve_mutation_token,
+    resolve_relax_schedule,
     resolve_site_token,
     run_full_relax,
     run_local_relax,
@@ -389,35 +391,51 @@ def define_protocol(
 
     if verbose:
         if full_relax:
-            mode_desc = "full relax"
+            mode_label = "full relax"
         elif local_relax:
-            mode_desc = f"local relax (<={shell_cutoff:g} Å)"
+            mode_label = "local relax"
         else:
-            mode_desc = "fixed-neighbor"
-        print_kv_block(
+            mode_label = "fixed-neighbor"
+        num_cycles = resolve_relax_schedule(relax_scale)[0] if use_relax else 0
+        var_part = (
+            f"{n_var} {'variant' if n_var == 1 else 'variants'}{', saturation' if saturate else ''}"
+        )
+        if use_relax:
+            mode_part = f"{mode_label} (<= {shell_cutoff:g} Å)" if local_relax else mode_label
+            schedule_str = join_parts(
+                var_part, mode_part, f"{num_cycles} cycles (scale = {relax_scale})"
+            )
+        else:
+            schedule_str = join_parts(var_part, "fixed-neighbor", "0 cycles")
+        setup_rows: list[tuple[str, str | None]] = [
+            ("Input", os.path.basename(prepared.input_pdb_path)),
+            *format_prep_summary_lines(prepared.prep_summary),
+        ]
+        if do_iface:
+            setup_rows.append(("Interface", f"{''.join(resolved_a)} vs {''.join(resolved_b)}"))
+        setup_rows.extend(
             [
-                ("Input", os.path.basename(prepared.input_pdb_path)),
-                *format_prep_summary_lines(prepared.prep_summary),
-                ("Mode", mode_desc),
-                ("Variants", f"{n_var} variant(s)"),
-                ("Scorefxn", eff_scorefxn_name),
+                ("Scorefunction", eff_scorefxn_name),
+                ("Schedule", schedule_str),
             ]
         )
+        print_kv_block(setup_rows)
 
     stream_table: StreamTable | None = None
     if stream_mode:
-        headers = ["#", "Variant", "Score", "ΔΔG", "Δshell", "Δfa_rep"]
-        widths = [3, 14, 8, 7, 7, 7]
+        print_section("POSE MUTAGENESIS")
+        headers = ["#", "Variant", "Score (REU)", "ΔΔG (REU)", "ΔShell", "Δfa_rep"]
         aligns = [">", "<", ">", ">", ">", ">"]
         if do_iface:
-            headers.extend(["Δi_e", "Δs_c", "ΔdSASA"])
-            widths.extend([6, 6, 7])
+            headers.extend(["ΔEnergy", "ΔShape", "ΔSASA"])
             aligns.extend([">", ">", ">"])
         headers.append("Sidechain")
-        widths.append(20)
         aligns.append("<")
+        widths = [len(h) for h in headers]
+        widths[0] = max(len("#"), len(str(n_var)))
+        widths[1] = max(len("Variant"), max(len(t) for t, _ in variants))
         stream_table = StreamTable(headers, widths, aligns)
-        stream_table.print_header(leading_blank=True)
+        stream_table.print_header(leading_blank=False)
 
     for idx_v, (tag, mut_pairs) in enumerate(variants, start=1):
         mut_indices = [r for r, _ in mut_pairs]
@@ -450,7 +468,7 @@ def define_protocol(
 
         if full_relax:
             if verbose and detailed:
-                print_section(f"WT CONTROL : {tag}")
+                print_section(f"WILDTYPE CONTROL : {tag}")
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
                 prepared, wt_baseline_cache, mut_indices, None, **baseline_kwargs
             )
@@ -469,7 +487,7 @@ def define_protocol(
                 mut_pose, mut_indices, shell_cutoff, resolved_mobile=resolved_mobile
             )
             if verbose and detailed:
-                print_section(f"WT CONTROL : {tag}")
+                print_section(f"WILDTYPE CONTROL : {tag}")
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
                 prepared, wt_baseline_cache, mut_indices, union_shell, **baseline_kwargs
             )
@@ -539,7 +557,7 @@ def define_protocol(
             sc_parts = []
             for s in sidechains:
                 chi_s = "/".join(f"{c:.0f}" for c in s["chis"]) if s["chis"] else "-"
-                sc_parts.append(f"{s['mut_aa1']}(chi={chi_s};c4={s['contacts_4A']})")
+                sc_parts.append(f"{s['mut_aa1']} (chi = {chi_s}, {s['contacts_4A']} contacts)")
             sc_summary = ", ".join(sc_parts)
             row = [
                 str(idx_v),
@@ -566,12 +584,12 @@ def define_protocol(
             sc_rows = [
                 (
                     sc["label"],
-                    (
-                        ", ".join(f"chi{i + 1}={val:.1f}°" for i, val in enumerate(sc["chis"]))
+                    join_parts(
+                        ", ".join(f"chi{i + 1} = {val:.1f}°" for i, val in enumerate(sc["chis"]))
                         if sc["chis"]
-                        else "no sidechain chi"
-                    )
-                    + f" | contacts (<=4 Å) = {sc['contacts_4A']}",
+                        else "no sidechain chi",
+                        f"contacts (<= 4 Å) = {sc['contacts_4A']}",
+                    ),
                 )
                 for sc in sidechains
             ]
@@ -630,10 +648,9 @@ def run_protocol(
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
-    if verbose and not is_batch:
-        print_protocol_banner("MUTATE")
-
     prepared = prepare_pose(input_pdb, **prep_kw)
+    if verbose and not is_batch:
+        print_protocol_banner("MUTATE", leading_blank=True)
     result = define_protocol(
         prepared,
         group_a=group_a,
@@ -709,7 +726,7 @@ def run_protocol(
         rows: list[tuple[str, str | None]] = []
         if len(variants) > 1:
             best = result["best_variant"]
-            rows.append(("Best", f"{best['tag']} (ΔΔG {best['ddg']:+.2f} REU)"))
+            rows.append(("Best", f"{best['tag']} (ΔΔG = {best['ddg']:+.2f} REU)"))
         rows.append(("Output", output_label))
         rows.append(("Export", export_summary))
         rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))

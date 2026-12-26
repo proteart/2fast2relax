@@ -68,18 +68,30 @@ def test_format_constraints_summary() -> None:
         }
     )
     assert summary == (
-        "coord=301 | iface=24 | metal=4d/6a/4χ | basepair=12hb/6cop | chrom=2b/4a/2ω | coord=off"
+        "coordinate = 301 \u00b7\u00b7\u00b7 interface = 24 \u00b7\u00b7\u00b7 "
+        "metal = 4 \u00b7\u00b7\u00b7 angles = 6 \u00b7\u00b7\u00b7 dihedrals = 4 \u00b7\u00b7\u00b7 "
+        "basepair = 12 \u00b7\u00b7\u00b7 coplanarity = 6 \u00b7\u00b7\u00b7 "
+        "chromophore = 2 \u00b7\u00b7\u00b7 chromophore angles = 4 \u00b7\u00b7\u00b7 "
+        "chromophore omegas = 2 \u00b7\u00b7\u00b7 coordinate = off"
     )
-    assert format_constraints_summary({"metal": (0, 0, 0), "disabled": ["metal"]}) == "metal=off"
+    assert format_constraints_summary({"metal": (0, 0, 0), "disabled": ["metal"]}) == "metal = off"
     assert (
-        format_constraints_summary({"coord": 12, "metal": (2, 0, 0)}) == "coord=12 | metal=2d/0a/0χ"
+        format_constraints_summary({"coord": 12, "metal": (2, 0, 0)})
+        == "coordinate = 12 \u00b7\u00b7\u00b7 metal = 2"
+    )
+    assert (
+        format_constraints_summary(
+            {"coord": 495, "iface": 9, "metal": (8, 12, 11), "basepair": (0, 0)}
+        )
+        == "coordinate = 495 \u00b7\u00b7\u00b7 interface = 9 \u00b7\u00b7\u00b7 "
+        "metal = 8 \u00b7\u00b7\u00b7 angles = 12 \u00b7\u00b7\u00b7 dihedrals = 11"
     )
 
 
 def test_format_rmsd_summary_lines() -> None:
     assert format_rmsd_summary_lines({}) == []
     assert format_rmsd_summary_lines({"ca_rmsd": 0.25, "overall_heavy_rmsd": 0.4}) == [
-        ("RMSD", "Cα 0.250 Å | Heavy 0.400 Å")
+        ("RMSD", "Cα = 0.250 Å \u00b7\u00b7\u00b7 Complex = 0.400 Å")
     ]
     lines = format_rmsd_summary_lines(
         {
@@ -98,9 +110,14 @@ def test_format_rmsd_summary_lines() -> None:
     assert lines == [
         (
             "RMSD",
-            "Cα 0.123 Å | Prot 0.234 Å | Chrom 0.010 Å | Nuc 0.300 Å | Lig 0.400 Å | Heavy 0.500 Å",
+            "Cα = 0.123 Å \u00b7\u00b7\u00b7 Protein = 0.234 Å \u00b7\u00b7\u00b7 "
+            "Chromophore = 0.010 Å \u00b7\u00b7\u00b7 Nucleic = 0.300 Å \u00b7\u00b7\u00b7 "
+            "Ligand = 0.400 Å \u00b7\u00b7\u00b7 Complex = 0.500 Å",
         ),
-        ("Contacts", "Lig polar Δd 0.050/0.120 Å | Metal Δd 0.020/0.040 Å"),
+        (
+            "Contacts",
+            "Ligand polar Δd = 0.050 / 0.120 Å \u00b7\u00b7\u00b7 Metal Δd = 0.020 / 0.040 Å",
+        ),
     ]
 
 
@@ -108,7 +125,7 @@ def test_format_prep_summary_lines() -> None:
     assert format_prep_summary_lines({}) == []
     ps = {
         "n_residues": 200,
-        "chains": ["A(185 prot)", "B(ATP)", "C(14 HOH)"],
+        "chains": ["A (185 protein)", "B (ATP)", "C (14 HOH)"],
         "waters_mode": "structural",
         "waters_kept": 14,
         "waters_removed": 86,
@@ -119,28 +136,29 @@ def test_format_prep_summary_lines() -> None:
     }
     rows = format_prep_summary_lines(ps)
     assert rows == [
-        ("Pose", "200 res | A(185 prot), B(ATP), C(14 HOH)"),
+        ("Pose", "200 residues \u00b7\u00b7\u00b7 A (185 protein), B (ATP), C (14 HOH)"),
         (
-            "Prep",
-            "waters 14 kept (86 pruned) | metal swaps HIS 63 -> HIS_D | "
-            "chrom CRO A:66 | PTMs SEP A:42 | params ATP.params",
+            "Preparation",
+            "waters 14 kept (86 pruned) \u00b7\u00b7\u00b7 metal swaps HIS 63 -> HIS_D "
+            "\u00b7\u00b7\u00b7 chromophore CRO A:66 \u00b7\u00b7\u00b7 PTMs SEP A:42 "
+            "\u00b7\u00b7\u00b7 parameters ATP.params",
         ),
     ]
-    prefixed = format_prep_summary_lines(ps, label_prefix="WT")
+    prefixed = format_prep_summary_lines(ps, label_prefix="Wildtype")
     assert len(prefixed) == 1
-    assert prefixed[0][0] == "WT"
-    assert "200 res" in prefixed[0][1]
+    assert prefixed[0][0] == "Wildtype"
+    assert "200 residues" in prefixed[0][1]
     assert "waters 14 kept (86 pruned)" in prefixed[0][1]
 
     excl = format_prep_summary_lines(
         {"waters_mode": "excluded", "waters_kept": 0, "waters_removed": 5}
     )
-    assert excl == [("Prep", "waters 0 kept (5 stripped)")]
+    assert excl == [("Preparation", "waters 0 kept (5 stripped)")]
 
     kept_all = format_prep_summary_lines(
         {"waters_mode": "all", "waters_kept": 12, "waters_removed": 0}
     )
-    assert kept_all == [("Prep", "waters 12 kept (all)")]
+    assert kept_all == [("Preparation", "waters 12 kept (all)")]
 
 
 def test_export_summary_and_batch_exporter(
@@ -150,7 +168,7 @@ def test_export_summary_and_batch_exporter(
     assert format_export_summary(None, 0, "b.json") == "b.json"
     assert format_export_summary("a.csv", 1, None) == "a.csv (1 row)"
     assert format_export_summary("a.csv", 2, None) == "a.csv (2 rows)"
-    assert format_export_summary("a.csv", 3, "b.json") == "a.csv (3 rows) | b.json"
+    assert format_export_summary("a.csv", 3, "b.json") == "a.csv (3 rows) \u00b7\u00b7\u00b7 b.json"
 
     csv_single = tmp_path / "single.csv"
     json_single = tmp_path / "single.json"
@@ -160,7 +178,7 @@ def test_export_summary_and_batch_exporter(
         output_csv=str(csv_single),
         output_json=str(json_single),
     )
-    assert summary == f"{csv_single} (1 row) | {json_single}"
+    assert summary == f"{csv_single} (1 row) \u00b7\u00b7\u00b7 {json_single}"
     assert capsys.readouterr().out == ""
     assert csv_single.is_file() and json_single.is_file()
 
@@ -168,7 +186,7 @@ def test_export_summary_and_batch_exporter(
     json_direct = tmp_path / "direct.json"
     single_exp = BatchExporter(str(csv_direct), str(json_direct), is_batch=False, verbose=True)
     direct_summary = single_exp.add([{"x": 1}], {"x": 1})
-    assert direct_summary == f"{csv_direct} (1 row) | {json_direct}"
+    assert direct_summary == f"{csv_direct} (1 row) \u00b7\u00b7\u00b7 {json_direct}"
     assert single_exp.finalize() is None
     assert csv_direct.is_file() and json_direct.is_file()
     assert capsys.readouterr().out == ""
@@ -209,14 +227,20 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     }
     print_interface_iteration_report(pose, iface_cfg, iface_metrics, show_per_residue=True)  # type: ignore[arg-type]
     out_iter = capsys.readouterr().out
-    assert "=== AB - SCORE DECOMPOSITION (REU) ===" in out_iter
+    assert "=== AB - SCORE DECOMPOSITION ===\n\n" in out_iter
     assert "A + B (complexed)" in out_iter
+    assert "non-interface reorganization" in out_iter
+    assert "Reorganization" in out_iter
     assert "['A']" not in out_iter
 
     print_interface_summary_report(pose, iface_cfg, [iface_metrics], show_per_residue=True)  # type: ignore[arg-type]
     out_sum = capsys.readouterr().out
-    assert "=== INTERFACE SAMPLING SUMMARY (1 iterations) ===" in out_sum
-    assert "AB (A vs B) - ENSEMBLE SUMMARY (REU)" in out_sum
+    assert "=== INTERFACE SAMPLING SUMMARY ===\n\n" in out_sum
+    assert "ENSEMBLE SUMMARY" not in out_sum
+    assert "median = " in out_sum
+    assert "minimum = " in out_sum
+    assert "maximum = " in out_sum
+    assert "SD (REU)" in out_sum
     assert "['A']" not in out_sum
 
     print_dissociation_summary_report(
@@ -234,8 +258,9 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
         250.0,
     )
     out_diss = capsys.readouterr().out
-    assert "=== PER-DISTANCE DISSOCIATION ANALYSIS SUMMARY" in out_diss
-    assert "Distance (Å)" in out_diss
+    assert "=== PER-DISTANCE DISSOCIATION ANALYSIS SUMMARY ===\n\n" in out_diss
+    assert "Distance (Å)  Mean ΔG (REU)  SD (REU)" in out_diss
+    assert "REU·Å" in out_diss
     assert "> Bound ΔG" in out_diss
 
     print_dock_summary_report(
@@ -254,7 +279,9 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
         ],
     )
     out_dock = capsys.readouterr().out
-    assert "=== POSE DOCKING SUMMARY (AB, 1 clones) ===" in out_dock
+    assert "=== POSE DOCKING SUMMARY ===\n\n" in out_dock
+    assert "Energy (REU)" in out_dock
+    assert "Rank score" in out_dock
 
     print_per_residue_energy_report(
         [
@@ -271,7 +298,8 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
         ]
     )
     out_pr = capsys.readouterr().out
-    assert "=== PER-RESIDUE ENERGY BREAKDOWN (all 1, weighted REU) ===" in out_pr
+    assert "=== PER-RESIDUE ENERGY BREAKDOWN ===\n\n" in out_pr
+    assert "Score (REU)" in out_pr
 
     ddg_res = {
         "scorefxn_name": "ref2015_cart",
@@ -309,9 +337,13 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     }
     print_pose_ddg_report(ddg_res, show_per_residue=True)
     out_ddg = capsys.readouterr().out
-    assert "=== WHOLE-POSE ΔΔG DECOMPOSITION" in out_ddg
+    assert "=== WHOLE-POSE ΔΔG DECOMPOSITION ===\n\n" in out_ddg
+    assert "ΔΔG (REU)" in out_ddg
+    assert "1 residue" in out_ddg
+    assert "5 residues" in out_ddg
     assert "> Mutated (1)" in out_ddg
-    assert "=== PER-RESIDUE ΔΔG BREAKDOWN" in out_ddg
+    assert "=== PER-RESIDUE ΔΔG BREAKDOWN ===\n\n" in out_ddg
+    assert "Mutated" in out_ddg
 
     print_mutation_ensemble_report(
         [
@@ -328,7 +360,10 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
         ]
     )
     out_mut = capsys.readouterr().out
-    assert "=== GLOBAL MUTAGENESIS SUMMARY (1 variants, FIXED-NEIGHBOR) ===" in out_mut
+    assert "=== POSE MUTAGENESIS SUMMARY ===\n\n" in out_mut
+    assert "Score (REU)" in out_mut
+    assert "ΔΔG (REU)" in out_mut
+    assert "G (chi = -, 3 contacts)" in out_mut
 
     wt_m = {
         "interface_energy": -10.0,
@@ -340,10 +375,12 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     }
     print_interface_comparison("AB", wt_m)
     out_ic1 = capsys.readouterr().out
-    assert "=== INTERFACE METRICS (AB) ===" in out_ic1
-    assert "> i_e" in out_ic1
+    assert "=== INTERFACE METRICS ===\n\n" in out_ic1
+    assert "> Interface energy" in out_ic1
 
     mut_m = {**wt_m, "interface_energy": -12.0}
     print_interface_comparison("AB", wt_m, mut_m)
     out_ic2 = capsys.readouterr().out
-    assert "=== INTERFACE ΔΔG COMPARISON (AB, Mut - WT) ===" in out_ic2
+    assert "=== INTERFACE ΔΔG COMPARISON ===\n\n" in out_ic2
+    assert "Wildtype" in out_ic2
+    assert "Shape complementarity" in out_ic2

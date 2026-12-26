@@ -1019,7 +1019,7 @@ def deprotonate_all_coordinating_residues(
 
 
 def _summarize_chain_tags(pose: Pose, chain_starts: list[int], chain_ends: list[int]) -> list[str]:
-    """Build compact per-chain summary tags like 'A(185 prot)', 'C(ATP)', or 'E(18 HOH)'."""
+    """Build compact per-chain summary tags like 'A (185 protein)', 'C (ATP)', or 'E (18 HOH)'."""
     pdb_info = pose.pdb_info()
     tags: list[str] = []
     for i, (start, end) in enumerate(zip(chain_starts, chain_ends, strict=True), start=1):
@@ -1046,23 +1046,23 @@ def _summarize_chain_tags(pose: Pose, chain_starts: list[int], chain_ends: list[
                 het_names.append(res.name3().strip())
         total = len(res_indices)
         if n_wat == total:
-            tags.append(f"{cid}({total} HOH)")
+            tags.append(f"{cid} ({total} HOH)")
         elif n_prot == total:
-            tags.append(f"{cid}({total} prot)")
+            tags.append(f"{cid} ({total} protein)")
         elif n_dna == total:
-            tags.append(f"{cid}({total} dna)")
+            tags.append(f"{cid} ({total} DNA)")
         elif n_rna == total:
-            tags.append(f"{cid}({total} rna)")
+            tags.append(f"{cid} ({total} RNA)")
         elif len(het_names) == total:
             uniq = list(dict.fromkeys(het_names))
             if total == 1:
-                tags.append(f"{cid}({uniq[0]})")
+                tags.append(f"{cid} ({uniq[0]})")
             elif len(uniq) == 1:
-                tags.append(f"{cid}({total} {uniq[0]})")
+                tags.append(f"{cid} ({total} {uniq[0]})")
             else:
-                tags.append(f"{cid}({','.join(uniq)})")
+                tags.append(f"{cid} ({','.join(uniq)})")
         else:
-            tags.append(f"{cid}({total} res)")
+            tags.append(f"{cid} ({total} residues)")
     return tags
 
 

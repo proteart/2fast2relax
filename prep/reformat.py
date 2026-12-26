@@ -1835,9 +1835,9 @@ def prepare_cleaned_solute(
     if clean_stats["glycans_stripped"]:
         cleaned_parts.append(f"{len(clean_stats['glycans_stripped'])} glycans")
     if clean_stats["waters_stripped_early"] > 0:
-        cleaned_parts.append(f"{clean_stats['waters_stripped_early']} crystal HOH")
+        cleaned_parts.append(f"{clean_stats['waters_stripped_early']} crystal waters")
     if clean_stats["zero_occ_atoms_stripped"] > 0:
-        cleaned_parts.append(f"{clean_stats['zero_occ_atoms_stripped']} zero-occ atoms")
+        cleaned_parts.append(f"{clean_stats['zero_occ_atoms_stripped']} zero-occupancy atoms")
     if clean_stats["nan_atoms_stripped"] > 0:
         cleaned_parts.append(f"{clean_stats['nan_atoms_stripped']} NaN atoms")
     if clean_stats["chain_breaks_split"] > 0:
@@ -1847,9 +1847,11 @@ def prepare_cleaned_solute(
     if clean_stats["five_prime_phosphates_stripped"] > 0:
         cleaned_parts.append(f"{clean_stats['five_prime_phosphates_stripped']} 5'-P stripped")
     if clean_stats["ligand_atom_names_deduped"] > 0:
-        cleaned_parts.append(f"{clean_stats['ligand_atom_names_deduped']} lig names deduped")
+        cleaned_parts.append(
+            f"{clean_stats['ligand_atom_names_deduped']} ligand names deduplicated"
+        )
     if clean_stats["metal_conects_stripped"] > 0:
-        cleaned_parts.append(f"{clean_stats['metal_conects_stripped']} metal CONECTs")
+        cleaned_parts.append(f"{clean_stats['metal_conects_stripped']} metal CONECT records")
     if clean_stats.get("conect_overflow_skipped"):
         extra_msg = (
             " (including inline chromophore peptide links!)"

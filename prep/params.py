@@ -2512,7 +2512,7 @@ def _emit_params_file(
             q_src = "AM1-BCC" if gaff_charges is not None else "Gasteiger/fallback"
             if log_out is not None:
                 log_out.setdefault("emitted_params", []).append(
-                    f"{resname} ({q_src}, err {rt_err:.4f} Å)"
+                    f"{resname} ({q_src}, error = {rt_err:.4f} Å)"
                 )
     elif resname in parsed_user_params:
         src_params = parsed_user_params[resname]["path"]

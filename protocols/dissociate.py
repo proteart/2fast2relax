@@ -43,6 +43,7 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
+    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -90,6 +91,7 @@ from engine import (
     resolve_dump_all_dir,
     resolve_interface_chains,
     resolve_mobility_selection,
+    resolve_relax_schedule,
     run_interface_relax,
     score_and_report_dry,
     score_subpose_chains,
@@ -251,6 +253,8 @@ def define_protocol(
     )
 
     if verbose:
+        relax_label = "full relax" if full_relax else "local relax"
+        num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
@@ -258,16 +262,24 @@ def define_protocol(
                 (
                     "Interface",
                     f"{''.join(group_a)} vs {''.join(group_b)} "
-                    f"({len(interface_residues)} res, cutoff={interface_cutoff:g} Å)",
+                    f"({len(interface_residues)} residues, cutoff = {interface_cutoff:g} Å)",
                 ),
                 (
                     "Distances",
-                    f"{len(all_dists)} points (0..{all_dists[-1]:g} Å) | "
-                    f"ref={ref_distance:g} Å ({pull_mode})",
+                    join_parts(
+                        f"{len(all_dists)} points (0..{all_dists[-1]:g} Å)",
+                        f"reference = {ref_distance:g} Å ({pull_mode.upper()})",
+                    ),
                 ),
+                ("Scorefunction", eff_scorefxn_name),
                 (
                     "Schedule",
-                    f"{num_clones} clones | jitter={eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+                    join_parts(
+                        f"{num_clones} clones",
+                        relax_label,
+                        f"{num_cycles} cycles (scale = {relax_scale})",
+                        f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+                    ),
                 ),
             ]
         )
@@ -354,16 +366,20 @@ def define_protocol(
 
     stream_table: StreamTable | None = None
     if show_stream:
+        print_section("PER-DISTANCE DISSOCIATION ANALYSIS")
+        st_headers = ("Clone", "Distance (Å)", "ΔG (REU)")
         stream_table = StreamTable(
-            ("Clone", "BoundΔG", "MeanΔG", "EndΔG", "AUC"),
-            (5, 8, 8, 8, 9),
-            (">", ">", ">", ">", ">"),
+            st_headers,
+            [len(h) for h in st_headers],
+            (">", ">", ">"),
         )
-        stream_table.print_header(leading_blank=True)
+        stream_table.print_header(leading_blank=False)
 
     for clone in range(num_clones):
         if show_detail:
             print_section(f"PER-DISTANCE DISSOCIATION ANALYSIS : CLONE {clone + 1}/{num_clones}")
+        elif stream_table is not None and clone > 0:
+            print(flush=True)
 
         pose_complexed = pose.clone()
         pose_complexed.remove_constraints()
@@ -520,7 +536,15 @@ def define_protocol(
                 ref_score = float(ref_metrics["separated_score"])
                 curve[0.0] = float(ref_metrics["interface_ΔG"])
                 dg_w = max(len(f"{curve[0.0]:.2f}"), 7)
-                if show_detail:
+                if stream_table is not None:
+                    stream_table.print_row(
+                        [
+                            str(clone + 1),
+                            f"{0.0:.{dist_prec}f}",
+                            f"{curve[0.0]:.2f}",
+                        ]
+                    )
+                elif show_detail:
                     print(f"d = {0.0:{dist_w}.{dist_prec}f} Å -> ΔG = {curve[0.0]:{dg_w}.2f}")
             else:
                 if prepared.score_waters:
@@ -540,20 +564,17 @@ def define_protocol(
                     )
                 dg = dist_score - ref_score
                 curve[dist] = dg
-                if show_detail:
+                if stream_table is not None:
+                    stream_table.print_row(
+                        [
+                            str(clone + 1),
+                            f"{dist:.{dist_prec}f}",
+                            f"{dg:.2f}",
+                        ]
+                    )
+                elif show_detail:
                     print(f"d = {dist:{dist_w}.{dist_prec}f} Å -> ΔG = {dg:{dg_w}.2f}")
 
-        if stream_table is not None:
-            _, single_summary = compute_dissociation_metrics([curve], all_dists)
-            stream_table.print_row(
-                [
-                    str(clone + 1),
-                    f"{curve[0.0]:.2f}",
-                    f"{single_summary['mean_gradient_dg_reu']:.2f}",
-                    f"{curve[all_dists[-1]]:.2f}",
-                    f"{single_summary['mean_auc_reu_ang']:.2f}",
-                ]
-            )
         clone_curves.append(curve)
 
     per_distance, summary = compute_dissociation_metrics(clone_curves, all_dists)
@@ -600,10 +621,9 @@ def run_protocol(
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
-    if verbose and not is_batch:
-        print_protocol_banner("DISSOCIATE")
-
     prepared = prepare_pose(input_pdb, **prep_kw)
+    if verbose and not is_batch:
+        print_protocol_banner("DISSOCIATE", leading_blank=True)
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
     score_only = bool(proto_kw.get("score_only", False))

@@ -229,11 +229,11 @@ def test_run_batch_cli_lifecycle(
     assert events[1] == ("exporter_init", "out.csv", None, True, True)
     assert events[-1] == ("finalize",)
     out = capsys.readouterr().out
-    assert "=== 2FAST2RELAX : RELAX (BATCH, 2 STRUCTURES) ===" in out
-    assert "=== [1/2] a.pdb ===" in out
-    assert "=== [2/2] b.pdb ===" in out
-    assert "=== BATCH SUMMARY ===" in out
-    assert "> Completed" in out
-    assert "> Export" in out
-    assert "out.csv (2 rows)" in out
-    assert "> Elapsed" in out
+    assert "=== 2FAST2RELAX : RELAX (BATCH, 2 STRUCTURES) ===\n\n" in out
+    assert "=== [1/2] a.pdb ===\n\n" in out
+    assert "=== [2/2] b.pdb ===\n\n" in out
+    assert "=== BATCH SUMMARY ===\n\n" in out
+    assert "> Completed : 2/2 structures" in out
+    assert "> Export    : out.csv (2 rows)" in out
+    assert "> Elapsed   : " in out
+    assert "\n\n\n" not in out

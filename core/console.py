@@ -20,13 +20,16 @@ def print_section(
     title: str,
     *,
     leading_blank: bool = True,
+    trailing_blank: bool = True,
     stream: TextIO | None = None,
 ) -> None:
-    """Print a section header line, optionally preceded by a blank line."""
+    """Print a section header line, optionally preceded and followed by a blank line."""
     target = _out(stream)
     if leading_blank:
         print(file=target, flush=True)
     print(section(title), file=target, flush=True)
+    if trailing_blank:
+        print(file=target, flush=True)
 
 
 def protocol_banner(name: str, *, batch_count: int | None = None) -> str:
@@ -41,6 +44,7 @@ def print_protocol_banner(
     *,
     batch_count: int | None = None,
     leading_blank: bool = False,
+    trailing_blank: bool = True,
     stream: TextIO | None = None,
 ) -> None:
     """Print a protocol banner line."""
@@ -48,12 +52,14 @@ def print_protocol_banner(
     if leading_blank:
         print(file=target, flush=True)
     print(protocol_banner(name, batch_count=batch_count), file=target, flush=True)
+    if trailing_blank:
+        print(file=target, flush=True)
 
 
 def kv_block(
     rows: Sequence[tuple[str, str | None]],
     *,
-    min_label_width: int = 10,
+    min_label_width: int = 0,
 ) -> str:
     """Format an aligned key-value block, omitting rows with None or empty values."""
     kept = [(label, value) for label, value in rows if value is not None and value != ""]
@@ -66,7 +72,7 @@ def kv_block(
 def print_kv_block(
     rows: Sequence[tuple[str, str | None]],
     *,
-    min_label_width: int = 10,
+    min_label_width: int = 0,
     leading_blank: bool = False,
     stream: TextIO | None = None,
 ) -> None:
@@ -80,7 +86,7 @@ def print_kv_block(
     print(block, file=target, flush=True)
 
 
-def warn(message: str, *, label_width: int = 10) -> str:
+def warn(message: str, *, label_width: int = 0) -> str:
     """Format a warning line."""
     return f"> {'[WARN]':<{label_width}} : {message}"
 
@@ -88,14 +94,14 @@ def warn(message: str, *, label_width: int = 10) -> str:
 def print_warn(
     message: str,
     *,
-    label_width: int = 10,
+    label_width: int = 0,
     stream: TextIO | None = None,
 ) -> None:
     """Print a warning line."""
     print(warn(message, label_width=label_width), file=_out(stream), flush=True)
 
 
-def join_parts(*parts: str | None, sep: str = " | ") -> str:
+def join_parts(*parts: str | None, sep: str = " \u00b7\u00b7\u00b7 ") -> str:
     """Join non-None, non-empty string parts with a separator."""
     return sep.join(part for part in parts if part is not None and part != "")
 
@@ -174,12 +180,15 @@ class StreamTable:
         return self.sep.join(
             f"{val:{align}{w}}"
             for val, align, w in zip(cells, self.alignments, self.widths, strict=True)
-        )
+        ).rstrip()
 
     def header_lines(self) -> list[str]:
         """Return the formatted header line and its matching dashed rule."""
-        header_line = self.format_row(self.headers)
-        return [header_line, "-" * len(header_line)]
+        raw_header = self.sep.join(
+            f"{val:{align}{w}}"
+            for val, align, w in zip(self.headers, self.alignments, self.widths, strict=True)
+        )
+        return [raw_header.rstrip(), "-" * len(raw_header)]
 
     def print_header(self, *, leading_blank: bool = True) -> None:
         """Print the table header and rule immediately with flushing."""

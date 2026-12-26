@@ -549,10 +549,12 @@ def solvate_fixed_pose(
         )
 
     if verbose and not _in_batch:
-        opts = f"pH={ph:g} | renumber={renumber_mode}" + (
-            " | solvation=off"
-            if not solvate
-            else f" | pad={padding_nm:g} nm | shell={shell_nm:g} nm"
+        opts = join_parts(
+            f"pH = {ph:g}",
+            f"renumber = {renumber_mode}",
+            "solvation = off" if not solvate else None,
+            f"padding = {padding_nm:g} nm" if solvate else None,
+            f"shell = {shell_nm:g} nm" if solvate else None,
         )
         print_protocol_banner("PROCESS")
         print_kv_block(
@@ -606,15 +608,15 @@ def solvate_fixed_pose(
     if verbose:
         ligands_parts: list[str] = []
         if param_log.get("gaff_registered"):
-            ligands_parts.append(f"GAFF2={','.join(param_log['gaff_registered'])}")
+            ligands_parts.append(f"GAFF2 = {', '.join(param_log['gaff_registered'])}")
         if param_log.get("tier3_registered"):
-            ligands_parts.append(f"Tier3={','.join(param_log['tier3_registered'])}")
+            ligands_parts.append(f"Tier3 = {', '.join(param_log['tier3_registered'])}")
         if param_log.get("user_params"):
-            ligands_parts.append(f"user={','.join(param_log['user_params'])}")
+            ligands_parts.append(f"user = {', '.join(param_log['user_params'])}")
         if param_log.get("emitted_params"):
-            ligands_parts.append(f"params={','.join(param_log['emitted_params'])}")
+            ligands_parts.append(f"parameters = {', '.join(param_log['emitted_params'])}")
         if param_log.get("native_ptms"):
-            ligands_parts.append(f"PTM={','.join(param_log['native_ptms'])}")
+            ligands_parts.append(f"PTM = {', '.join(param_log['native_ptms'])}")
         if param_log.get("added_atoms", 0) > 0:
             ligands_parts.append(f"+{param_log['added_atoms']} atoms")
         print_section("SANITIZE & PARAMETERIZE")
@@ -783,7 +785,7 @@ def solvate_fixed_pose(
 
             quench_part = None
             if quench_iterations >= 0:
-                quench_part = f"quench={quench_iterations}"
+                quench_part = f"quench = {quench_iterations}"
                 simulation.minimizeEnergy(
                     tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
                     maxIterations=quench_iterations,
@@ -792,14 +794,14 @@ def solvate_fixed_pose(
             dynamics_summary = join_parts(
                 f"{platform.getName()}",
                 f"{num_fixed_atoms} fixed atoms",
-                f"eq={sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
+                f"equilibration = {sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
                 quench_part,
             )
         else:
             dynamics_summary = join_parts(
                 f"{platform.getName()}",
                 f"{num_fixed_atoms} fixed atoms",
-                "min only",
+                "minimization only",
             )
 
         # 11. Wrap waters to nearest periodic solute image and strip added bulk counterions
@@ -921,8 +923,9 @@ def solvate_fixed_pose(
             print()
             print(
                 format_table(
-                    ("Chain", "Class", "Res", "Original", "Standardized"),
+                    ("Chain", "Class", "Residues", "Original", "Standardized"),
                     chain_rows,
+                    sep="  ",
                     alignments=("<", "<", ">", "<", "<"),
                 )
             )
@@ -998,7 +1001,7 @@ def solvate_fixed_pose(
         print_kv_block(
             [
                 ("Structure", output_pdb),
-                ("Params", join_parts(*emitted_params) if emitted_params else None),
+                ("Parameters", join_parts(*emitted_params) if emitted_params else None),
                 ("Elapsed", total_elapsed),
             ]
         )

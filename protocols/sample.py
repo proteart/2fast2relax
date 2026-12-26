@@ -43,6 +43,7 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
+    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -89,6 +90,7 @@ from engine import (
     resolve_dump_all_dir,
     resolve_interface_chains,
     resolve_mobility_selection,
+    resolve_relax_schedule,
     run_interface_relax,
     score_and_report_dry,
     separate_jump,
@@ -237,6 +239,8 @@ def define_protocol(
     )
 
     if verbose:
+        relax_label = "full relax" if full_relax else "local relax"
+        num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
@@ -244,12 +248,18 @@ def define_protocol(
                 (
                     "Interface",
                     f"{''.join(group_a)} vs {''.join(group_b)} "
-                    f"({len(interface_residues)} res, cutoff={interface_cutoff:g} Å)",
+                    f"({len(interface_residues)} residues, cutoff = {interface_cutoff:g} Å)",
                 ),
+                ("Scorefunction", eff_scorefxn_name),
                 (
                     "Schedule",
-                    f"{num_clones} clones | jitter={eff_trans_jitter:g} Å / "
-                    f"{eff_rot_jitter:g}° | sep={separation_distance:g} Å ({pull_mode})",
+                    join_parts(
+                        f"{num_clones} clones",
+                        relax_label,
+                        f"{num_cycles} cycles (scale = {relax_scale})",
+                        f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+                        f"separation = {separation_distance:g} Å ({pull_mode.upper()})",
+                    ),
                 ),
             ]
         )
@@ -329,12 +339,21 @@ def define_protocol(
 
     stream_table: StreamTable | None = None
     if show_stream:
+        print_section("INTERFACE SAMPLING")
+        st_headers = (
+            "Clone",
+            "Complex (REU)",
+            "Partner A (REU)",
+            "Partner B (REU)",
+            "Separated (REU)",
+            "ΔG (REU)",
+        )
         stream_table = StreamTable(
-            ("Clone", "Complex", "SepA", "SepB", "SepTot", "ΔG"),
-            (5, 9, 9, 9, 9, 8),
+            st_headers,
+            [len(h) for h in st_headers],
             (">", ">", ">", ">", ">", ">"),
         )
-        stream_table.print_header(leading_blank=True)
+        stream_table.print_header(leading_blank=False)
 
     for clone in range(num_clones):
         if show_detail:
@@ -513,10 +532,9 @@ def run_protocol(
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
-    if verbose and not is_batch:
-        print_protocol_banner("SAMPLE")
-
     prepared = prepare_pose(input_pdb, **prep_kw)
+    if verbose and not is_batch:
+        print_protocol_banner("SAMPLE", leading_blank=True)
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
     score_only = bool(proto_kw.get("score_only", False))

@@ -25,10 +25,10 @@ def test_section_and_print_section() -> None:
 
     buf = io.StringIO()
     print_section("RESULTS", stream=buf)
-    assert buf.getvalue() == "\n=== RESULTS ===\n"
+    assert buf.getvalue() == "\n=== RESULTS ===\n\n"
 
     buf_no_blank = io.StringIO()
-    print_section("START", leading_blank=False, stream=buf_no_blank)
+    print_section("START", leading_blank=False, trailing_blank=False, stream=buf_no_blank)
     assert buf_no_blank.getvalue() == "=== START ===\n"
 
 
@@ -41,10 +41,12 @@ def test_protocol_banner_and_print() -> None:
 
     buf = io.StringIO()
     print_protocol_banner("SCORE", stream=buf)
-    assert buf.getvalue() == "=== 2FAST2RELAX : SCORE ===\n"
+    assert buf.getvalue() == "=== 2FAST2RELAX : SCORE ===\n\n"
 
     buf_batch = io.StringIO()
-    print_protocol_banner("DOCK", batch_count=2, leading_blank=True, stream=buf_batch)
+    print_protocol_banner(
+        "DOCK", batch_count=2, leading_blank=True, trailing_blank=False, stream=buf_batch
+    )
     assert buf_batch.getvalue() == "\n=== 2FAST2RELAX : DOCK (BATCH, 2 STRUCTURES) ===\n"
 
 
@@ -57,11 +59,19 @@ def test_kv_block_alignment_and_filtering() -> None:
     ]
     expected = "\n".join(
         [
+            "> Input  : 1abc.pdb",
+            "> Output : 1abc_relaxed.pdb",
+        ]
+    )
+    assert kv_block(rows) == expected
+
+    padded = kv_block(rows, min_label_width=10)
+    assert padded == "\n".join(
+        [
             "> Input      : 1abc.pdb",
             "> Output     : 1abc_relaxed.pdb",
         ]
     )
-    assert kv_block(rows) == expected
 
     wide = kv_block([("VeryLongLabelName", "val"), ("X", "y")])
     assert wide == "\n".join(
@@ -80,20 +90,20 @@ def test_kv_block_alignment_and_filtering() -> None:
 
     buf2 = io.StringIO()
     print_kv_block([("Key", "Value")], leading_blank=True, stream=buf2)
-    assert buf2.getvalue() == "\n> Key        : Value\n"
+    assert buf2.getvalue() == "\n> Key : Value\n"
 
 
 def test_warn_and_print_warn() -> None:
-    assert warn("something happened") == "> [WARN]     : something happened"
-    assert warn("tight", label_width=8) == "> [WARN]   : tight"
+    assert warn("something happened") == "> [WARN] : something happened"
+    assert warn("padded", label_width=8) == "> [WARN]   : padded"
 
     buf = io.StringIO()
     print_warn("check input", stream=buf)
-    assert buf.getvalue() == "> [WARN]     : check input\n"
+    assert buf.getvalue() == "> [WARN] : check input\n"
 
 
 def test_join_parts() -> None:
-    assert join_parts("a", None, "", "b", "c") == "a | b | c"
+    assert join_parts("a", None, "", "b", "c") == "a \u00b7\u00b7\u00b7 b \u00b7\u00b7\u00b7 c"
     assert join_parts("x", "y", sep=", ") == "x, y"
     assert join_parts(None, "") == ""
 
@@ -173,8 +183,9 @@ def test_stream_table() -> None:
 
     buf_no_blank = io.StringIO()
     tbl2 = StreamTable(["A"], widths=[3], alignments=("<",), stream=buf_no_blank)
+    assert tbl2.format_row(["x"]) == "x"
     tbl2.print_header(leading_blank=False)
-    assert buf_no_blank.getvalue() == "A  \n---\n"
+    assert buf_no_blank.getvalue() == "A\n---\n"
 
     with pytest.raises(ValueError, match="alignments"):
         StreamTable(["A", "B"], widths=[2, 2], alignments=("<",))

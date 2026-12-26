@@ -97,7 +97,7 @@ def define_protocol(
                 [
                     ("Input", os.path.basename(prepared_wt.input_pdb_path)),
                     *format_prep_summary_lines(prepared_wt.prep_summary),
-                    ("Scorefxn", eff_scorefxn_name),
+                    ("Scorefunction", eff_scorefxn_name),
                     ("Interface", iface_label),
                 ]
             )
@@ -115,7 +115,7 @@ def define_protocol(
             include_waters=include_waters,
             verbose=verbose,
             show_rmsd=False,
-            header=f"Score decomposition ({eff_scorefxn_name}, weighted REU):",
+            header="SCORE DECOMPOSITION",
             pre_scored=(total_score, dry_pose, sfxn_clean),
         )
         per_res = compute_per_residue_energies(dry_pose, sfxn_clean, include_waters=include_waters)
@@ -147,13 +147,13 @@ def define_protocol(
             "interface_metrics": iface_metrics,
         }
 
-    # --ddg comparison mode (Mut - WT)
+    # --ddg comparison mode (Mutant - Wildtype)
     if verbose:
         print_kv_block(
             [
-                *format_prep_summary_lines(prepared_wt.prep_summary, label_prefix="WT"),
+                *format_prep_summary_lines(prepared_wt.prep_summary, label_prefix="Wildtype"),
                 *format_prep_summary_lines(prepared_mut.prep_summary, label_prefix="Mutant"),
-                ("Scorefxn", eff_scorefxn_name),
+                ("Scorefunction", eff_scorefxn_name),
             ]
         )
     ddg_result = compute_pose_ddg(
@@ -226,9 +226,6 @@ def run_protocol(
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
-    if verbose and not is_batch:
-        print_protocol_banner("SCORE")
-
     pdb_paths = [input_pdb] + ([mut_pdb] if mut_pdb is not None else [])
     if prep_kw.get("init_rosetta", True):
         extra_params = discover_rosetta_params(pdb_paths)
@@ -249,6 +246,9 @@ def run_protocol(
     }
     prepared_wt = prepare_pose(input_pdb, **load_kw)
     prepared_mut = prepare_pose(mut_pdb, **load_kw) if mut_pdb is not None else None
+
+    if verbose and not is_batch:
+        print_protocol_banner("SCORE", leading_blank=True)
 
     result = define_protocol(
         prepared_wt,

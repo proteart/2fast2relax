@@ -765,24 +765,22 @@ def run_constrained_relax(
     show_met_col = "metal_contact_mean_dd" in init_rmsd_map
 
     def _build_stream_table(include_lig: bool, include_met: bool) -> StreamTable:
-        headers: list[str] = ["Cycle", "fa_rep", "alpha"]
-        widths: list[int] = [5, 6, 5]
+        headers: list[str] = ["Cycle", "fa_rep", "Alpha"]
         aligns: list[str] = [">", ">", ">"]
         if show_ss_col:
-            headers.append("SS")
-            widths.append(5)
+            headers.append("SmallShear")
             aligns.append(">")
-        headers.extend(["Total", "Δinit", "Δprev", "Cα(Å)", "Heavy(Å)"])
-        widths.extend([9, 8, 8, 6, 8])
+        headers.extend(
+            ["Score (REU)", "ΔInitial (REU)", "ΔPrevious (REU)", "Cα (Å)", "Complex (Å)"]
+        )
         aligns.extend([">", ">", ">", ">", ">"])
         if include_lig:
-            headers.append("Lig(Å)")
-            widths.append(6)
+            headers.append("Ligand (Å)")
             aligns.append(">")
         if include_met:
-            headers.append("MetΔd(Å)")
-            widths.append(8)
+            headers.append("Metal Δd (Å)")
             aligns.append(">")
+        widths = [len(h) for h in headers]
         return StreamTable(headers, widths, aligns)
 
     def _format_stream_cells(
@@ -900,9 +898,10 @@ def run_constrained_relax(
             constraint_counts_out.update(c_counts)
 
         if show_table and cycle == 0:
+            print_section("CONSTRAINED RELAXATION")
             print_kv_block([("Restraints", format_constraints_summary(c_counts))])
             stream_table = _build_stream_table(show_lig_col, show_met_col)
-            stream_table.print_header()
+            stream_table.print_header(leading_blank=True)
             stream_table.print_row(
                 _format_stream_cells(
                     0,

@@ -10,7 +10,7 @@ from pyrosetta.rosetta.core.pose import Pose, append_pose_to_pose
 from pyrosetta.rosetta.core.scoring import ScoreFunction, ScoreFunctionFactory, score_type_from_name
 from pyrosetta.rosetta.protocols.analysis import InterfaceAnalyzerMover
 
-from core.console import format_table
+from core.console import format_table, print_section
 from core.constants import (
     ANGLE,
     ATOM_PAIR,
@@ -454,7 +454,7 @@ def score_and_report_dry(
     verbose: bool = True,
     show_rmsd: bool = True,
     include_waters: bool = False,
-    header: str = "Score decomposition (weighted REU):",
+    header: str = "SCORE DECOMPOSITION",
     pre_scored: tuple[float, Pose, ScoreFunction] | None = None,
     return_breakdown: bool = False,
 ):
@@ -491,12 +491,13 @@ def score_and_report_dry(
     )
 
     if verbose:
-        if leading_blank:
-            print(flush=True)
-        print(header, flush=True)
+        clean_header = header.strip().rstrip(":")
+        if clean_header.startswith("=== ") and clean_header.endswith(" ==="):
+            clean_header = clean_header[4:-4]
+        print_section(clean_header, leading_blank=leading_blank, trailing_blank=True)
         print(
             format_table(
-                ("Term", "REU"),
+                ("Term", "Score (REU)"),
                 [(term_name, f"{weighted_val:.3f}") for term_name, weighted_val in term_rows],
                 alignments=("<", ">"),
                 footer_row=("Total score", f"{score_clean:.3f}"),

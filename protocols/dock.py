@@ -47,6 +47,7 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
+    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -107,6 +108,7 @@ from engine import (
     resolve_clone_interface_setup,
     resolve_interface_chains,
     resolve_mobility_selection,
+    resolve_relax_schedule,
     run_constrained_relax,
     run_interface_relax,
     score_and_report_dry,
@@ -215,15 +217,15 @@ def _build_tether_dock_runner(
 
     patch_com, patch_normal = compute_patch_normal_frame(pose, hotspot_indices, group_a, group_b)
     tether_info = {
-        "patch": (
-            f"{len(hotspot_indices)} hotspot res | "
-            f"COM=({patch_com[0]:.2f}, {patch_com[1]:.2f}, {patch_com[2]:.2f}) | "
-            f"n=({patch_normal[0]:.3f}, {patch_normal[1]:.3f}, {patch_normal[2]:.3f})"
+        "patch": join_parts(
+            f"{len(hotspot_indices)} hotspot residues",
+            f"COM = ({patch_com[0]:.2f}, {patch_com[1]:.2f}, {patch_com[2]:.2f})",
+            f"normal = ({patch_normal[0]:.3f}, {patch_normal[1]:.3f}, {patch_normal[2]:.3f})",
         ),
-        "tether": (
-            f"offset={'auto' if tether_offset is None else f'{tether_offset:g} Å'} | "
-            f"stddev={eff_tether_stddev:g} Å"
-            + (" | stage2 mobile jump" if stage2_mobile_jump else "")
+        "tether": join_parts(
+            f"offset = {'auto' if tether_offset is None else f'{tether_offset:g} Å'}",
+            f"stddev = {eff_tether_stddev:g} Å",
+            "stage 2 mobile jump" if stage2_mobile_jump else None,
         ),
     }
 
@@ -733,16 +735,19 @@ def define_protocol(
         )
 
     if verbose:
+        relax_label = "full relax" if full_relax else "local relax"
+        num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
         iface_desc = (
             f"{''.join(group_a)} vs {''.join(group_b)} "
-            f"({n_iface} res, cutoff={interface_cutoff:g} Å)"
+            f"({n_iface} residues, cutoff = {interface_cutoff:g} Å)"
             if n_iface is not None
-            else f"{''.join(group_a)} vs {''.join(group_b)} (cutoff={interface_cutoff:g} Å)"
+            else f"{''.join(group_a)} vs {''.join(group_b)} (cutoff = {interface_cutoff:g} Å)"
         )
         setup_rows: list[tuple[str, str | None]] = [
             ("Input", os.path.basename(prepared.input_pdb_path)),
             *format_prep_summary_lines(prepared.prep_summary),
             ("Interface", iface_desc),
+            ("Scorefunction", eff_scorefxn_name),
             ("Mode", "tethered 2-stage" if is_tether_mode else "bilateral"),
         ]
         if tether_info is not None:
@@ -751,8 +756,12 @@ def define_protocol(
         setup_rows.append(
             (
                 "Schedule",
-                f"{num_clones} clones | jitter={eff_trans_jitter:g} Å / {eff_rot_jitter:g}° "
-                f"| scale={relax_scale} | {eff_scorefxn_name}",
+                join_parts(
+                    f"{num_clones} clones",
+                    relax_label,
+                    f"{num_cycles} cycles (scale = {relax_scale})",
+                    f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+                ),
             )
         )
         print_kv_block(setup_rows)
@@ -770,12 +779,23 @@ def define_protocol(
 
     stream_table: StreamTable | None = None
     if show_stream:
+        print_section("POSE DOCKING")
+        st_headers = (
+            "Clone",
+            "Energy (REU)",
+            "Shape",
+            "ΔSASA (Å²)",
+            "Residues",
+            "H-bonds",
+            "fa_rep",
+            "RMSD (Å)",
+        )
         stream_table = StreamTable(
-            ("Clone", "i_e", "s_c", "dSASA", "nres", "hb_bb", "fa_rep", "RMSD"),
-            (5, 7, 5, 7, 4, 6, 7, 6),
+            st_headers,
+            [len(h) for h in st_headers],
             (">", ">", ">", ">", ">", ">", ">", ">"),
         )
-        stream_table.print_header(leading_blank=True)
+        stream_table.print_header(leading_blank=False)
 
     for clone in range(num_clones):
         if show_detail:
@@ -835,13 +855,13 @@ def define_protocol(
         elif show_detail:
             print_kv_block(
                 [
-                    ("i_e", f"{metrics['interface_energy']:.2f} REU"),
-                    ("s_c", f"{metrics['sc']:.3f}"),
-                    ("dSASA", f"{metrics['dSASA']:.1f} Å²"),
-                    ("nres", f"{metrics['nres_int']}"),
-                    ("hb_bb", f"{metrics['hbond_bb']:.2f}"),
+                    ("Interface energy", f"{metrics['interface_energy']:.2f} REU"),
+                    ("Shape complementarity", f"{metrics['sc']:.3f}"),
+                    ("Interface ΔSASA", f"{metrics['dSASA']:.1f} Å²"),
+                    ("Interface residues", f"{metrics['nres_int']}"),
+                    ("Backbone H-bonds", f"{metrics['hbond_bb']:.2f}"),
                     ("fa_rep", f"{metrics['fa_rep']:.2f}"),
-                    ("rmsd", f"{metrics['rmsd']:.2f} Å"),
+                    ("RMSD", f"{metrics['rmsd']:.2f} Å"),
                 ],
                 leading_blank=True,
             )
@@ -897,10 +917,9 @@ def run_protocol(
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
-    if verbose and not is_batch:
-        print_protocol_banner("DOCK")
-
     prepared = prepare_pose(input_pdb, **prep_kw)
+    if verbose and not is_batch:
+        print_protocol_banner("DOCK", leading_blank=True)
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
     output_pdb_path = resolve_output_file(
@@ -974,13 +993,14 @@ def run_protocol(
                 scorefxn_name=eff_sfxn,
                 include_waters=prepared.score_waters,
                 verbose=detailed,
-                header=f"Clone #{best['clone']} score decomposition (weighted REU):",
+                header="SCORE DECOMPOSITION",
                 return_breakdown=True,
             )
+            rows.append(("Best", f"Clone #{best['clone']}"))
             rows.append(("Score", f"{winner_score:.3f} REU ({eff_sfxn})"))
             if rmsd_map:
                 rows.extend(format_rmsd_summary_lines(rmsd_map))
-            footer_title = f"WINNER (#{best['clone']}) & OUTPUT"
+            footer_title = "WINNER & OUTPUT"
         else:
             footer_title = "OUTPUT"
         rows.append(("Output", dumped_path))

@@ -1028,7 +1028,10 @@ def run_batch_cli(
 
     for idx, in_path in enumerate(input_files, start=1):
         if is_batch and verbose:
-            print_section(f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}")
+            print_section(
+                f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}",
+                leading_blank=(idx > 1),
+            )
         run_one_fn(in_path, prepare_kwargs, exporter)
 
     export_summary = exporter.finalize()
