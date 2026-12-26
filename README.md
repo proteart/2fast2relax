@@ -88,14 +88,14 @@ input_pdb                                               Path to input structure 
 --model INT                                             MODEL number to extract from multi-model files (default: 1)
 --renumber {per-chain,continuous,keep}                  Residue renumbering mode (default: per-chain)
 --water-chain CHAR                                      Explicit 1-char chain ID for retained waters (default: next sequential letter)
---keep-buffers                                          Do not strip crystallization buffers/salts/cryoprotectants (SO4, GOL, EDO, PEG, etc.)
---strip-glycans                                         Strip common carbohydrate/glycan residues (NAG, MAN, BMA, FUC, etc.)
---keep-heterogens RES[,RES...]                          Whitelist specific buffer/heterogen/ion 3-letter code(s) to keep
+--buffers {exclude,keep}                                Crystallization buffers/salts/cryoprotectants (SO4, GOL, EDO, PEG, etc.) (default: exclude)
+--glycans {keep,exclude}                                 Carbohydrate/glycan residues (NAG, MAN, BMA, FUC, etc.) (default: keep)
+--whitelist RES[,RES...]                                Whitelist specific buffer/heterogen/ion 3-letter code(s) to keep
 --max-loop-length INT                                   Rebuild missing internal loops up to this length with PDBFixer (default: 0)
 --padding FLOAT                                         Periodic box solvent padding in nm (default: 1.0)
 --solvent-shell FLOAT                                   Retained hydration shell cutoff in nm (default: 0.5)
---no-solvation                                          Skip OpenMM solvation and equilibration (clean, parameterize, protonate, and standardize only)
---structural-waters                                     Prune to metal-coordinating (<=2.8 Å) and >=2-residue polar-bridging (<=3.4 Å) waters matching 2fast2relax-relax
+--solvation {on,off}                                    Run OpenMM explicit solvation and equilibration ('off' cleans, parameterizes, protonates, and standardizes only) (default: on)
+--hydratation {shell,structural}                        Retained water pruning mode: 'shell' (keep waters within --solvent-shell) or 'structural' (metal-coordinating <=2.8 Å and >=2-residue polar-bridging <=3.4 Å waters matching 2fast2relax-relax) (default: shell)
 --ionic-strength FLOAT                                  Bulk ionic strength during equilibration in M (default: 0.15)
 --steps INT                                             Equilibration steps (default: 15000 = 30 ps at 2 fs)
 --timestep-fs FLOAT                                     MD integration timestep in fs (default: 2.0)
@@ -103,13 +103,13 @@ input_pdb                                               Path to input structure 
 --platform {auto,CUDA,OpenCL,CPU,Reference}             OpenMM platform (default: auto)
 --pH FLOAT                                              Target pH for OpenMM hydrogen addition (default: 7.4)
 --seed INT                                              Random seed for reproducible Langevin equilibration
---keep-waters                                           Keep pre-existing input waters instead of stripping HOH
---no-addh                                               Skip adding hydrogens at target pH
---strip-heterogens                                      Strip non-standard ligands instead of parameterizing them
---keep-nonstandard                                      Do not replace non-standard polymer residues (e.g. MSE->MET)
+--waters {exclude,keep}                                 Pre-existing input water (HOH) handling before solvation (default: exclude)
+--addh {on,off}                                         Add hydrogens at target pH (default: on)
+--heterogens {keep,exclude}                             Non-standard ligand handling ('exclude' strips instead of parameterizing) (default: keep)
+--nonstandards {replace,keep}                           Non-standard polymer residues (e.g. MSE->MET) (default: replace)
 --ligand-smiles RES=SMILES                              Explicit SMILES for ligand bond-order assignment (repeatable)
 --ligand-params [RES=]PATH                              Existing Rosetta .params file for a ligand (repeatable)
---no-emit-params                                        Skip writing Rosetta .params files alongside the solvated PDB
+--params {on,off}                                       Write Rosetta .params files alongside the processed structure (default: on)
 --quiet                                                 Suppress terminal output
 --verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 ```
@@ -132,11 +132,10 @@ input_pdb                                               Path to input structure 
 --threads INT                                           Number of PyRosetta threads (default: 1)
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
---no-pymol                                              Disable PyMOLMover streaming (recommended for headless/Colab runs)
---exclude-waters                                        Strip all waters before relaxation instead of keeping structural waters
---keep-waters                                           Keep all input waters without pruning non-interacting surface/bulk waters
+--pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
+--waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
 --score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
---no-deprotonate-metals                                 Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues
+--deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
 --ligand-scale STR                                      Multiplier on ligand flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -173,10 +172,9 @@ input_pdb                                               Path to input structure 
 --threads INT                                           Number of PyRosetta threads (default: 1)
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
---exclude-waters                                        Strip all waters before relaxation instead of keeping structural waters
---keep-waters                                           Keep all input waters without pruning non-interacting surface/bulk waters
+--waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
 --score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
---no-deprotonate-metals                                 Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues
+--deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --quiet                                                 Suppress terminal score/ΔΔG reports
 --verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 --ddg MUT_STRUCTURE                                     Mutated structure (.pdb/.cif) to compare against input_pdb (computes Mut - WT ΔΔG)
@@ -206,11 +204,10 @@ input_pdb                                               Path to input structure 
 --threads INT                                           Number of PyRosetta threads (default: 1)
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
---no-pymol                                              Disable PyMOLMover streaming (recommended for headless/Colab runs)
---exclude-waters                                        Strip all waters before relaxation instead of keeping structural waters
---keep-waters                                           Keep all input waters without pruning non-interacting surface/bulk waters
+--pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
+--waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
 --score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
---no-deprotonate-metals                                 Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues
+--deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
 --ligand-scale STR                                      Multiplier on ligand flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -224,7 +221,7 @@ input_pdb                                               Path to input structure 
 --saturate SITE [SITE ...]                              Site(s) for saturation mutagenesis; space/'+' couples symmetric sites into simultaneous mutants, commas separate independent site groups (e.g. --saturate E166, F85 or --saturate A53 B53, A54 B54)
 --aa AAS                                                Allowed target 1-letter amino acids for --saturate (default: ACDEFGHIKLMNPQRSTVWY)
 --exclude-aa AAS                                        1-letter amino acids to exclude from --saturate (e.g. --exclude-aa CP)
---exclude-wt                                            Exclude WT identity from --saturate ensemble (included by default)
+--wildtype {on,off}                                     Include WT identity in --saturate ensemble (default: on)
 --force                                                 Allow mutating metal-coordinating or disulfide-bonded residues
 --relax [{none,local,full}]                             Relaxation scope with matched WT control: 'none' (pack mutated sidechain only), 'local' (4+1 local-shell relax scaled by --relax-scale; default if bare --relax is passed), or 'full' (4+1 full-pose relax scaled by --relax-scale) (default: none)
 --relax-scale N                                         Multiplier for the centralized 4+1 relaxation schedule (ramp=4×N, plateau=1×N, total=5×N; e.g. 1=4+1, 2=8+2, 4=16+4, 5=20+5; default: 1)
@@ -242,7 +239,7 @@ input_pdb                                               Path to input structure 
 --top INT                                               Max rows shown in --per-residue ΔΔG table; 0 = all (default: 25)
 --min-ddg FLOAT                                         Min |ΔΔG| (REU) for bystander residues in --per-residue table (default: 0.05)
 --output-format {auto,pdb,cif}                          Output structure format when --output is omitted or in batch/--dump-all mode (default: auto = match input format)
---no-dump                                               Score and report variants without writing mutant structures
+--dump {on,off}                                         Write mutant structure file(s) to disk (default: on)
 --output-csv PATH                                       Export tabular summary/results to a CSV file
 --output-json PATH                                      Export full structured results to a JSON file
 --interface                                             Also compute InterfaceAnalyzerMover Δi_e / Δs_c / ΔdSASA (includes retained waters with --score-waters; auto-inferred for 2 solute chains or set --group-a/--group-b)
@@ -252,7 +249,7 @@ input_pdb                                               Path to input structure 
 
 ### 2fast2relax-sample (protocols.sample)
 
-Runs multi-clone rigid-body perturbation, bound/separated interface relaxation (or 4+1 `--full-relax`, scaled by `--relax-scale`), and ensemble binding $\Delta G$ analysis with optional per-residue $\Delta G$ rankings, interface composition, and CSV/JSON export.
+Runs multi-clone rigid-body perturbation, bound/separated interface relaxation (or 4+1 `--relax full`, scaled by `--relax-scale`), and ensemble binding $\Delta G$ analysis with optional per-residue $\Delta G$ rankings, interface composition, and CSV/JSON export.
 
 ```text
 2fast2relax-sample [input_pdb] [options]
@@ -272,11 +269,10 @@ input_pdb                                               Path to input structure 
 --threads INT                                           Number of PyRosetta threads (default: 1)
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
---no-pymol                                              Disable PyMOLMover streaming (recommended for headless/Colab runs)
---exclude-waters                                        Strip all waters before relaxation instead of keeping structural waters
---keep-waters                                           Keep all input waters without pruning non-interacting surface/bulk waters
+--pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
+--waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
 --score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
---no-deprotonate-metals                                 Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues
+--deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
 --ligand-scale STR                                      Multiplier on ligand flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -304,7 +300,7 @@ input_pdb                                               Path to input structure 
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
 --mode {full,score,pack,minimize,torsion,cartesian}     Execution mode: full, score, pack, minimize, torsion, cartesian (default: full)
 --smallshear [SCALE]                                    Apply DSSP-scaled Shear/Small backbone moves (bare flag or 1 = 1x; float multiplier e.g. 0.5 or 2; default: 0 = off)
---full-relax                                            Run full-pose 4+1 relaxation (scaled by --relax-scale) with interface repacking (75/50 min iters, initial->current coord ramp) across both partners in bound and separated states
+--relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) across both partners in bound and separated states) (default: local)
 ```
 
 ### 2fast2relax-dissociate (protocols.dissociate)
@@ -327,11 +323,10 @@ input_pdb                                               Path to input structure 
 --threads INT                                           Number of PyRosetta threads (default: 1)
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
---no-pymol                                              Disable PyMOLMover streaming (recommended for headless/Colab runs)
---exclude-waters                                        Strip all waters before relaxation instead of keeping structural waters
---keep-waters                                           Keep all input waters without pruning non-interacting surface/bulk waters
+--pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
+--waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
 --score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
---no-deprotonate-metals                                 Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues
+--deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
 --ligand-scale STR                                      Multiplier on ligand flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -360,7 +355,7 @@ input_pdb                                               Path to input structure 
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
 --mode {full,score,pack,minimize,torsion,cartesian}     Execution mode: full, score, pack, minimize, torsion, cartesian (default: full)
 --smallshear [SCALE]                                    Apply DSSP-scaled Shear/Small backbone moves on bound clones (default: 0 = off)
---full-relax                                            Run full-pose 4+1 relaxation (scaled by --relax-scale) with interface repacking (75/50 min iters, initial->current coord ramp) across both partners in bound, reference, and pull states
+--relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) across both partners in bound, reference, and pull states) (default: local)
 ```
 
 ### 2fast2relax-dock (protocols.dock)
@@ -384,11 +379,10 @@ input_pdb                                               Path to input structure 
 --threads INT                                           Number of PyRosetta threads (default: 1)
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
---no-pymol                                              Disable PyMOLMover streaming (recommended for headless/Colab runs)
---exclude-waters                                        Strip all waters before relaxation instead of keeping structural waters
---keep-waters                                           Keep all input waters without pruning non-interacting surface/bulk waters
+--pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
+--waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
 --score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
---no-deprotonate-metals                                 Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues
+--deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
 --ligand-scale STR                                      Multiplier on ligand flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -418,7 +412,7 @@ input_pdb                                               Path to input structure 
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
 --mode {full,score,pack,minimize,torsion,cartesian}     Execution mode: full, score, pack, minimize, torsion, cartesian (default: full)
 --smallshear [SCALE]                                    Apply DSSP-scaled Shear/Small backbone moves on interface / Partner B before relaxation (default: 0 = off)
---full-relax                                            Run full-pose 4+1 relaxation (scaled by --relax-scale) with interface repacking (75/50 min iters, initial->current coord ramp) in default mode (not supported with --tether)
+--relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) in default mode; not supported with --tether) (default: local)
 ```
 
 ### 2fast2relax-cyz-correction (protocols.cyzpatch)

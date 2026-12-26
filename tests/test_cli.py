@@ -133,18 +133,126 @@ class TestExcludeStructureSuffixes:
 
 
 class TestNormalizePrepareKwargs:
-    def test_exclude_and_keep(self) -> None:
-        out = normalize_prepare_kwargs({"exclude_waters": True, "threads": 2})
-        assert out == {"threads": 2, "strip_all_waters": True, "strip_waters": False}
+    def test_waters_modes(self) -> None:
+        assert normalize_prepare_kwargs({"threads": 2}) == {"threads": 2, "waters": "structural"}
+        assert normalize_prepare_kwargs({"waters": "all"}) == {"waters": "all"}
+        assert normalize_prepare_kwargs({"waters": "none"}) == {"waters": "none"}
+        assert normalize_prepare_kwargs({"waters": "STRUCTURAL"}) == {"waters": "structural"}
 
-        out_keep = normalize_prepare_kwargs({"keep_waters": True})
-        assert out_keep == {"strip_all_waters": False, "strip_waters": False}
+    def test_conflicts_and_invalid(self) -> None:
+        with pytest.raises(ValueError, match="Invalid waters"):
+            normalize_prepare_kwargs({"waters": "invalid"})
+        with pytest.raises(ValueError, match="waters='none' with score_waters=True"):
+            normalize_prepare_kwargs({"waters": "none", "score_waters": True})
 
-    def test_conflicts(self) -> None:
-        with pytest.raises(ValueError, match="exclude_waters and keep_waters"):
-            normalize_prepare_kwargs({"exclude_waters": True, "keep_waters": True})
-        with pytest.raises(ValueError, match="exclude_waters and score_waters"):
-            normalize_prepare_kwargs({"exclude_waters": True, "score_waters": True})
+
+class TestStandardizedCliFlags:
+    def test_no_add_quiet_flag_shim(self) -> None:
+        import core.cli as cli_mod
+
+        assert not hasattr(cli_mod, "add_quiet_flag")
+
+    def test_pyrosetta_prep_flags(self) -> None:
+        import argparse
+
+        from core.cli import add_pyrosetta_prep_flags, add_verbosity_flags, extract_prepare_kwargs
+
+        parser = argparse.ArgumentParser()
+        prep = add_pyrosetta_prep_flags(parser)
+        add_verbosity_flags(prep)
+
+        default_kw = extract_prepare_kwargs(parser.parse_args([]))
+        assert default_kw["waters"] == "structural"
+        assert default_kw["use_pymol"] is False
+        assert default_kw["deprotonate_coordinating"] is True
+
+        custom_kw = extract_prepare_kwargs(
+            parser.parse_args(["--waters", "all", "--deprotonation", "off", "--pymol"])
+        )
+        assert custom_kw["waters"] == "all"
+        assert custom_kw["use_pymol"] is True
+        assert custom_kw["deprotonate_coordinating"] is False
+
+        with pytest.raises(ValueError, match="--waters none with --score-waters"):
+            extract_prepare_kwargs(parser.parse_args(["--waters", "none", "--score-waters"]))
+
+        for legacy in (
+            "--no-pymol",
+            "--exclude-waters",
+            "--keep-waters",
+            "--no-deprotonate-metals",
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args([legacy])
+
+    def test_relax_scope_flag(self) -> None:
+        import argparse
+
+        from core.cli import add_relax_scope_flag
+
+        p1 = argparse.ArgumentParser()
+        add_relax_scope_flag(p1, choices=("local", "full"), default="local")
+        assert p1.parse_args([]).relax == "local"
+        assert p1.parse_args(["--relax", "full"]).relax == "full"
+        with pytest.raises(SystemExit):
+            p1.parse_args(["--relax", "none"])
+
+        p2 = argparse.ArgumentParser()
+        add_relax_scope_flag(
+            p2, choices=("none", "local", "full"), default="none", optional_const="local"
+        )
+        assert p2.parse_args([]).relax == "none"
+        assert p2.parse_args(["--relax"]).relax == "local"
+        assert p2.parse_args(["--relax", "full"]).relax == "full"
+
+    def test_protocol_flag_names_via_ast(self) -> None:
+        import ast
+
+        def _string_constants(rel_path: str) -> set[str]:
+            tree = ast.parse(Path(rel_path).read_text(encoding="utf-8"))
+            return {
+                node.value
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            }
+
+        process_strs = _string_constants("protocols/process.py")
+        for flag in (
+            "--solvation",
+            "--waters",
+            "--hydratation",
+            "--addh",
+            "--params",
+            "--nonstandards",
+            "--buffers",
+            "--glycans",
+            "--heterogens",
+            "--whitelist",
+        ):
+            assert flag in process_strs, f"Missing {flag} in protocols/process.py"
+        for legacy in (
+            "--no-solvation",
+            "--keep-waters",
+            "--structural-waters",
+            "--no-addh",
+            "--no-emit-params",
+            "--keep-nonstandard",
+            "--keep-buffers",
+            "--strip-glycans",
+            "--strip-heterogens",
+            "--keep-heterogens",
+        ):
+            assert legacy not in process_strs, f"Legacy {legacy} still in protocols/process.py"
+
+        mutate_strs = _string_constants("protocols/mutate.py")
+        for flag in ("--dump", "--wildtype"):
+            assert flag in mutate_strs, f"Missing {flag} in protocols/mutate.py"
+        for legacy in ("--no-dump", "--exclude-wt"):
+            assert legacy not in mutate_strs, f"Legacy {legacy} still in protocols/mutate.py"
+
+        for mod in ("sample", "dissociate", "dock"):
+            mod_strs = _string_constants(f"protocols/{mod}.py")
+            assert "--full-relax" not in mod_strs, f"Legacy --full-relax still in {mod}.py"
 
 
 class TestParseLigandParams:

@@ -728,9 +728,7 @@ def add_metal_coordination_constraints(
     chi_stddev_deg: float = METAL_DIHEDRAL_STDDEV,
     constrain_proton_chi: bool = False,
     verbose: bool = True,
-    *,
-    return_breakdown: bool = False,
-) -> int | tuple[int, int, int]:
+) -> tuple[int, int, int]:
     """
     Add:
       1. Flat-harmonic AtomPairConstraints (distance) between metal and donors.
@@ -835,9 +833,7 @@ def add_metal_coordination_constraints(
             f"{n_pair_constraints} distances, {n_angle_constraints} angles, and "
             f"{n_dihedral_constraints} internal dihedrals constraints added"
         )
-    if return_breakdown:
-        return n_pair_constraints, n_angle_constraints, n_dihedral_constraints
-    return n_pair_constraints + n_angle_constraints + n_dihedral_constraints
+    return n_pair_constraints, n_angle_constraints, n_dihedral_constraints
 
 
 def add_chromophore_link_constraints(
@@ -850,9 +846,7 @@ def add_chromophore_link_constraints(
     angle_tol_deg: float = CHROMOPHORE_LINK_ANGLE_TOLERANCE,
     omega_stddev_deg: float = CHROMOPHORE_LINK_OMEGA_STDDEV,
     verbose: bool = True,
-    *,
-    return_breakdown: bool = False,
-) -> int | tuple[int, int, int]:
+) -> tuple[int, int, int]:
     """
     Preserve exact covalent peptide bond lengths, flanking bond angles, and omega torsions
     entering/leaving each fixed polymer chromophore during Cartesian minimization.
@@ -974,9 +968,7 @@ def add_chromophore_link_constraints(
             "Chromophore links - "
             f"{n_bonds} bonds, {n_angles} angles, and {n_dihedrals} omegas constrained"
         )
-    if return_breakdown:
-        return n_bonds, n_angles, n_dihedrals
-    return n_bonds + n_angles + n_dihedrals
+    return n_bonds, n_angles, n_dihedrals
 
 
 def add_tether_constraints(
@@ -1160,14 +1152,11 @@ def add_constraints(
             print("Interfaces - disabled (--interface-scale off)")
 
     if add_metal and has_metal:
-        metal_res = add_metal_coordination_constraints(
+        metal_counts = add_metal_coordination_constraints(
             pose,
             ref_pose=initial,
             verbose=child_verbose,
-            return_breakdown=True,
         )
-        assert isinstance(metal_res, tuple)
-        metal_counts = metal_res
     elif add_metal and child_verbose:
         print("No metal residues detected - skipping metal coordination constraints")
     elif not add_metal:
@@ -1190,15 +1179,12 @@ def add_constraints(
             print("Base-pairing - disabled (--basepair-constraint off)")
 
     if add_chromophore and chrom_indices:
-        chrom_res = add_chromophore_link_constraints(
+        chrom_counts = add_chromophore_link_constraints(
             pose,
             chrom_indices,
             ref_pose=initial,
             verbose=child_verbose,
-            return_breakdown=True,
         )
-        assert isinstance(chrom_res, tuple)
-        chrom_counts = chrom_res
 
     return {
         "coord": n_coord,

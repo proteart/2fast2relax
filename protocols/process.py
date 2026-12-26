@@ -93,19 +93,22 @@ def main() -> None:
         help="Explicit 1-char chain ID for retained waters (default: next sequential letter)",
     )
     parser.add_argument(
-        "--keep-buffers",
-        action="store_true",
+        "--buffers",
+        choices=("exclude", "keep"),
+        default="exclude",
         help=(
-            "Do not strip crystallization buffers/salts/cryoprotectants (SO4, GOL, EDO, PEG, etc.)"
+            "Crystallization buffers/salts/cryoprotectants (SO4, GOL, EDO, PEG, etc.) "
+            "(default: exclude)"
         ),
     )
     parser.add_argument(
-        "--strip-glycans",
-        action="store_true",
-        help="Strip common carbohydrate/glycan residues (NAG, MAN, BMA, FUC, etc.)",
+        "--glycans",
+        choices=("keep", "exclude"),
+        default="keep",
+        help="Carbohydrate/glycan residues (NAG, MAN, BMA, FUC, etc.) (default: keep)",
     )
     parser.add_argument(
-        "--keep-heterogens",
+        "--whitelist",
         action="append",
         default=None,
         metavar="RES[,RES...]",
@@ -130,19 +133,22 @@ def main() -> None:
         help="Retained hydration shell cutoff in nm (default: 0.5)",
     )
     parser.add_argument(
-        "--no-solvation",
-        action="store_true",
+        "--solvation",
+        choices=("on", "off"),
+        default="on",
         help=(
-            "Skip OpenMM solvation and equilibration "
-            "(clean, parameterize, protonate, and standardize only)"
+            "Run OpenMM explicit solvation and equilibration "
+            "('off' cleans, parameterizes, protonates, and standardizes only) (default: on)"
         ),
     )
     parser.add_argument(
-        "--structural-waters",
-        action="store_true",
+        "--hydratation",
+        choices=("shell", "structural"),
+        default="shell",
         help=(
-            "Prune to metal-coordinating (<=2.8 Å) and >=2-residue polar-bridging "
-            "(<=3.4 Å) waters matching 2fast2relax-relax"
+            "Retained water pruning mode: 'shell' (keep waters within --solvent-shell) or "
+            "'structural' (metal-coordinating <=2.8 Å and >=2-residue polar-bridging <=3.4 Å "
+            "waters matching 2fast2relax-relax) (default: shell)"
         ),
     )
     parser.add_argument(
@@ -178,20 +184,28 @@ def main() -> None:
     add_ph_flag(parser)
     add_seed_flag(parser, help_text="Random seed for reproducible Langevin equilibration")
     parser.add_argument(
-        "--keep-waters",
-        action="store_true",
-        help="Keep pre-existing input waters instead of stripping HOH",
-    )
-    parser.add_argument("--no-addh", action="store_true", help="Skip adding hydrogens at target pH")
-    parser.add_argument(
-        "--strip-heterogens",
-        action="store_true",
-        help="Strip non-standard ligands instead of parameterizing them",
+        "--waters",
+        choices=("exclude", "keep"),
+        default="exclude",
+        help="Pre-existing input water (HOH) handling before solvation (default: exclude)",
     )
     parser.add_argument(
-        "--keep-nonstandard",
-        action="store_true",
-        help="Do not replace non-standard polymer residues (e.g. MSE->MET)",
+        "--addh",
+        choices=("on", "off"),
+        default="on",
+        help="Add hydrogens at target pH (default: on)",
+    )
+    parser.add_argument(
+        "--heterogens",
+        choices=("keep", "exclude"),
+        default="keep",
+        help="Non-standard ligand handling ('exclude' strips instead of parameterizing) (default: keep)",
+    )
+    parser.add_argument(
+        "--nonstandards",
+        choices=("replace", "keep"),
+        default="replace",
+        help="Non-standard polymer residues (e.g. MSE->MET) (default: replace)",
     )
     parser.add_argument(
         "--ligand-smiles",
@@ -208,9 +222,10 @@ def main() -> None:
         help="Existing Rosetta .params file for a ligand (repeatable)",
     )
     parser.add_argument(
-        "--no-emit-params",
-        action="store_true",
-        help="Skip writing Rosetta .params files alongside the solvated PDB",
+        "--params",
+        choices=("on", "off"),
+        default="on",
+        help="Write Rosetta .params files alongside the processed structure (default: on)",
     )
     add_verbosity_flags(parser)
     args = parser.parse_args()
@@ -239,7 +254,7 @@ def main() -> None:
 
     ligand_smiles = parse_ligand_smiles(args.ligand_smiles)
     ligand_params = parse_ligand_params(args.ligand_params)
-    keep_het = parse_keep_het(args.keep_heterogens)
+    keep_het = parse_keep_het(args.whitelist)
     verbose = not args.quiet
     detailed = bool(args.verbose)
     is_batch = len(input_files) > 1
@@ -268,23 +283,23 @@ def main() -> None:
                 timestep_fs=args.timestep_fs,
                 quench_iterations=args.quench_iter,
                 platform_name=args.platform,
-                strip_waters=not args.keep_waters,
-                add_h=not args.no_addh,
-                strip_heterogens=args.strip_heterogens,
-                strip_glycans=args.strip_glycans,
-                replace_nonstandard=not args.keep_nonstandard,
+                strip_waters=args.waters == "exclude",
+                add_h=args.addh == "on",
+                strip_heterogens=args.heterogens == "exclude",
+                strip_glycans=args.glycans == "exclude",
+                replace_nonstandard=args.nonstandards == "replace",
                 ligand_smiles=ligand_smiles,
                 ligand_params=ligand_params,
-                emit_params=not args.no_emit_params,
+                emit_params=args.params == "on",
                 target_model=args.model,
-                strip_buffers=not args.keep_buffers,
+                strip_buffers=args.buffers == "exclude",
                 keep_het=keep_het,
                 renumber_mode=args.renumber,
                 water_chain_override=args.water_chain,
                 max_loop_length=args.max_loop_length,
                 seed=args.seed,
-                structural_waters=args.structural_waters,
-                solvate=not args.no_solvation,
+                structural_waters=args.hydratation == "structural",
+                solvate=args.solvation == "on",
                 ph=args.ph,
                 output_format=args.output_format,
                 verbose=verbose,
@@ -318,23 +333,23 @@ def main() -> None:
             timestep_fs=args.timestep_fs,
             quench_iterations=args.quench_iter,
             platform_name=args.platform,
-            strip_waters=not args.keep_waters,
-            add_h=not args.no_addh,
-            strip_heterogens=args.strip_heterogens,
-            strip_glycans=args.strip_glycans,
-            replace_nonstandard=not args.keep_nonstandard,
+            strip_waters=args.waters == "exclude",
+            add_h=args.addh == "on",
+            strip_heterogens=args.heterogens == "exclude",
+            strip_glycans=args.glycans == "exclude",
+            replace_nonstandard=args.nonstandards == "replace",
             ligand_smiles=ligand_smiles,
             ligand_params=ligand_params,
-            emit_params=not args.no_emit_params,
+            emit_params=args.params == "on",
             target_model=args.model,
-            strip_buffers=not args.keep_buffers,
+            strip_buffers=args.buffers == "exclude",
             keep_het=keep_het,
             renumber_mode=args.renumber,
             water_chain_override=args.water_chain,
             max_loop_length=args.max_loop_length,
             seed=args.seed,
-            structural_waters=args.structural_waters,
-            solvate=not args.no_solvation,
+            structural_waters=args.hydratation == "structural",
+            solvate=args.solvation == "on",
             ph=args.ph,
             output_format=args.output_format,
             verbose=verbose,

@@ -514,7 +514,7 @@ def run_constrained_relax(
     *,
     target_pose: Pose | None = None,
     initial_pose: Pose | None = None,
-    use_pymol: bool = True,
+    use_pymol: bool = False,
     relax_scale: int = DEFAULT_RELAX_SCALE,
     torsion_max_iter: int = CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
     cartesian_max_iter: int = CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
@@ -625,7 +625,7 @@ def run_constrained_relax(
             pose,
             initial,
             terms=None,
-            leading_blank=False,
+            leading_blank=True,
             scorefxn_name=eff_scorefxn_name,
             include_waters=prepared.score_waters,
             verbose=show_detail,
@@ -1037,10 +1037,6 @@ def run_constrained_relax(
                 dump_all_dir, f"{base_stem}_cycle{cycle + 1:0{cyc_w}d}_relaxed{out_ext}"
             )
             dump_prepared_pose(prepared, cyc_pdb, pose=pose, verbose=False)
-
-    if dump_all_dir is not None and show_detail:
-        print(f"Dumped {num_cycles} per-cycle pose(s) to {dump_all_dir}")
-        print()
 
     pose.remove_constraints()
     pose.energies().clear()

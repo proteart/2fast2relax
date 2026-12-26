@@ -81,6 +81,7 @@ PYROSETTA_MUTE_CHANNELS = (
     "protocols.analysis.InterfaceAnalyzerMover",
     "protocols.evaluation.ChiWellRmsdEvaluatorCreator",
     "core.scoring.ScoreFunctionFactory",
+    "core.scoring.sc.MolecularSurfaceCalculator",
 )
 
 _LOADED_INIT_PARAMS: set[str] = set()
@@ -1073,9 +1074,8 @@ def prepare_pose(
     threads: int = 1,
     seed: int | None = None,
     extra_flags: str = "",
-    use_pymol: bool = True,
-    strip_waters: bool = True,
-    strip_all_waters: bool = False,
+    use_pymol: bool = False,
+    waters: str = "structural",
     score_waters: bool = False,
     hbond_cutoff: float = WATER_HBOND_CUTOFF,
     metal_cutoff: float = WATER_METAL_CUTOFF,
@@ -1095,6 +1095,11 @@ def prepare_pose(
       4. Adjust metal-coordinating residue protonation/tautomer states.
       5. Snapshot `initial`, detect chains, coordinating residues, and ligand/metal pocket residues.
     """
+    eff_waters = str(waters).strip().lower()
+    if eff_waters not in ("structural", "all", "none"):
+        raise ValueError(f"Invalid waters={waters!r}; expected 'structural', 'all', or 'none'.")
+    if eff_waters == "none" and score_waters:
+        raise ValueError("Cannot specify waters='none' with score_waters=True.")
     show_detail = bool(verbose and detailed)
     input_pdb_path = windows_to_wsl_path(input_pdb)
     extra_params = discover_rosetta_params(input_pdb_path)
@@ -1120,7 +1125,7 @@ def prepare_pose(
 
     waters_kept = 0
     waters_removed = 0
-    if strip_all_waters:
+    if eff_waters == "none":
         waters_mode = "excluded"
         wat_indices = [i for i in range(1, pose.total_residue() + 1) if is_water(pose.residue(i))]
         if wat_indices:
@@ -1129,8 +1134,8 @@ def prepare_pose(
             pose.update_residue_neighbors()
             if show_detail:
                 print()
-                print(f"Stripped all {len(wat_indices)} waters (--exclude-waters)")
-    elif strip_waters:
+                print(f"Stripped all {len(wat_indices)} waters (--waters none)")
+    elif eff_waters == "structural":
         waters_mode = "structural"
         wat_counts: list[int] = [0, 0]
         pose = strip_non_interacting_waters(
@@ -1151,7 +1156,7 @@ def prepare_pose(
         )
         if show_detail and waters_kept:
             print()
-            print(f"Kept all {waters_kept} input waters (--keep-waters)")
+            print(f"Kept all {waters_kept} input waters (--waters all)")
 
     addVirtualResAsRoot(pose)
     anchor_res = pose.total_residue()

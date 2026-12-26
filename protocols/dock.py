@@ -23,12 +23,13 @@ from core.cli import (
     add_output_flag,
     add_output_format_flag,
     add_pyrosetta_prep_flags,
-    add_quiet_flag,
     add_reference_flag,
     add_relax_scale_flag,
+    add_relax_scope_flag,
     add_scorefunction_flag,
     add_smallshear_flag,
     add_tether_flags,
+    add_verbosity_flags,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
     infer_output_ext,
@@ -587,7 +588,7 @@ def define_protocol(
         raise ValueError(f"jitter_scale must be >= 0 (got {jitter_scale}).")
     if is_tether_mode and full_relax:
         raise ValueError(
-            "--full-relax is only supported in default interface mode, not with --tether."
+            "--relax full is only supported in default interface mode, not with --tether."
         )
     if is_tether_mode and cartesian_only:
         raise ValueError(
@@ -1024,7 +1025,7 @@ def main() -> None:
     prep = add_pyrosetta_prep_flags(parser)
     add_constraint_scale_flags(prep)
     add_constraint_control_flags(prep)
-    add_quiet_flag(prep, help_text="Suppress per-clone and summary logging")
+    add_verbosity_flags(prep, quiet_help="Suppress per-clone and summary logging")
 
     proto = parser.add_argument_group("Docking / optimization protocol")
     proto.add_argument(
@@ -1069,14 +1070,17 @@ def main() -> None:
         ),
         include_constant=False,
     )
-    proto.add_argument(
-        "--full-relax",
-        action="store_true",
-        help=(
-            "Run full-pose 4+1 relaxation (scaled by --relax-scale) with interface repacking "
+    add_relax_scope_flag(
+        proto,
+        choices=("local", "full"),
+        default="local",
+        help_text=(
+            "Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' "
+            "(full-pose 4+1 relaxation scaled by --relax-scale with interface repacking "
             f"({CONSTRAINED_TORSION_MINIMIZER_ITERATIONS}/"
             f"{CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS} min iters, "
-            "initial->current coord ramp) in default mode (not supported with --tether)"
+            "initial->current coord ramp) in default mode; not supported with --tether) "
+            "(default: local)"
         ),
     )
 
@@ -1118,7 +1122,7 @@ def main() -> None:
         "tether_stddev": args.tether_stddev,
         "stage2_mobile_jump": args.stage2_mobile_jump,
         "smallshear": args.smallshear,
-        "full_relax": args.full_relax,
+        "full_relax": args.relax == "full",
         "top_n": args.top,
         "seed": args.seed,
         "detailed": bool(args.verbose),

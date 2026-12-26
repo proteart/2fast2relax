@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from core.cli import (
-    add_quiet_flag,
     add_verbosity_flags,
     extract_prepare_kwargs,
     run_batch_cli,
@@ -18,14 +17,13 @@ from engine import ConstraintConfig, RelaxConfig
 
 def _base_prepare_args(**overrides) -> argparse.Namespace:
     defaults = {
-        "exclude_waters": False,
-        "keep_waters": False,
+        "waters": "structural",
         "score_waters": False,
         "threads": 1,
         "seed": None,
         "extra_flags": "",
-        "no_pymol": True,
-        "no_deprotonate_metals": False,
+        "pymol": False,
+        "deprotonation": "on",
         "pocket_cutoff": 5.0,
         "scorefunction": "ref2015_cart",
         "quiet": False,
@@ -39,6 +37,9 @@ def test_extract_prepare_kwargs_verbosity() -> None:
     default_kw = extract_prepare_kwargs(_base_prepare_args())
     assert default_kw["verbose"] is True
     assert default_kw["detailed"] is False
+    assert default_kw["waters"] == "structural"
+    assert default_kw["use_pymol"] is False
+    assert default_kw["deprotonate_coordinating"] is True
 
     verbose_kw = extract_prepare_kwargs(_base_prepare_args(verbose=True))
     assert verbose_kw["verbose"] is True
@@ -48,22 +49,28 @@ def test_extract_prepare_kwargs_verbosity() -> None:
     assert quiet_kw["verbose"] is False
     assert quiet_kw["detailed"] is False
 
+    custom_kw = extract_prepare_kwargs(
+        _base_prepare_args(waters="all", pymol=True, deprotonation="off")
+    )
+    assert custom_kw["waters"] == "all"
+    assert custom_kw["use_pymol"] is True
+    assert custom_kw["deprotonate_coordinating"] is False
+
     with pytest.raises(ValueError, match="Cannot specify both --quiet and --verbose."):
         extract_prepare_kwargs(_base_prepare_args(quiet=True, verbose=True))
+    with pytest.raises(ValueError, match="--waters none with --score-waters"):
+        extract_prepare_kwargs(_base_prepare_args(waters="none", score_waters=True))
 
     parser = argparse.ArgumentParser()
-    add_quiet_flag(parser)
+    add_verbosity_flags(parser)
     parsed_v = parser.parse_args(["--verbose"])
     assert parsed_v.verbose is True
     assert parsed_v.quiet is False
-    with pytest.raises(SystemExit):
-        parser.parse_args(["--quiet", "--verbose"])
-
-    parser2 = argparse.ArgumentParser()
-    add_verbosity_flags(parser2)
-    parsed_q = parser2.parse_args(["--quiet"])
+    parsed_q = parser.parse_args(["--quiet"])
     assert parsed_q.quiet is True
     assert parsed_q.verbose is False
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--quiet", "--verbose"])
 
 
 def test_constraint_config_frozen_and_from_args() -> None:

@@ -2478,7 +2478,6 @@ def _emit_params_file(
     log_out: dict | None = None,
 ) -> None:
     """Emit or copy a PyRosetta-ready .params file for a non-standard residue."""
-    show_detail = bool(verbose and detailed)
     if (
         poly_conn_res is not None
         and resname in NATIVE_PTM_RESIDUES
@@ -2486,11 +2485,6 @@ def _emit_params_file(
     ):
         if log_out is not None:
             log_out.setdefault("native_ptms", []).append(resname)
-        if show_detail:
-            print(
-                f"> Skipping .params emission for native PyRosetta PTM {resname} "
-                "(handled natively by fa_standard patch)"
-            )
     elif emit_params and emit_params_dir:
         params_filename = (
             f"{params_prefix}_{resname}.params" if params_prefix else f"{resname}.params"
@@ -2506,8 +2500,6 @@ def _emit_params_file(
                 log_out.setdefault("user_params", []).append(
                     f"{resname} ({os.path.basename(dest_params)})"
                 )
-            if show_detail:
-                print(f"> Using user-supplied Rosetta params for {resname}: {dest_params}")
         else:
             out_p, rt_err = generate_rosetta_params(
                 mol=mol,
@@ -2521,11 +2513,6 @@ def _emit_params_file(
             if log_out is not None:
                 log_out.setdefault("emitted_params", []).append(
                     f"{resname} ({q_src}, err {rt_err:.4f} Å)"
-                )
-            if show_detail:
-                print(
-                    f"> Emitted Rosetta params for {resname}: {out_p} "
-                    f"(charges: {q_src}, ICOOR round-trip max err: {rt_err:.4f} Å)"
                 )
     elif resname in parsed_user_params:
         src_params = parsed_user_params[resname]["path"]
@@ -2557,7 +2544,6 @@ def register_unknown_ligands(
       - Tier 3: Frozen-solute XML fallback (ELEMENT_LJ_PARAMS + charges) when GAFF2 fails
     Also auto-emits PyRosetta-ready .params files alongside the output PDB when emit_params=True.
     """
-    show_detail = bool(verbose and detailed)
     if log_out is not None:
         log_out.setdefault("gaff_registered", [])
         log_out.setdefault("tier3_registered", [])
@@ -2584,18 +2570,9 @@ def register_unknown_ligands(
         removable = [res for res in unknown_residues if res.index not in ext_bonds_by_res_index]
         kept_inline = [res for res in unknown_residues if res.index in ext_bonds_by_res_index]
         if removable:
-            rem_names = sorted({res.name.strip().upper() for res in removable})
             modeller.delete(removable)
-            if show_detail:
-                print(f"> Stripped unrecognized heterogens: {', '.join(rem_names)}")
         if not kept_inline:
             return modeller, []
-        kept_names = sorted({res.name.strip().upper() for res in kept_inline})
-        if show_detail:
-            print(
-                f"> Preserved inline backbone residue(s) despite --strip-heterogens: "
-                f"{', '.join(kept_names)}"
-            )
         if removable:
             (
                 unknown_residues,
@@ -2636,11 +2613,11 @@ def register_unknown_ligands(
         polymer_connects_by_res_index[res_idx] = pconn
 
     if covalent_unknowns:
-        hint = " --strip-glycans or" if covalent_glycans else ""
+        hint = " --glycans exclude or" if covalent_glycans else ""
         raise ValueError(
             f"Non-standard residue(s) {', '.join(sorted(covalent_unknowns))} are covalently bonded "
             f"to another residue and cannot be parameterized as standalone ligands. "
-            f"Re-run with{hint} --strip-heterogens (or without --keep-nonstandard)."
+            f"Re-run with{hint} --heterogens exclude (or with --nonstandards replace)."
         )
 
     try:
@@ -2651,7 +2628,7 @@ def register_unknown_ligands(
         raise ImportError(
             f"Found non-standard ligand(s) ({', '.join(unknown_names)}), which require rdkit. "
             "Install with:\n  conda install -n 2fast2relax -c conda-forge rdkit openmmforcefields\n"
-            "or re-run with --strip-heterogens."
+            "or re-run with --heterogens exclude."
         ) from exc
 
     has_gaff2 = True
@@ -2715,14 +2692,6 @@ def register_unknown_ligands(
     modeller, added_atoms, added_bonds = _sync_ligand_topology_from_mols(
         modeller, resolved_mols_by_res_index
     )
-    if show_detail:
-        if added_atoms > 0:
-            print(f"> Injected {added_atoms} missing ligand atom(s)/hydrogen(s) into topology")
-        if added_bonds > 0:
-            print(
-                f"> Synchronized {added_bonds} intra-ligand covalent bond(s) "
-                f"across {len(resolved_mols_by_res_index)} ligand instance(s)"
-            )
 
     coulomb14, lj14 = _get_nonbonded_14_scales(forcefield)
     gaff_registered: list[str] = []
@@ -2844,13 +2813,5 @@ def register_unknown_ligands(
         log_out["tier3_registered"] = tier3_registered
         log_out["added_atoms"] = added_atoms
         log_out["added_bonds"] = added_bonds
-
-    if show_detail:
-        if gaff_registered:
-            print(f"> Registered GAFF2 templates for: {', '.join(gaff_registered)}")
-        if tier3_registered:
-            print(
-                f"> Registered Tier-3 frozen-solute XML templates for: {', '.join(tier3_registered)}"
-            )
 
     return modeller, emitted_params_paths

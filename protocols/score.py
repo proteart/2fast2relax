@@ -12,8 +12,8 @@ from core.cli import (
     add_interface_definition_flags,
     add_io_directory_flags,
     add_pyrosetta_prep_flags,
-    add_quiet_flag,
     add_scorefunction_flag,
+    add_verbosity_flags,
     extract_prepare_kwargs,
     normalize_prepare_kwargs,
     parse_chain_group,
@@ -304,7 +304,7 @@ def main() -> None:
     add_io_directory_flags(parser, include_output_dir=False)
 
     prep = add_pyrosetta_prep_flags(parser, include_pymol=False, include_pocket_cutoff=False)
-    add_quiet_flag(prep, help_text="Suppress terminal score/ΔΔG reports")
+    add_verbosity_flags(prep, quiet_help="Suppress terminal score/ΔΔG reports")
 
     proto = parser.add_argument_group("Scoring & ΔΔG options")
     proto.add_argument(

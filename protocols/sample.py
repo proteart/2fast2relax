@@ -22,11 +22,12 @@ from core.cli import (
     add_output_format_flag,
     add_pull_mode_flag,
     add_pyrosetta_prep_flags,
-    add_quiet_flag,
     add_reference_flag,
     add_relax_scale_flag,
+    add_relax_scope_flag,
     add_scorefunction_flag,
     add_smallshear_flag,
+    add_verbosity_flags,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
     infer_output_ext,
@@ -594,7 +595,7 @@ def main() -> None:
     prep = add_pyrosetta_prep_flags(parser)
     add_constraint_scale_flags(prep)
     add_constraint_control_flags(prep)
-    add_quiet_flag(prep, help_text="Suppress per-iteration and summary logging")
+    add_verbosity_flags(prep, quiet_help="Suppress per-iteration and summary logging")
 
     # Interface sampling protocol
     proto = parser.add_argument_group("Interface sampling protocol")
@@ -638,14 +639,17 @@ def main() -> None:
         ),
         include_constant=False,
     )
-    proto.add_argument(
-        "--full-relax",
-        action="store_true",
-        help=(
-            "Run full-pose 4+1 relaxation (scaled by --relax-scale) with interface repacking "
+    add_relax_scope_flag(
+        proto,
+        choices=("local", "full"),
+        default="local",
+        help_text=(
+            "Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' "
+            "(full-pose 4+1 relaxation scaled by --relax-scale with interface repacking "
             f"({CONSTRAINED_TORSION_MINIMIZER_ITERATIONS}/"
             f"{CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS} min iters, "
-            "initial->current coord ramp) across both partners in bound and separated states"
+            "initial->current coord ramp) across both partners in bound and separated states) "
+            "(default: local)"
         ),
     )
 
@@ -681,7 +685,7 @@ def main() -> None:
         "shell_cutoff": args.shell_cutoff,
         "scorefxn_name": args.scorefunction,
         "smallshear": args.smallshear,
-        "full_relax": args.full_relax,
+        "full_relax": args.relax == "full",
         "seed": args.seed,
         "show_per_residue": args.per_residue,
         "detailed": bool(args.verbose),

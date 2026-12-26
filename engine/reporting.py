@@ -148,6 +148,7 @@ def print_rmsd_report(
     *,
     skip_if_zero: bool = True,
     threshold: float = 1e-4,
+    leading_blank: bool = False,
 ) -> bool:
     """Display an RMSD breakdown across molecular classes from precomputed metrics.
 
@@ -183,13 +184,11 @@ def print_rmsd_report(
     if total_rms > 0.0 or len(metrics) > 1:
         rmsd_rows.append(("Overall complex heavy", total_rms))
 
-    print("r.m.s.d. to input (Å):")
-    print()
+    if leading_blank:
+        print(flush=True)
+    print("r.m.s.d. to input (Å):", flush=True)
     if rmsd_rows:
-        lbl_w = max(len(lbl) for lbl, _ in rmsd_rows)
-        val_w = max(len(f"{val:.3f}") for _, val in rmsd_rows)
-        for lbl, val in rmsd_rows:
-            print(f"> {lbl:<{lbl_w}} = {val:{val_w}.3f}")
+        print_kv_block([(lbl, f"{val:.3f}") for lbl, val in rmsd_rows])
 
     return True
 

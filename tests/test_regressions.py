@@ -147,9 +147,10 @@ def test_print_rmsd_report_precomputed(capsys: pytest.CaptureFixture[str]) -> No
     shown = print_rmsd_report({"ca_rmsd": 0.25, "overall_heavy_rmsd": 0.42})
     assert shown is True
     out = capsys.readouterr().out
-    assert "Protein Cα (aligned)" in out
-    assert "0.250" in out
-    assert "0.420" in out
+    assert "r.m.s.d. to input (Å):" in out
+    assert "> Protein Cα (aligned)" in out
+    assert ": 0.250" in out
+    assert "> Overall complex heavy : 0.420" in out
 
 
 @pytest.mark.openmm

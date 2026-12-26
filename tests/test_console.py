@@ -135,6 +135,20 @@ def test_format_table_behavior() -> None:
         ]
     )
 
+    left_last = format_table(
+        ["ID", "Note"],
+        [["1", "ok"], ["2", "a much longer note"]],
+        alignments=("<", "<"),
+    )
+    ll_lines = left_last.splitlines()
+    assert ll_lines == [
+        "ID  Note",
+        "----------------------",
+        "1   ok",
+        "2   a much longer note",
+    ]
+    assert all(line == line.rstrip() for line in ll_lines)
+
 
 def test_stream_table() -> None:
     buf = io.StringIO()

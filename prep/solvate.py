@@ -287,8 +287,6 @@ def _protonate_bare_waters(
     for a1, a2 in new_bonds:
         new_top.addBond(a1, a2)
 
-    if verbose and detailed:
-        print(f"> Added TIP3P hydrogens to {len(bare_waters)} bare kept water molecule(s)")
     quant_pos = [
         mm.Vec3(float(p[0]), float(p[1]), float(p[2])) for p in new_pos_nm
     ] * unit.nanometers
@@ -505,7 +503,6 @@ def solvate_fixed_pose(
     _in_batch: bool = False,
 ) -> str:
     t_start = time.perf_counter()
-    show_detail = bool(verbose and detailed)
     if not (0.0 <= float(ph) <= 14.0):
         raise ValueError(f"--pH must be between 0 and 14 (got {ph}).")
     if int(quench_iterations) < -1:
@@ -519,7 +516,7 @@ def solvate_fixed_pose(
         raise FileNotFoundError(f"Input structure not found: {input_pdb}")
     if not solvate and structural_waters and strip_waters:
         raise ValueError(
-            "--structural-waters with --no-solvation requires --keep-waters "
+            "--hydratation structural with --solvation off requires --waters keep "
             "(otherwise all input waters are already stripped)."
         )
     if solvate:
@@ -539,7 +536,7 @@ def solvate_fixed_pose(
     output_dir = os.path.dirname(os.path.abspath(output_pdb))
 
     if not solvate:
-        platform_label = "none (--no-solvation)"
+        platform_label = "none (--solvation off)"
     elif platform_name and platform_name.lower() != "auto":
         platform_label = platform_name
     else:
@@ -553,7 +550,7 @@ def solvate_fixed_pose(
 
     if verbose and not _in_batch:
         opts = f"pH={ph:g} | renumber={renumber_mode}" + (
-            " | no-solvation"
+            " | solvation=off"
             if not solvate
             else f" | pad={padding_nm:g} nm | shell={shell_nm:g} nm"
         )
@@ -721,12 +718,6 @@ def solvate_fixed_pose(
 
         # 10. Tight initial minimization -> 1 ps gentle 1 fs warmup ->
         #     NVT equilibration -> Post-MD quench
-        if show_detail:
-            print()
-            print(
-                f"Minimizing solvent around {num_fixed_atoms} fixed solute atoms "
-                f"on {platform.getName()}..."
-            )
         simulation.minimizeEnergy(
             tolerance=1.0 * unit.kilojoule_per_mole / unit.nanometer,
             maxIterations=2000,
@@ -761,11 +752,6 @@ def solvate_fixed_pose(
 
         if equilibration_steps > 0:
             sim_ps = equilibration_steps * dt_ps
-            if show_detail:
-                print(
-                    "Warming (1.0 ps at 1.0 fs) & equilibrating solvent "
-                    f"({equilibration_steps} steps = {sim_ps:.1f} ps at {timestep_fs:.1f} fs)..."
-                )
             retried_safe = False
             try:
                 _run_thermalize_and_equilibrate(
@@ -798,11 +784,6 @@ def solvate_fixed_pose(
             quench_part = None
             if quench_iterations >= 0:
                 quench_part = f"quench={quench_iterations}"
-                if show_detail:
-                    print(
-                        "Quenching thermal water collisions "
-                        f"(maxIterations = {quench_iterations})..."
-                    )
                 simulation.minimizeEnergy(
                     tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
                     maxIterations=quench_iterations,
@@ -871,7 +852,7 @@ def solvate_fixed_pose(
 
         clean_modeller.delete(distant_waters)
     else:
-        dynamics_summary = "skipped (--no-solvation)"
+        dynamics_summary = "skipped (--solvation off)"
         clean_modeller = modeller
         distant_waters = []
         if structural_waters:

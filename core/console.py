@@ -25,8 +25,8 @@ def print_section(
     """Print a section header line, optionally preceded by a blank line."""
     target = _out(stream)
     if leading_blank:
-        print(file=target)
-    print(section(title), file=target)
+        print(file=target, flush=True)
+    print(section(title), file=target, flush=True)
 
 
 def protocol_banner(name: str, *, batch_count: int | None = None) -> str:
@@ -46,8 +46,8 @@ def print_protocol_banner(
     """Print a protocol banner line."""
     target = _out(stream)
     if leading_blank:
-        print(file=target)
-    print(protocol_banner(name, batch_count=batch_count), file=target)
+        print(file=target, flush=True)
+    print(protocol_banner(name, batch_count=batch_count), file=target, flush=True)
 
 
 def kv_block(
@@ -76,8 +76,8 @@ def print_kv_block(
         return
     target = _out(stream)
     if leading_blank:
-        print(file=target)
-    print(block, file=target)
+        print(file=target, flush=True)
+    print(block, file=target, flush=True)
 
 
 def warn(message: str, *, label_width: int = 10) -> str:
@@ -92,7 +92,7 @@ def print_warn(
     stream: TextIO | None = None,
 ) -> None:
     """Print a warning line."""
-    print(warn(message, label_width=label_width), file=_out(stream))
+    print(warn(message, label_width=label_width), file=_out(stream), flush=True)
 
 
 def join_parts(*parts: str | None, sep: str = " | ") -> str:
@@ -136,13 +136,14 @@ def format_table(
         prefix = sep.join(f"{val:<{w}}" for val, w in zip(cells[:-1], widths[:-1], strict=True))
         return f"{prefix}{sep}{cells[-1]}"
 
-    header_line = _fmt_row(headers)
-    lines = [header_line, ("-" * len(header_line)) if rule else ""]
-    lines.extend(_fmt_row(row) for row in rows)
+    raw_header = _fmt_row(headers)
+    rule_len = len(raw_header)
+    lines = [raw_header.rstrip(), ("-" * rule_len) if rule else ""]
+    lines.extend(_fmt_row(row).rstrip() for row in rows)
     if footer_row is not None:
         if rule:
-            lines.append("-" * len(header_line))
-        lines.append(_fmt_row(footer_row))
+            lines.append("-" * rule_len)
+        lines.append(_fmt_row(footer_row).rstrip())
     return "\n".join(lines)
 
 

@@ -222,14 +222,6 @@ def add_verbosity_flags(
     group.add_argument("--verbose", action="store_true", help=verbose_help)
 
 
-def add_quiet_flag(
-    target: argparse._ActionsContainer,
-    *,
-    help_text: str = "Suppress per-cycle score/RMSD logging",
-) -> None:
-    add_verbosity_flags(target, quiet_help=help_text)
-
-
 def add_pyrosetta_prep_flags(
     parser: argparse.ArgumentParser,
     *,
@@ -254,19 +246,19 @@ def add_pyrosetta_prep_flags(
     )
     if include_pymol:
         prep.add_argument(
-            "--no-pymol",
+            "--pymol",
             action="store_true",
-            help="Disable PyMOLMover streaming (recommended for headless/Colab runs)",
+            help="Stream relaxation frames to PyMOL via PyMOLMover (default: off)",
         )
     prep.add_argument(
-        "--exclude-waters",
-        action="store_true",
-        help="Strip all waters before relaxation instead of keeping structural waters",
-    )
-    prep.add_argument(
-        "--keep-waters",
-        action="store_true",
-        help="Keep all input waters without pruning non-interacting surface/bulk waters",
+        "--waters",
+        choices=("structural", "all", "none"),
+        default="structural",
+        help=(
+            "Water handling during pose preparation: 'structural' (keep metal-coordinating "
+            "and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all "
+            "waters) (default: structural)"
+        ),
     )
     prep.add_argument(
         "--score-waters",
@@ -274,9 +266,10 @@ def add_pyrosetta_prep_flags(
         help="Include retained waters during scoring, interface ΔG, and ΔΔG evaluation",
     )
     prep.add_argument(
-        "--no-deprotonate-metals",
-        action="store_true",
-        help="Skip automatic deprotonation/tautomer adjustment of metal-coordinating residues",
+        "--deprotonation",
+        choices=("on", "off"),
+        default="on",
+        help="Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)",
     )
     if include_pocket_cutoff:
         prep.add_argument(
@@ -381,6 +374,25 @@ def add_relax_scale_flag(
             f"default: {default_scale})"
         ),
     )
+
+
+def add_relax_scope_flag(
+    target: argparse._ActionsContainer,
+    *,
+    choices: tuple[str, ...] = ("local", "full"),
+    default: str = "local",
+    optional_const: str | None = None,
+    help_text: str | None = None,
+) -> None:
+    kwargs: dict[str, Any] = {
+        "choices": choices,
+        "default": default,
+        "help": help_text or f"Relaxation scope: {', '.join(choices)} (default: {default})",
+    }
+    if optional_const is not None:
+        kwargs["nargs"] = "?"
+        kwargs["const"] = optional_const
+    target.add_argument("--relax", **kwargs)
 
 
 def add_smallshear_flag(
@@ -790,13 +802,12 @@ def resolve_output_file(
 
 
 def extract_prepare_kwargs(args: argparse.Namespace) -> dict:
-    no_waters = bool(getattr(args, "exclude_waters", False))
-    keep_waters = bool(getattr(args, "keep_waters", False))
+    waters = str(getattr(args, "waters", "structural")).strip().lower()
+    if waters not in ("structural", "all", "none"):
+        raise ValueError(f"Invalid --waters {waters!r}; expected 'structural', 'all', or 'none'.")
     score_waters = bool(getattr(args, "score_waters", False))
-    if no_waters and keep_waters:
-        raise ValueError("Cannot specify both --exclude-waters and --keep-waters.")
-    if no_waters and score_waters:
-        raise ValueError("Cannot specify both --exclude-waters and --score-waters.")
+    if waters == "none" and score_waters:
+        raise ValueError("Cannot specify --waters none with --score-waters.")
     quiet = bool(getattr(args, "quiet", False))
     detailed = bool(getattr(args, "verbose", False))
     if quiet and detailed:
@@ -807,15 +818,17 @@ def extract_prepare_kwargs(args: argparse.Namespace) -> dict:
     pocket_cutoff = float(getattr(args, "pocket_cutoff", POCKET_RESIDUE_DISTANCE_CUTOFF))
     if pocket_cutoff < 0.0:
         raise ValueError(f"--pocket-cutoff must be >= 0 (got {pocket_cutoff}).")
+    deprot = str(getattr(args, "deprotonation", "on")).strip().lower()
+    if deprot not in ("on", "off"):
+        raise ValueError(f"Invalid --deprotonation {deprot!r}; expected 'on' or 'off'.")
     return {
         "threads": threads,
         "seed": args.seed,
         "extra_flags": args.extra_flags,
-        "use_pymol": not getattr(args, "no_pymol", True),
-        "strip_waters": (not no_waters) and (not keep_waters),
-        "strip_all_waters": no_waters,
+        "use_pymol": bool(getattr(args, "pymol", False)),
+        "waters": waters,
         "score_waters": score_waters,
-        "deprotonate_coordinating": not args.no_deprotonate_metals,
+        "deprotonate_coordinating": deprot == "on",
         "pocket_cutoff": pocket_cutoff,
         "scorefxn_name": getattr(args, "scorefunction", SCORE_DEFAULT_SCOREFXN),
         "verbose": not quiet,
@@ -944,18 +957,12 @@ def extract_protocol_mode(args: argparse.Namespace) -> dict:
 
 def normalize_prepare_kwargs(prepare_kwargs: dict | None) -> dict:
     prep_kw = dict(prepare_kwargs or {})
-    exclude_waters = bool(prep_kw.pop("exclude_waters", False))
-    keep_waters = bool(prep_kw.pop("keep_waters", False))
-    if exclude_waters and keep_waters:
-        raise ValueError("Cannot specify both exclude_waters and keep_waters.")
-    if exclude_waters and prep_kw.get("score_waters", False):
-        raise ValueError("Cannot specify both exclude_waters and score_waters.")
-    if exclude_waters:
-        prep_kw["strip_all_waters"] = True
-        prep_kw["strip_waters"] = False
-    elif keep_waters:
-        prep_kw["strip_all_waters"] = False
-        prep_kw["strip_waters"] = False
+    waters = str(prep_kw.get("waters", "structural")).strip().lower()
+    if waters not in ("structural", "all", "none"):
+        raise ValueError(f"Invalid waters={waters!r}; expected 'structural', 'all', or 'none'.")
+    if waters == "none" and prep_kw.get("score_waters", False):
+        raise ValueError("Cannot specify waters='none' with score_waters=True.")
+    prep_kw["waters"] = waters
     return prep_kw
 
 

@@ -20,10 +20,11 @@ from core.cli import (
     add_output_flag,
     add_output_format_flag,
     add_pyrosetta_prep_flags,
-    add_quiet_flag,
     add_reference_flag,
     add_relax_scale_flag,
+    add_relax_scope_flag,
     add_scorefunction_flag,
+    add_verbosity_flags,
     extract_prepare_kwargs,
     infer_output_ext,
     input_stem,
@@ -448,9 +449,13 @@ def define_protocol(
         )
 
         if full_relax:
+            if verbose and detailed:
+                print_section(f"WT CONTROL : {tag}")
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
                 prepared, wt_baseline_cache, mut_indices, None, **baseline_kwargs
             )
+            if verbose and detailed:
+                print_section(f"MUTANT : {tag}")
             if seed is not None:
                 rosetta.numeric.random.rg().set_seed(int(seed))
             run_full_relax(prepared, mut_pose, mut_indices=mut_indices, **full_relax_kwargs)
@@ -463,9 +468,13 @@ def define_protocol(
             union_shell = wt_shell_cache[site_key] | compute_mutation_shell_residues(
                 mut_pose, mut_indices, shell_cutoff, resolved_mobile=resolved_mobile
             )
+            if verbose and detailed:
+                print_section(f"WT CONTROL : {tag}")
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
                 prepared, wt_baseline_cache, mut_indices, union_shell, **baseline_kwargs
             )
+            if verbose and detailed:
+                print_section(f"MUTANT : {tag}")
             if seed is not None:
                 rosetta.numeric.random.rg().set_seed(int(seed))
             run_local_relax(
@@ -602,7 +611,7 @@ def run_protocol(
     *,
     out_dir: str | None = None,
     output_format: str = "auto",
-    no_dump: bool = False,
+    dump: bool = True,
     output_csv: str | None = None,
     output_json: str | None = None,
     group_a: list[str] | str | None = None,
@@ -644,7 +653,7 @@ def run_protocol(
     dumped_paths: list[str] = []
     output_label: str | None = None
 
-    if not no_dump:
+    if dump:
         if len(variants) == 1:
             v = variants[0]
             out_pdb = resolve_output_file(
@@ -730,7 +739,7 @@ def main() -> None:
     prep = add_pyrosetta_prep_flags(parser)
     add_constraint_scale_flags(prep)
     add_constraint_control_flags(prep)
-    add_quiet_flag(prep, help_text="Suppress per-variant and summary logging")
+    add_verbosity_flags(prep, quiet_help="Suppress per-variant and summary logging")
 
     mut = parser.add_argument_group("Mutation specification")
     mut.add_argument(
@@ -767,10 +776,10 @@ def main() -> None:
         help="1-letter amino acids to exclude from --saturate (e.g. --exclude-aa CP)",
     )
     mut.add_argument(
-        "--exclude-wt",
-        action="store_false",
-        dest="include_wt",
-        help="Exclude WT identity from --saturate ensemble (included by default)",
+        "--wildtype",
+        choices=("on", "off"),
+        default="on",
+        help="Include WT identity in --saturate ensemble (default: on)",
     )
     mut.add_argument(
         "--force",
@@ -779,13 +788,12 @@ def main() -> None:
     )
 
     relax = parser.add_argument_group("Local/full relaxation & scoring")
-    relax.add_argument(
-        "--relax",
-        nargs="?",
-        const="local",
-        default="none",
+    add_relax_scope_flag(
+        relax,
         choices=("none", "local", "full"),
-        help=(
+        default="none",
+        optional_const="local",
+        help_text=(
             "Relaxation scope with matched WT control: 'none' (pack mutated sidechain only), "
             "'local' (4+1 local-shell relax scaled by --relax-scale; "
             "default if bare --relax is passed), "
@@ -843,9 +851,10 @@ def main() -> None:
     out = parser.add_argument_group("Output options")
     add_output_format_flag(out)
     out.add_argument(
-        "--no-dump",
-        action="store_true",
-        help="Score and report variants without writing mutant structures",
+        "--dump",
+        choices=("on", "off"),
+        default="on",
+        help="Write mutant structure file(s) to disk (default: on)",
     )
     add_export_flags(out)
 
@@ -884,7 +893,7 @@ def main() -> None:
         "saturate": args.saturate,
         "aa_list": args.aa,
         "exclude_aa": args.exclude_aa,
-        "include_wt": args.include_wt,
+        "include_wt": args.wildtype == "on",
         "local_relax": args.relax == "local",
         "full_relax": args.relax == "full",
         "shell_cutoff": args.shell_cutoff,
@@ -910,7 +919,7 @@ def main() -> None:
             output_path=args.output,
             out_dir=args.output_directory,
             output_format=args.output_format,
-            no_dump=args.no_dump,
+            dump=args.dump == "on",
             group_a=group_a,
             group_b=group_b,
             prepare_kwargs=prep_kw,

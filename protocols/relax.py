@@ -21,11 +21,11 @@ from core.cli import (
     add_output_flag,
     add_output_format_flag,
     add_pyrosetta_prep_flags,
-    add_quiet_flag,
     add_reference_flag,
     add_relax_scale_flag,
     add_scorefunction_flag,
     add_smallshear_flag,
+    add_verbosity_flags,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
     is_cif_path,
@@ -313,7 +313,7 @@ def main() -> None:
     prep = add_pyrosetta_prep_flags(parser)
     add_constraint_scale_flags(prep)
     add_constraint_control_flags(prep)
-    add_quiet_flag(prep)
+    add_verbosity_flags(prep, quiet_help="Suppress per-cycle score/RMSD logging")
 
     proto = parser.add_argument_group("Relaxation protocol")
     add_relax_scale_flag(proto, default_scale=RELAX_POSE_DEFAULT_SCALE)

@@ -492,24 +492,19 @@ def score_and_report_dry(
 
     if verbose:
         if leading_blank:
-            print()
-        print(header)
+            print(flush=True)
+        print(header, flush=True)
         print(
             format_table(
                 ("Term", "REU"),
                 [(term_name, f"{weighted_val:.3f}") for term_name, weighted_val in term_rows],
                 alignments=("<", ">"),
                 footer_row=("Total score", f"{score_clean:.3f}"),
-            )
+            ),
+            flush=True,
         )
-        print()
-        if (
-            show_rmsd
-            and initial is not None
-            and pose is not initial
-            and print_rmsd_report(rmsd_metrics)
-        ):
-            print()
+        if show_rmsd and initial is not None and pose is not initial:
+            print_rmsd_report(rmsd_metrics, leading_blank=True)
 
     if return_breakdown:
         return score_clean, terms, dict(term_rows), rmsd_metrics
