@@ -1,0 +1,411 @@
+"""Pure-Python unit tests and opt-in live 1ATP integration test for protocols.stresstest."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import sys
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from protocols import stresstest as st
+
+
+class _FakeResponse:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def read(self) -> bytes:
+        return self._data
+
+    def __enter__(self) -> _FakeResponse:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+
+def _good_log(step: str) -> str:
+    if step == "process":
+        return "=== 2FAST2RELAX : PROCESS ===\n\n=== OUTPUT ===\n\n> Structure : out.cif\n"
+    if step == "mutate":
+        return (
+            "=== 2FAST2RELAX : MUTATE ===\n\n"
+            "> Preparation : 10 waters kept (5 pruned)\n\n"
+            "=== POSE MUTAGENESIS ===\n\n"
+            "Rank  Variant  Score (REU)\n"
+            "--------------------------\n\n"
+            "=== POSE MUTAGENESIS SUMMARY ===\n\n"
+            "Rank  Variant  Score (REU)\n"
+            "--------------------------\n\n"
+            "=== OUTPUT ===\n\n> Elapsed : 1.0 s\n"
+        )
+    if step == "dock":
+        return (
+            "=== 2FAST2RELAX : DOCK ===\n\n"
+            "> Preparation : 10 waters kept (5 pruned)\n\n"
+            "=== POSE DOCKING SUMMARY ===\n\n"
+            "> Best : Clone 1\n\n"
+            "=== OUTPUT ===\n\n> Elapsed : 1.0 s\n"
+        )
+    return (
+        f"=== 2FAST2RELAX : {step.upper()} ===\n\n"
+        "> Preparation : 10 waters kept (5 pruned)\n\n"
+        "=== OUTPUT ===\n\n> Elapsed : 1.0 s\n"
+    )
+
+
+def _good_payloads() -> dict[str, dict]:
+    return {
+        "relax": {
+            "summary": {
+                "final_score": -1200.0,
+                "final_ca_rmsd": 0.45,
+                "final_ligand_heavy_rmsd": 0.30,
+                "final_metal_contact_max_dd": 0.12,
+            }
+        },
+        "score": {
+            "total_score": -1200.0,
+            "interface_metrics": {
+                "interface_energy": -130.0,
+                "sc": 0.68,
+                "dSASA": 2900.0,
+            },
+        },
+        "mutate": {
+            "global_summary": [
+                {"variant": "A_S100A", "ddg": 1.5, "shell_ddg": 1.48},
+                {"variant": "A_R120G", "ddg": 4.2, "shell_ddg": 4.15},
+            ]
+        },
+        "sample": {
+            "interfaces": {
+                "ACD-B": {
+                    "summary": {
+                        "interface_dG": {"mean": -28.5},
+                    }
+                }
+            }
+        },
+        "dock": {
+            "best_metrics": {
+                "interface_energy": -135.0,
+                "sc": 0.72,
+                "rmsd": 0.25,
+            }
+        },
+        "dissociate": {
+            "summary": {
+                "mean_bound_dg_reu": -25.0,
+                "mean_auc_reu_ang": -60.0,
+            },
+            "per_distance": [
+                {"distance": 0.0, "mean_dg": -25.0},
+                {"distance": 1.0, "mean_dg": -18.0},
+                {"distance": 2.0, "mean_dg": -10.0},
+                {"distance": 4.0, "mean_dg": -3.0},
+            ],
+        },
+    }
+
+
+def test_fetch_1atp_cif_success_and_error_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_cif = b"data_1ATP\n# mock mmCIF\n"
+    gz_bytes = gzip.compress(raw_cif)
+
+    monkeypatch.setattr(st.urllib.request, "urlopen", lambda *_a, **_kw: _FakeResponse(gz_bytes))
+    dest = tmp_path / "1ATP.cif.gz"
+    out = st.fetch_1atp_cif(dest)
+    assert out == dest
+    assert gzip.decompress(dest.read_bytes()) == raw_cif
+
+    # Invalid gzip should fail cleanly and remove bad file
+    bad_dest = tmp_path / "bad.cif.gz"
+    monkeypatch.setattr(
+        st.urllib.request, "urlopen", lambda *_a, **_kw: _FakeResponse(b"not gzip data")
+    )
+    with pytest.raises(RuntimeError, match="--input"):
+        st.fetch_1atp_cif(bad_dest)
+    assert not bad_dest.exists()
+
+    # Empty response should fail cleanly
+    empty_dest = tmp_path / "empty.cif.gz"
+    monkeypatch.setattr(st.urllib.request, "urlopen", lambda *_a, **_kw: _FakeResponse(b""))
+    with pytest.raises(RuntimeError, match="--input"):
+        st.fetch_1atp_cif(empty_dest)
+
+    # Network error should mention offline fallback
+    def _raise_url(*_a, **_kw):
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(st.urllib.request, "urlopen", _raise_url)
+    with pytest.raises(RuntimeError, match="--input"):
+        st.fetch_1atp_cif(tmp_path / "net_fail.cif.gz")
+
+
+def test_validate_log_contracts() -> None:
+    for step in ("process", "relax", "score", "mutate", "sample", "dock", "dissociate"):
+        assert st.validate_log_contracts(step, _good_log(step)) == []
+
+    # Wrong trailing section header
+    bad_header = "=== 2FAST2RELAX : RELAX ===\n> 5 waters kept (1 pruned)\n=== SUMMARY ===\n"
+    errs = st.validate_log_contracts("relax", bad_header)
+    assert any("OUTPUT" in e for e in errs)
+
+    # Forbidden PyRosetta init banner/tracers
+    for marker in ("PyRosetta-4", "core.init:", "basic.random.init_random_generator:"):
+        errs = st.validate_log_contracts("score", _good_log("score") + f"\n{marker} noise\n")
+        assert any(marker in e for e in errs)
+
+    # Missing waters kept line
+    no_wat = "=== 2FAST2RELAX : SCORE ===\n=== OUTPUT ===\n"
+    assert any("waters kept" in e for e in st.validate_log_contracts("score", no_wat))
+
+    # Missing second Rank  Variant table in mutate
+    bad_mut = _good_log("mutate").replace("Rank  Variant", "Rank  Other", 1)
+    assert any("Rank  Variant" in e for e in st.validate_log_contracts("mutate", bad_mut))
+
+    # Clone #N regression in dock
+    bad_dock = _good_log("dock").replace("Clone 1", "Clone #1")
+    assert any("Clone #" in e for e in st.validate_log_contracts("dock", bad_dock))
+
+
+def test_validate_physics_bounds() -> None:
+    payloads = _good_payloads()
+    for step, payload in payloads.items():
+        assert st.validate_physics_bounds(step, payload) == [], f"{step} failed valid payload"
+
+    assert st.validate_physics_bounds(
+        "relax",
+        {
+            "summary": {
+                "final_score": -100.0,
+                "final_ca_rmsd": 2.5,
+                "final_ligand_heavy_rmsd": 1.2,
+                "final_metal_contact_max_dd": 0.5,
+            }
+        },
+    )
+    assert st.validate_physics_bounds(
+        "score",
+        {
+            "total_score": -500.0,
+            "interface_metrics": {"interface_energy": -20.0, "sc": 0.4, "dSASA": 1000.0},
+        },
+    )
+    assert st.validate_physics_bounds(
+        "mutate",
+        {
+            "global_summary": [
+                {"variant": "A_S100A", "ddg": -1.0, "shell_ddg": 0.0},
+                {"variant": "A_R120G", "ddg": 1.0, "shell_ddg": 1.0},
+            ]
+        },
+    )
+    assert st.validate_physics_bounds(
+        "sample",
+        {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -5.0}}}}},
+    )
+    assert st.validate_physics_bounds(
+        "dock",
+        {"best_metrics": {"interface_energy": -50.0, "sc": 0.5, "rmsd": 1.5}},
+    )
+    assert st.validate_physics_bounds(
+        "dissociate",
+        {
+            "summary": {"mean_bound_dg_reu": -5.0, "mean_auc_reu_ang": -10.0},
+            "per_distance": [
+                {"distance": 0.0, "mean_dg": -5.0},
+                {"distance": 4.0, "mean_dg": -8.0},
+            ],
+        },
+    )
+
+
+def _write_fake_exports(outdir: Path, stem: str, payload: dict) -> None:
+    (outdir / f"{stem}.csv").write_text("col1,col2\n1,2\n", encoding="utf-8")
+    (outdir / f"{stem}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_run_stresstest_dependency_skipping_and_exit_codes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    local_in = tmp_path / "1ATP.cif.gz"
+    local_in.write_bytes(gzip.compress(b"data_1ATP\n"))
+    payloads = _good_payloads()
+
+    # 1. Process failure skips steps 2-8 and still runs step 9
+    seen_steps: list[str] = []
+
+    def _fail_process(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple[int, str]:
+        del log_path, quiet
+        mod = cmd[cmd.index("-m") + 1]
+        seen_steps.append(mod)
+        if mod == "protocols.process":
+            return 1, "boom"
+        return 0, "patched"
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fail_process)
+    out1 = tmp_path / "run_fail_process"
+    passed, results, _kept = st.run_stresstest(
+        output_dir=str(out1), input_path=str(local_in), quiet=True
+    )
+    assert not passed
+    assert seen_steps == ["protocols.process", "protocols.cyzpatch"]
+    by_name = {r.name: r.status for r in results}
+    assert by_name["process"] == "FAIL"
+    for skipped in ("relax", "score", "mutate", "sample", "dock", "dissociate", "score_quiet"):
+        assert by_name[skipped] == "SKIP"
+    assert by_name["cyz_check"] == "PASS"
+    assert "FAILED" in capsys.readouterr().err
+
+    # 2. Relax failure skips steps 3-8 and still runs step 9
+    seen_steps.clear()
+    out2 = tmp_path / "run_fail_relax"
+
+    def _fail_relax(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple[int, str]:
+        del log_path, quiet
+        mod = cmd[cmd.index("-m") + 1]
+        seen_steps.append(mod)
+        if mod == "protocols.process":
+            (out2 / "1ATP_processed.cif").write_text("data_1ATP\n", encoding="utf-8")
+            (out2 / "1ATP_processed_ATP.params").write_text("NAME ATP\n", encoding="utf-8")
+            return 0, _good_log("process")
+        if mod == "protocols.relax":
+            return 2, "relax failed"
+        return 0, "patched"
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fail_relax)
+    passed2, results2, _kept2 = st.run_stresstest(
+        output_dir=str(out2), input_path=str(local_in), quiet=True
+    )
+    assert not passed2
+    assert seen_steps == ["protocols.process", "protocols.relax", "protocols.cyzpatch"]
+    by_name2 = {r.name: r.status for r in results2}
+    assert by_name2["process"] == "PASS"
+    assert by_name2["relax"] == "FAIL"
+    for skipped in ("score", "mutate", "sample", "dock", "dissociate", "score_quiet"):
+        assert by_name2[skipped] == "SKIP"
+    assert by_name2["cyz_check"] == "PASS"
+    capsys.readouterr()
+
+    # 3. Full pass across all 9 steps + main() exit codes
+    out3 = tmp_path / "run_all_pass"
+
+    def _pass_all(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple[int, str]:
+        del log_path, quiet
+        mod = cmd[cmd.index("-m") + 1]
+        step = mod.split(".", 1)[1]
+        if step == "process":
+            (out3 / "1ATP_processed.cif").write_text("data_1ATP\n", encoding="utf-8")
+            (out3 / "1ATP_processed_ATP.params").write_text("NAME ATP\n", encoding="utf-8")
+            return 0, _good_log("process")
+        if step == "relax":
+            (out3 / "1ATP_processed_relaxed.cif").write_text("data_1ATP\n", encoding="utf-8")
+            _write_fake_exports(out3, "02_relax", payloads["relax"])
+            return 0, _good_log("relax")
+        if step == "score":
+            _write_fake_exports(out3, "03_score", payloads["score"])
+            return 0, _good_log("score")
+        if step == "mutate":
+            mut_dir = out3 / "1ATP_processed_relaxed_mutants"
+            mut_dir.mkdir(exist_ok=True)
+            (mut_dir / "1ATP_processed_relaxed_A_S100A.cif").write_text("data_\n", encoding="utf-8")
+            _write_fake_exports(out3, "04_mutate", payloads["mutate"])
+            return 0, _good_log("mutate")
+        if step == "sample":
+            _write_fake_exports(out3, "05_sample", payloads["sample"])
+            return 0, _good_log("sample")
+        if step == "dock":
+            (out3 / "1ATP_processed_relaxed_docked.cif").write_text("data_1ATP\n", encoding="utf-8")
+            _write_fake_exports(out3, "06_dock", payloads["dock"])
+            return 0, _good_log("dock")
+        if step == "dissociate":
+            _write_fake_exports(out3, "07_dissociate", payloads["dissociate"])
+            return 0, _good_log("dissociate")
+        return 0, "patched"
+
+    monkeypatch.setattr(st, "_run_streaming_step", _pass_all)
+    monkeypatch.setattr(st, "_run_quiet_capture_step", lambda _cmd, _log: (0, "", ""))
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["2fast2relax-stresstest", "--input", str(local_in), "--output-directory", str(out3)],
+    )
+    with pytest.raises(SystemExit) as exc_ok:
+        st.main()
+    assert exc_ok.value.code == 0
+    captured = capsys.readouterr()
+    assert "=== 2FAST2RELAX : STRESSTEST ===" in captured.out
+    assert "=== STRESS TEST SUMMARY ===" in captured.out
+    assert "9/9 steps" in captured.out
+    assert captured.out.rstrip().endswith(
+        f"> Elapsed   : {captured.out.splitlines()[-1].split(' : ', 1)[1]}"
+    )
+
+    # Quiet pass emits nothing on stdout or stderr
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "2fast2relax-stresstest",
+            "--input",
+            str(local_in),
+            "--output-directory",
+            str(out3),
+            "--quiet",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_q:
+        st.main()
+    assert exc_q.value.code == 0
+    q_cap = capsys.readouterr()
+    assert q_cap.out == ""
+    assert q_cap.err == ""
+
+    # Quiet failure exits 1 and writes to stderr
+    monkeypatch.setattr(st, "_run_streaming_step", _fail_process)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "2fast2relax-stresstest",
+            "--input",
+            str(local_in),
+            "--output-directory",
+            str(tmp_path / "run_q_fail"),
+            "--quiet",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_fail:
+        st.main()
+    assert exc_fail.value.code == 1
+    assert "FAILED" in capsys.readouterr().err
+
+
+@pytest.mark.stresstest
+@pytest.mark.openmm
+@pytest.mark.pyrosetta
+def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
+    out_dir = request.config.getoption("--stresstest-out")
+    in_path = request.config.getoption("--stresstest-input")
+    platform = request.config.getoption("--stresstest-platform")
+    passed, results, _kept = st.run_stresstest(
+        output_dir=out_dir,
+        input_path=in_path,
+        platform=platform,
+        keep_files=bool(out_dir),
+        quiet=False,
+    )
+    failed = [
+        f"[{r.index}] {r.name}: {r.status} - {r.detail}" for r in results if r.status != "PASS"
+    ]
+    assert passed, "Stress test failed:\n" + "\n".join(failed)

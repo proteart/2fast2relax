@@ -154,6 +154,7 @@ PROTOCOL_MODULES = [
     "dissociate",
     "dock",
     "cyzpatch",
+    "stresstest",
 ]
 
 

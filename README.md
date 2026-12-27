@@ -68,6 +68,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-dissociate** | protocols.dissociate | Pull partners along the SVD normal or COM axis to profile ΔG(d), dissociation gradients, and AUC affinity. |
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
 | **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
+| **2fast2relax-stresstest** | protocols.stresstest | Run the live-RCSB 1ATP 9-step end-to-end stress test validating CLI contracts and physics bounds. |
 
 ## Usage & CLI Flags
 
@@ -426,6 +427,20 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 --revert                                                Restore upstream CYZ.params
 ```
 
+### 2fast2relax-stresstest (protocols.stresstest)
+
+Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline) and executes all 9 end-to-end checks (`process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, `score --quiet`, and `cyzpatch --check`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
+
+```text
+2fast2relax-stresstest [options]
+
+--output-directory DIR                                  Directory to store 1ATP.cif.gz, logs, structures, and CSV/JSON exports (default: temp dir)
+--input PATH                                            Optional local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download (offline fallback)
+--platform {auto,CUDA,OpenCL,CPU,Reference}             OpenMM platform passed to protocols.process (default: auto)
+--keep-files                                            Keep the temporary working directory on exit and print its path under OUTPUT
+--quiet                                                 Suppress terminal output on pass (writes failure summary to stderr on failure)
+```
+
 ## Repository Layout
 
 ```text
@@ -433,7 +448,7 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 ├── core/                 # Shared constants, console formatters, and CLI flag/batch helpers (cli.py, console.py, constants.py)
 ├── prep/                 # OpenMM / PDBFixer / RDKit prep stack (params.py, reformat.py, solvate.py)
 ├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
-├── protocols/            # 8 importable CLI protocol & utility modules
+├── protocols/            # 9 importable CLI protocol & utility modules
 │   ├── cyzpatch.py
 │   ├── dissociate.py
 │   ├── dock.py
@@ -441,8 +456,9 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 │   ├── process.py
 │   ├── relax.py
 │   ├── sample.py
-│   └── score.py
-├── tests/                # Pure-Python, AST architecture, OpenMM, and PyRosetta tests
+│   ├── score.py
+│   └── stresstest.py
+├── tests/                # Pure-Python, AST architecture, OpenMM, PyRosetta, and opt-in stresstest tests
 └── pyproject.toml        # Packaging metadata, console scripts, Ruff, and pytest config
 ```
 
@@ -452,4 +468,5 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 ruff check .
 ruff format --check .
 pytest -v
+pytest --stresstest -v -s
 ```
