@@ -210,3 +210,111 @@ def test_fail_fast_tether_stddev_dock(monkeypatch: pytest.MonkeyPatch, tmp_path:
         dock_mod.define_protocol(
             SimpleNamespace(), group_a=["A"], group_b=["B"], tether_stddev=-1.0
         )
+
+
+@pytest.mark.pyrosetta
+def test_disulfide_subpose_and_quiet_score(tmp_path: Path) -> None:
+    import math
+    import subprocess
+
+    pyrosetta = pytest.importorskip("pyrosetta")
+    from pyrosetta.rosetta.core.scoring import dslf_fa13
+    from pyrosetta.rosetta.utility import vector1_std_pair_unsigned_long_unsigned_long_t
+
+    from engine.operations import extract_subpose_by_chains, extract_subpose_by_residues
+    from engine.prepare import init_pyrosetta, prepare_pose
+    from engine.scoring import compute_dock_metrics, score_pose_dry
+
+    init_pyrosetta(verbose=False)
+
+    # Build a 2-chain complex (chains E and I) with a disulfide bond involving residue 1
+    pose = pyrosetta.pose_from_sequence("CAAAAC/AAAAAA")
+    pdb_info = pose.pdb_info()
+    for r in range(1, 7):
+        pdb_info.set_resinfo(r, "E", r, " ")
+    for r in range(7, 13):
+        pdb_info.set_resinfo(r, "I", r - 6, " ")
+    pdb_info.obsolete(False)
+
+    # Bring CYS E:1 and CYS E:6 SG atoms to ~2.03 A by translating CYS E:6's residue coordinates
+    # onto a disulfide-compatible geometry via fix_disulfides + a short torsion minimization.
+    pairs = vector1_std_pair_unsigned_long_unsigned_long_t()
+    pairs.append((1, 6))
+    pose.conformation().fix_disulfides(pairs)
+    sfxn = pyrosetta.rosetta.core.scoring.ScoreFunctionFactory.create_score_function("ref2015_cart")
+    mm = pyrosetta.MoveMap()
+    mm.set_bb(True)
+    mm.set_chi(True)
+    min_mover = pyrosetta.rosetta.protocols.minimization_packing.MinMover(
+        mm, sfxn, "lbfgs_armijo_nonmonotone", 1e-2, True
+    )
+    min_mover.max_iter(40)
+    min_mover.apply(pose)
+
+    # Dump to PDB and append HOH waters (including one sharing chain E and one on chain W)
+    pdb_path = tmp_path / "disulf_complex.pdb"
+    pose.dump_pdb(str(pdb_path))
+    sg_xyz = pose.residue(1).xyz("SG")
+    wat_lines = [
+        f"HETATM 9001  O   HOH E 901    {sg_xyz.x + 3.0:8.3f}{sg_xyz.y:8.3f}{sg_xyz.z:8.3f}  1.00 20.00           O  \n",
+        f"HETATM 9002  O   HOH W 902    {sg_xyz.x - 3.0:8.3f}{sg_xyz.y:8.3f}{sg_xyz.z:8.3f}  1.00 20.00           O  \n",
+    ]
+    raw_lines = pdb_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    body = [ln for ln in raw_lines if not ln.startswith("END")]
+    pdb_path.write_text("".join(body + wat_lines + ["END\n"]), encoding="utf-8")
+
+    # 1. prepare_pose + dry scoring + compute_dock_metrics (both dry and hydrated) must not crash
+    prepared = prepare_pose(str(pdb_path), waters="all", verbose=False)
+    assert prepared.pose.residue(1).has_variant_type(
+        pyrosetta.rosetta.core.chemical.VariantType.DISULFIDE
+    )
+
+    total_dry, dry_pose, sfxn_clean = score_pose_dry(prepared.pose, include_waters=False)
+    assert math.isfinite(total_dry)
+    assert math.isfinite(float(dry_pose.energies().total_energies()[dslf_fa13]))
+
+    init_sub = extract_subpose_by_chains(prepared.initial, ["E", "I"], exclude_waters=True)
+    metrics_dry = compute_dock_metrics(
+        prepared.pose,
+        init_sub,
+        ["E"],
+        ["I"],
+        sfxn_clean,
+        include_waters=False,
+    )
+    assert math.isfinite(metrics_dry["total_score"])
+    assert math.isfinite(metrics_dry["interface_energy"])
+
+    metrics_wet = compute_dock_metrics(
+        prepared.pose,
+        init_sub,
+        ["E"],
+        ["I"],
+        sfxn_clean,
+        include_waters=True,
+    )
+    assert math.isfinite(metrics_wet["total_score"])
+
+    # 2. Orphaned single-partner slice (residue 1 without partner 6) also scores cleanly
+    orphaned = extract_subpose_by_residues(prepared.pose, [1, 2, 3])
+    assert math.isfinite(float(sfxn(orphaned)))
+
+    # 3. 2fast2relax-score --interface --quiet emits 0 stdout bytes on a disulfide complex
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "protocols.score",
+            str(pdb_path),
+            "--interface",
+            "--group-a",
+            "E",
+            "--group-b",
+            "I",
+            "--quiet",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "", f"Expected empty stdout under --quiet, got:\n{proc.stdout!r}"

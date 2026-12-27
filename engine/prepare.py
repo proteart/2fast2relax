@@ -82,6 +82,7 @@ PYROSETTA_MUTE_CHANNELS = (
     "protocols.evaluation.ChiWellRmsdEvaluatorCreator",
     "core.scoring.ScoreFunctionFactory",
     "core.scoring.sc.MolecularSurfaceCalculator",
+    "core.conformation.Conformation",
     "core.init",
     "basic.random.init_random_generator",
 )

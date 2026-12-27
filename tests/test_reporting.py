@@ -518,8 +518,10 @@ def test_init_pyrosetta_is_silent_and_mutes_init_tracers(
     assert kwargs.get("silent") is True
     flags = args[0]
     assert "-mute " in flags
+    assert "core.conformation.Conformation" in flags
     assert "core.init" in flags
     assert "basic.random.init_random_generator" in flags
+    assert "core.conformation.Conformation" in prepare_mod.PYROSETTA_MUTE_CHANNELS
     assert "core.init" in prepare_mod.PYROSETTA_MUTE_CHANNELS
     assert "basic.random.init_random_generator" in prepare_mod.PYROSETTA_MUTE_CHANNELS
 

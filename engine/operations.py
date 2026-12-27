@@ -5,11 +5,15 @@ from collections.abc import Iterable
 
 import numpy as np
 from pyrosetta import rosetta
-from pyrosetta.rosetta.core.conformation import Residue
-from pyrosetta.rosetta.core.pose import Pose, pdbslice
+from pyrosetta.rosetta.core.chemical import VariantType
+from pyrosetta.rosetta.core.conformation import Residue, disulfide_bonds
+from pyrosetta.rosetta.core.pose import Pose, pdbslice, remove_variant_type_from_pose_residue
 from pyrosetta.rosetta.protocols.moves import DsspMover
 from pyrosetta.rosetta.protocols.rigid import RigidBodyPerturbMover
-from pyrosetta.rosetta.utility import vector1_unsigned_long
+from pyrosetta.rosetta.utility import (
+    vector1_std_pair_unsigned_long_unsigned_long_t,
+    vector1_unsigned_long,
+)
 
 from core.cli import parse_chain_group
 from core.constants import (
@@ -349,16 +353,50 @@ def delete_residues_fast(pose: Pose, residue_indices: Iterable[int]) -> int:
     return len(sorted_idx)
 
 
+def _get_disulfide_pairs(pose: Pose) -> list[tuple[int, int]]:
+    """Return all 1-based ``(res_i, res_j)`` disulfide bond pairs recorded on ``pose``."""
+    pairs = vector1_std_pair_unsigned_long_unsigned_long_t()
+    disulfide_bonds(pose.conformation(), pairs)
+    return [(int(r1), int(r2)) for r1, r2 in pairs]
+
+
+def _restore_disulfides(target: Pose, pairs: Iterable[tuple[int, int]]) -> None:
+    """Re-link disulfide bonds on ``target`` and strip orphaned ``DISULFIDE`` variants."""
+    valid_pairs = [(int(r1), int(r2)) for r1, r2 in pairs if r1 != r2]
+    bonded: set[int] = set()
+    for r1, r2 in valid_pairs:
+        bonded.add(r1)
+        bonded.add(r2)
+
+    for r_idx in range(1, target.total_residue() + 1):
+        if r_idx not in bonded and target.residue(r_idx).has_variant_type(VariantType.DISULFIDE):
+            remove_variant_type_from_pose_residue(target, VariantType.DISULFIDE, r_idx)
+
+    if valid_pairs:
+        vec = vector1_std_pair_unsigned_long_unsigned_long_t()
+        for r1, r2 in valid_pairs:
+            vec.append((r1, r2))
+        target.conformation().fix_disulfides(vec)
+
+
 def extract_subpose_by_residues(pose: Pose, res_indices: Iterable[int]) -> Pose:
     """Return a sliced subpose containing the given sorted 1-based residue indices."""
     ordered = sorted({int(i) for i in res_indices})
     if not ordered:
         raise ValueError("No residue indices provided for subpose extraction.")
+    orig_disulfs = _get_disulfide_pairs(pose)
+    old_to_new = {old_idx: new_idx for new_idx, old_idx in enumerate(ordered, start=1)}
+    kept_disulfs = [
+        (old_to_new[r1], old_to_new[r2])
+        for r1, r2 in orig_disulfs
+        if r1 in old_to_new and r2 in old_to_new
+    ]
     vec = vector1_unsigned_long(len(ordered))
     for k, idx in enumerate(ordered, start=1):
         vec[k] = idx
     subpose = Pose()
     pdbslice(subpose, pose, vec)
+    _restore_disulfides(subpose, kept_disulfs)
     return subpose
 
 

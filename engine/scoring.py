@@ -32,7 +32,9 @@ from core.constants import (
 )
 from engine.constraints import is_chromophore, is_ligand, is_metal, is_water
 from engine.operations import (
+    _get_disulfide_pairs,
     _residue_display_label,
+    _restore_disulfides,
     delete_residues_fast,
     extract_subpose_by_chains,
     extract_subpose_by_residues,
@@ -728,7 +730,19 @@ def compute_dock_metrics(
                 dst: Pose, src: Pose, override_chain: str | None = None
             ) -> None:
                 start_idx = dst.total_residue()
-                append_pose_to_pose(dst, src, True)
+                if override_chain is not None:
+                    for r in range(1, src.total_residue() + 1):
+                        dst.append_residue_by_jump(src.residue(r), 1, "", "", r == 1)
+                else:
+                    dst_disulfs = _get_disulfide_pairs(dst)
+                    src_disulfs = _get_disulfide_pairs(src)
+                    append_pose_to_pose(dst, src, True)
+                    if dst_disulfs or src_disulfs:
+                        _restore_disulfides(
+                            dst,
+                            dst_disulfs
+                            + [(start_idx + r1, start_idx + r2) for r1, r2 in src_disulfs],
+                        )
                 dst_info = dst.pdb_info()
                 src_info = src.pdb_info()
                 if dst_info is None:
