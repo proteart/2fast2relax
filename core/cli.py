@@ -1044,3 +1044,5 @@ def run_batch_cli(
                 ("Elapsed", format_elapsed(time.perf_counter() - t_batch)),
             ]
         )
+    if verbose and input_files:
+        print(flush=True)

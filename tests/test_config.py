@@ -189,6 +189,171 @@ def test_validate_relax_cli_args() -> None:
         validate_relax_cli_args(argparse.Namespace(tether_stddev=0.0))
 
 
+def test_run_batch_cli_padding_contract(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import sys
+    import types
+
+    import engine.export as export_mod
+    from core.console import print_protocol_banner
+
+    fake_prepare = types.ModuleType("engine.prepare")
+    fake_prepare.init_batch_pyrosetta = lambda _files, prep_kw, *, verbose=True: dict(prep_kw)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "engine.prepare", fake_prepare)
+
+    class _FakeExporter:
+        def __init__(self, _csv_p, _json_p, *, is_batch: bool, verbose: bool = True) -> None:
+            self.is_batch = is_batch
+            self.verbose = verbose
+
+        def finalize(self) -> str | None:
+            return "out.csv (2 rows)" if self.is_batch else None
+
+    monkeypatch.setattr(export_mod, "BatchExporter", _FakeExporter)
+
+    # 1. Single-file non-quiet run
+    def _run_single(in_path: str, _prep_kw: dict, _exp: object) -> None:
+        print_protocol_banner("SCORE")
+        print(f"> Output : {in_path}")
+
+    run_batch_cli(
+        ["a.pdb"],
+        {},
+        SimpleNamespace(quiet=False, output_csv=None, output_json=None),  # type: ignore[arg-type]
+        _run_single,
+        protocol_name="SCORE",
+    )
+    out_single = capsys.readouterr().out
+    assert out_single.startswith("\n=== 2FAST2RELAX : SCORE ===\n\n")
+    assert out_single.endswith("\n\n")
+    assert not out_single.endswith("\n\n\n")
+    assert "\n\n\n" not in out_single
+
+    # 2. Batch non-quiet run
+    run_batch_cli(
+        ["a.pdb", "b.pdb"],
+        {},
+        SimpleNamespace(quiet=False, output_csv="out.csv", output_json=None),  # type: ignore[arg-type]
+        lambda in_path, _pk, _exp: print(f"> Output : {in_path}"),
+        protocol_name="RELAX",
+    )
+    out_batch = capsys.readouterr().out
+    assert out_batch.startswith("\n=== 2FAST2RELAX : RELAX (BATCH, 2 STRUCTURES) ===\n\n")
+    assert "\n\n=== [2/2] b.pdb ===\n\n" in out_batch
+    assert "\n\n=== BATCH SUMMARY ===\n\n" in out_batch
+    assert out_batch.endswith("\n\n")
+    assert not out_batch.endswith("\n\n\n")
+    assert "\n\n\n" not in out_batch
+
+    # 3. Quiet single & batch runs emit zero bytes
+    run_batch_cli(
+        ["a.pdb"],
+        {},
+        SimpleNamespace(quiet=True, output_csv=None, output_json=None),  # type: ignore[arg-type]
+        lambda _in_path, _pk, _exp: None,
+        protocol_name="SCORE",
+    )
+    assert capsys.readouterr().out == ""
+
+    run_batch_cli(
+        ["a.pdb", "b.pdb"],
+        {},
+        SimpleNamespace(quiet=True, output_csv=None, output_json=None),  # type: ignore[arg-type]
+        lambda _in_path, _pk, _exp: None,
+        protocol_name="RELAX",
+    )
+    assert capsys.readouterr().out == ""
+
+
+def test_process_main_padding_contract(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import importlib
+    import sys
+    import types
+
+    from core.console import print_protocol_banner
+
+    p1 = tmp_path / "a.pdb"
+    p2 = tmp_path / "b.pdb"
+    p1.write_text("END\n", encoding="utf-8")
+    p2.write_text("END\n", encoding="utf-8")
+
+    def _fake_solvate(**kwargs) -> None:
+        if not kwargs.get("verbose", True):
+            return
+        if not kwargs.get("_in_batch", False):
+            print_protocol_banner("PROCESS")
+        print(f"> Structure : {kwargs['output_pdb']}")
+
+    if "protocols.process" in sys.modules:
+        proc_mod = sys.modules["protocols.process"]
+        monkeypatch.setattr(proc_mod, "solvate_fixed_pose", _fake_solvate)
+    else:
+        fake_prep = types.ModuleType("prep")
+        fake_params = types.ModuleType("prep.params")
+        fake_reformat = types.ModuleType("prep.reformat")
+        fake_solvate_mod = types.ModuleType("prep.solvate")
+        for fn in (
+            "fetch_ccd_template_mol",
+            "generate_rosetta_params",
+            "parse_rosetta_params",
+            "register_unknown_ligands",
+        ):
+            setattr(fake_params, fn, lambda *_a, **_kw: None)
+        for fn in (
+            "consolidate_and_renumber_waters",
+            "prepare_cleaned_solute",
+            "sanitize_raw_pdb",
+            "standardize_solute_topology",
+        ):
+            setattr(fake_reformat, fn, lambda *_a, **_kw: None)
+        fake_solvate_mod.get_metal_aware_variants = lambda *_a, **_kw: None  # type: ignore[attr-defined]
+        fake_solvate_mod.wrap_waters_minimum_image = lambda *_a, **_kw: None  # type: ignore[attr-defined]
+        fake_solvate_mod.solvate_fixed_pose = _fake_solvate  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "prep", fake_prep)
+        monkeypatch.setitem(sys.modules, "prep.params", fake_params)
+        monkeypatch.setitem(sys.modules, "prep.reformat", fake_reformat)
+        monkeypatch.setitem(sys.modules, "prep.solvate", fake_solvate_mod)
+        proc_mod = importlib.import_module("protocols.process")
+        monkeypatch.setitem(sys.modules, "protocols.process", proc_mod)
+        monkeypatch.delitem(sys.modules, "protocols.process", raising=False)
+
+    # Single-file non-quiet
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-process", str(p1)])
+    proc_mod.main()
+    out_single = capsys.readouterr().out
+    assert out_single.startswith("\n=== 2FAST2RELAX : PROCESS ===\n\n")
+    assert out_single.endswith("\n\n")
+    assert not out_single.endswith("\n\n\n")
+    assert "\n\n\n" not in out_single
+
+    # Batch non-quiet
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-process", "--input-directory", str(tmp_path)])
+    proc_mod.main()
+    out_batch = capsys.readouterr().out
+    assert out_batch.startswith("\n=== 2FAST2RELAX : PROCESS (BATCH, 2 STRUCTURES) ===\n\n")
+    assert "\n\n=== [2/2] b.pdb ===\n\n" in out_batch
+    assert "\n\n=== BATCH SUMMARY ===\n\n" in out_batch
+    assert out_batch.endswith("\n\n")
+    assert not out_batch.endswith("\n\n\n")
+    assert "\n\n\n" not in out_batch
+
+    # Quiet single & batch
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-process", str(p1), "--quiet"])
+    proc_mod.main()
+    assert capsys.readouterr().out == ""
+
+    monkeypatch.setattr(
+        sys, "argv", ["2fast2relax-process", "--input-directory", str(tmp_path), "--quiet"]
+    )
+    proc_mod.main()
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.pyrosetta
 def test_run_batch_cli_lifecycle(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -234,11 +399,13 @@ def test_run_batch_cli_lifecycle(
     assert events[1] == ("exporter_init", "out.csv", None, True, True)
     assert events[-1] == ("finalize",)
     out = capsys.readouterr().out
-    assert "=== 2FAST2RELAX : RELAX (BATCH, 2 STRUCTURES) ===\n\n" in out
+    assert out.startswith("\n=== 2FAST2RELAX : RELAX (BATCH, 2 STRUCTURES) ===\n\n")
     assert "=== [1/2] a.pdb ===\n\n" in out
     assert "=== [2/2] b.pdb ===\n\n" in out
     assert "=== BATCH SUMMARY ===\n\n" in out
     assert "> Completed : 2/2 structures" in out
     assert "> Export    : out.csv (2 rows)" in out
     assert "> Elapsed   : " in out
+    assert out.endswith("\n\n")
+    assert not out.endswith("\n\n\n")
     assert "\n\n\n" not in out

@@ -43,7 +43,7 @@ def print_protocol_banner(
     name: str,
     *,
     batch_count: int | None = None,
-    leading_blank: bool = False,
+    leading_blank: bool = True,
     trailing_blank: bool = True,
     stream: TextIO | None = None,
 ) -> None:

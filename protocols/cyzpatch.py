@@ -41,21 +41,27 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
 
     print_protocol_banner("CYZ-CORRECTION")
 
+    def _finish(rows: list[tuple[str, str]], *, exit_code: int | None = None) -> None:
+        print_kv_block(rows)
+        print(flush=True)
+        if exit_code is not None:
+            sys.exit(exit_code)
+
     if check:
         if NEW_LINE in text:
-            print_kv_block([("Status", "[OK] CYZ.params is patched"), ("Target", str(cyz_path))])
+            _finish([("Status", "[OK] CYZ.params is patched"), ("Target", str(cyz_path))])
             return
         if OLD_LINE in text:
-            print_kv_block(
+            _finish(
                 [
                     (
                         "Status",
                         "[UNPATCHED] CYZ.params still has upstream N-CA-CB angle (102.76°)",
                     ),
                     ("Target", str(cyz_path)),
-                ]
+                ],
+                exit_code=1,
             )
-            sys.exit(1)
         raise RuntimeError(
             f"Neither expected CB ICOOR line was found in {cyz_path}; "
             "this PyRosetta release may already use updated parameters."
@@ -65,7 +71,7 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
         bak_path = cyz_path.with_suffix(".params.bak")
         if bak_path.exists():
             shutil.copy2(bak_path, cyz_path)
-            print_kv_block(
+            _finish(
                 [
                     ("Status", f"[OK] Restored from {bak_path.name}"),
                     ("Target", str(cyz_path)),
@@ -74,14 +80,14 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
             return
         if NEW_LINE in text:
             cyz_path.write_text(text.replace(NEW_LINE, OLD_LINE, 1), encoding="utf-8")
-            print_kv_block(
+            _finish(
                 [
                     ("Status", "[OK] Reverted CYZ CB ICOOR"),
                     ("Target", str(cyz_path)),
                 ]
             )
         else:
-            print_kv_block(
+            _finish(
                 [
                     ("Status", "[SKIP] Already at upstream defaults"),
                     ("Target", str(cyz_path)),
@@ -90,7 +96,7 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
         return
 
     if NEW_LINE in text:
-        print_kv_block(
+        _finish(
             [
                 ("Status", "[OK] CYZ.params is already patched"),
                 ("Target", str(cyz_path)),
@@ -109,7 +115,7 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
         shutil.copy2(cyz_path, bak_path)
 
     cyz_path.write_text(text.replace(OLD_LINE, NEW_LINE, 1), encoding="utf-8")
-    print_kv_block(
+    _finish(
         [
             ("Status", "[OK] Patched CYZ N-CA-CB angle (102.76° -> 110.60°)"),
             ("Target", str(cyz_path)),

@@ -41,7 +41,11 @@ def test_protocol_banner_and_print() -> None:
 
     buf = io.StringIO()
     print_protocol_banner("SCORE", stream=buf)
-    assert buf.getvalue() == "=== 2FAST2RELAX : SCORE ===\n\n"
+    assert buf.getvalue() == "\n=== 2FAST2RELAX : SCORE ===\n\n"
+
+    buf_no_lead = io.StringIO()
+    print_protocol_banner("SCORE", leading_blank=False, stream=buf_no_lead)
+    assert buf_no_lead.getvalue() == "=== 2FAST2RELAX : SCORE ===\n\n"
 
     buf_batch = io.StringIO()
     print_protocol_banner(

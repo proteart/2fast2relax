@@ -294,15 +294,42 @@ def test_cyzpatch_locates_params_without_pyrosetta_init(
     )
     had_pyrosetta = "pyrosetta" in sys.modules
     assert cyzpatch.get_cyz_params_path() == cyz_file
-    cyzpatch.apply_cyz_patch(check=True)
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--check"])
+    cyzpatch.main()
     captured = capsys.readouterr()
-    assert "=== 2FAST2RELAX : CYZ-CORRECTION ===" in captured.out
+    assert captured.out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert captured.out.endswith("\n\n")
+    assert not captured.out.endswith("\n\n\n")
     assert "[OK] CYZ.params is patched" in captured.out
     for marker in ("PyRosetta-4", "core.init:", "basic.random.init_random_generator:"):
         assert marker not in captured.out
         assert marker not in captured.err
     if not had_pyrosetta:
         assert "pyrosetta" not in sys.modules
+
+    # --revert -> unpatched --check (exit 1) -> default patch all emit 1 leading & 1 trailing blank line
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--revert"])
+    cyzpatch.main()
+    rev_out = capsys.readouterr().out
+    assert rev_out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert rev_out.endswith("\n\n")
+    assert not rev_out.endswith("\n\n\n")
+
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--check"])
+    with pytest.raises(SystemExit) as exc_unpatched:
+        cyzpatch.main()
+    assert exc_unpatched.value.code == 1
+    unpatched_out = capsys.readouterr().out
+    assert unpatched_out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert unpatched_out.endswith("\n\n")
+    assert not unpatched_out.endswith("\n\n\n")
+
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction"])
+    cyzpatch.main()
+    patched_out = capsys.readouterr().out
+    assert patched_out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert patched_out.endswith("\n\n")
+    assert not patched_out.endswith("\n\n\n")
 
 
 def test_streaming_step_merges_banner_and_preserves_raw_log(

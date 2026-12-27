@@ -359,6 +359,8 @@ def main() -> None:
             detailed=detailed,
             _in_batch=False,
         )
+    if verbose and input_files:
+        print(flush=True)
 
 
 if __name__ == "__main__":
