@@ -426,17 +426,13 @@ def define_protocol(
     stream_table: StreamTable | None = None
     if stream_mode:
         print_section("POSE MUTAGENESIS")
-        headers = ["Rank", "Variant", "Score (REU)", "ΔΔG (REU)", "ΔShell", "Δfa_rep"]
-        aligns = [">", "<", ">", ">", ">", ">"]
+        headers = ["Variant", "Score (REU)", "ΔΔG (REU)", "ΔShell", "Δfa_rep"]
+        aligns = ["<", ">", ">", ">", ">"]
         if do_iface:
             headers.extend(["ΔEnergy", "ΔShape", "ΔSASA"])
             aligns.extend([">", ">", ">"])
-        headers.append("Sidechain")
-        aligns.append("<")
         widths = [len(h) for h in headers]
-        widths[0] = max(len("Rank"), len(str(n_var)))
-        widths[1] = max(len("Variant"), max(len(t) for t, _ in variants))
-        widths[-1] = max(24, len("Sidechain"))
+        widths[0] = max(len("Variant"), max(len(t) for t, _ in variants))
         stream_table = StreamTable(headers, widths, aligns)
         stream_table.print_header(leading_blank=False)
 
@@ -557,13 +553,7 @@ def define_protocol(
         results.append(entry)
 
         if stream_table is not None:
-            sc_parts = []
-            for s in sidechains:
-                chi_s = "/".join(f"{c:.0f}" for c in s["chis"]) if s["chis"] else "-"
-                sc_parts.append(f"{s['mut_aa1']} (chi = {chi_s}, {s['contacts_4A']} contacts)")
-            sc_summary = ", ".join(sc_parts)
             row = [
-                str(idx_v),
                 tag,
                 f"{entry['mut_score']:.2f}",
                 f"{entry['ddg']:+.2f}",
@@ -581,7 +571,6 @@ def define_protocol(
                     )
                 else:
                     row.extend(["-", "-", "-"])
-            row.append(sc_summary)
             stream_table.print_row(row)
         elif verbose:
             sc_rows = [

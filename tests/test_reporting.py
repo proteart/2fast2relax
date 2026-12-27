@@ -540,6 +540,28 @@ def test_protocol_output_section_and_stream_table_contracts() -> None:
     assert 'print_section("OUTPUT")' in relax_src
 
     mutate_src = (root / "protocols" / "mutate.py").read_text(encoding="utf-8")
-    assert 'widths[-1] = max(24, len("Sidechain"))' in mutate_src
+    assert 'headers = ["Variant", "Score (REU)", "ΔΔG (REU)", "ΔShell", "Δfa_rep"]' in mutate_src
+    assert 'headers.append("Sidechain")' not in mutate_src
     assert 'rows.append(("Best"' not in mutate_src
     assert 'print_section("OUTPUT")' in mutate_src
+
+    from core.console import StreamTable
+
+    hdrs = [
+        "Variant",
+        "Score (REU)",
+        "ΔΔG (REU)",
+        "ΔShell",
+        "Δfa_rep",
+        "ΔEnergy",
+        "ΔShape",
+        "ΔSASA",
+    ]
+    table = StreamTable(hdrs, [len(h) for h in hdrs], ["<", ">", ">", ">", ">", ">", ">", ">"])
+    header_line, rule_line = table.header_lines()
+    assert header_line == "Variant  Score (REU)  ΔΔG (REU)  ΔShell  Δfa_rep  ΔEnergy  ΔShape  ΔSASA"
+    assert rule_line == "-" * len(header_line)
+    assert len(rule_line) == 72
+
+    reporting_src = (root / "engine" / "reporting.py").read_text(encoding="utf-8")
+    assert '"Rank"' in reporting_src and '"Sidechain"' in reporting_src

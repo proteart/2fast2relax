@@ -118,10 +118,11 @@ def validate_log_contracts(step_name: str, log_text: str) -> list[str]:
     ):
         errors.append("Missing standardized 'kept <N> waters (...)' wording")
 
-    if step_name == "mutate" and log_text.count("Rank  Variant") < 2:
-        errors.append(
-            f"Expected 'Rank  Variant' in both mutate tables (found {log_text.count('Rank  Variant')})"
-        )
+    if step_name == "mutate":
+        if not re.search(r"^Variant\s+Score \(REU\)", log_text, re.MULTILINE):
+            errors.append("Expected streaming 'Variant  Score (REU)' header in mutate table")
+        if "Rank  Variant" not in log_text:
+            errors.append("Expected 'Rank  Variant' header in mutate summary table")
 
     if step_name == "dock" and _CLONE_HASH_RE.search(log_text):
         errors.append("Unexpected 'Clone #<N>' prefix found in dock log")

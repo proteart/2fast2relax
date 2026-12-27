@@ -35,8 +35,8 @@ def _good_log(step: str) -> str:
             "=== 2FAST2RELAX : MUTATE ===\n\n"
             "> Preparation : kept 10 waters (5 pruned)\n\n"
             "=== POSE MUTAGENESIS ===\n\n"
-            "Rank  Variant  Score (REU)\n"
-            "--------------------------\n\n"
+            "Variant  Score (REU)\n"
+            "--------------------\n\n"
             "=== POSE MUTAGENESIS SUMMARY ===\n\n"
             "Rank  Variant  Score (REU)\n"
             "--------------------------\n\n"
@@ -168,9 +168,13 @@ def test_validate_log_contracts() -> None:
     no_wat = "=== 2FAST2RELAX : SCORE ===\n=== OUTPUT ===\n"
     assert any("kept <N> waters" in e for e in st.validate_log_contracts("score", no_wat))
 
-    # Missing second Rank  Variant table in mutate
-    bad_mut = _good_log("mutate").replace("Rank  Variant", "Rank  Other", 1)
-    assert any("Rank  Variant" in e for e in st.validate_log_contracts("mutate", bad_mut))
+    # Missing streaming Variant  Score (REU) table or summary Rank  Variant table in mutate
+    bad_mut_stream = _good_log("mutate").replace("Variant  Score (REU)", "Other  Score (REU)", 1)
+    assert any(
+        "Variant  Score (REU)" in e for e in st.validate_log_contracts("mutate", bad_mut_stream)
+    )
+    bad_mut_summary = _good_log("mutate").replace("Rank  Variant", "Rank  Other", 1)
+    assert any("Rank  Variant" in e for e in st.validate_log_contracts("mutate", bad_mut_summary))
 
     # Clone #N regression in dock
     bad_dock = _good_log("dock").replace("Clone 1", "Clone #1")
