@@ -434,6 +434,7 @@ def define_protocol(
         widths = [len(h) for h in headers]
         widths[0] = max(len("Rank"), len(str(n_var)))
         widths[1] = max(len("Variant"), max(len(t) for t, _ in variants))
+        widths[-1] = max(24, len("Sidechain"))
         stream_table = StreamTable(headers, widths, aligns)
         stream_table.print_header(leading_blank=False)
 
@@ -723,13 +724,11 @@ def run_protocol(
         )
 
     if verbose:
-        rows: list[tuple[str, str | None]] = []
-        if len(variants) > 1:
-            best = result["best_variant"]
-            rows.append(("Best", f"{best['tag']} (ΔΔG = {best['ddg']:+.2f} REU)"))
-        rows.append(("Output", output_label))
-        rows.append(("Export", export_summary))
-        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
+        rows: list[tuple[str, str | None]] = [
+            ("Output", output_label),
+            ("Export", export_summary),
+            ("Elapsed", format_elapsed(time.perf_counter() - t_start)),
+        ]
         print_section("OUTPUT")
         print_kv_block(rows)
 

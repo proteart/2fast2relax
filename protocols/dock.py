@@ -884,7 +884,28 @@ def define_protocol(
     prepared.pose = best["pose"]
 
     if verbose:
-        print_dock_summary_report(interface_name, ranked, top_n=top_n)
+        winner_score, _, _, rmsd_map = score_and_report_dry(
+            prepared.pose,
+            prepared.initial,
+            terms=None,
+            leading_blank=True,
+            scorefxn_name=eff_scorefxn_name,
+            include_waters=prepared.score_waters,
+            verbose=detailed,
+            header="SCORE DECOMPOSITION",
+            return_breakdown=True,
+        )
+        winner_rows: list[tuple[str, str]] = [
+            ("Best", f"Clone {best['clone']}"),
+            ("Score", f"{winner_score:.3f} REU ({eff_scorefxn_name})"),
+            *format_rmsd_summary_lines(rmsd_map),
+        ]
+        print_dock_summary_report(
+            interface_name,
+            ranked,
+            top_n=top_n,
+            winner_rows=winner_rows,
+        )
 
     return {
         "best_pose": prepared.pose,
@@ -913,7 +934,7 @@ def run_protocol(
     proto_kw = dict(protocol_kwargs or {})
     proto_kw.setdefault("seed", prep_kw.get("seed"))
     proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
-    detailed = bool(proto_kw.setdefault("detailed", prep_kw.get("detailed", False)))
+    proto_kw.setdefault("detailed", prep_kw.get("detailed", False))
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
@@ -980,34 +1001,13 @@ def run_protocol(
         )
 
     if verbose:
-        ranked = dock_result["ranked_poses"]
-        rows: list[tuple[str, str | None]] = []
-        if ranked:
-            best = ranked[0]
-            eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
-            winner_score, _, _, rmsd_map = score_and_report_dry(
-                prepared.pose,
-                prepared.initial,
-                terms=None,
-                leading_blank=True,
-                scorefxn_name=eff_sfxn,
-                include_waters=prepared.score_waters,
-                verbose=detailed,
-                header="SCORE DECOMPOSITION",
-                return_breakdown=True,
-            )
-            rows.append(("Best", f"Clone #{best['clone']}"))
-            rows.append(("Score", f"{winner_score:.3f} REU ({eff_sfxn})"))
-            if rmsd_map:
-                rows.extend(format_rmsd_summary_lines(rmsd_map))
-            footer_title = "WINNER & OUTPUT"
-        else:
-            footer_title = "OUTPUT"
-        rows.append(("Output", dumped_path))
-        rows.append(("Dumped", dumped_clones_msg))
-        rows.append(("Export", export_summary))
-        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
-        print_section(footer_title)
+        rows: list[tuple[str, str | None]] = [
+            ("Output", dumped_path),
+            ("Dumped", dumped_clones_msg),
+            ("Export", export_summary),
+            ("Elapsed", format_elapsed(time.perf_counter() - t_start)),
+        ]
+        print_section("OUTPUT")
         print_kv_block(rows)
 
     return dumped_path

@@ -82,6 +82,8 @@ PYROSETTA_MUTE_CHANNELS = (
     "protocols.evaluation.ChiWellRmsdEvaluatorCreator",
     "core.scoring.ScoreFunctionFactory",
     "core.scoring.sc.MolecularSurfaceCalculator",
+    "core.init",
+    "basic.random.init_random_generator",
 )
 
 _LOADED_INIT_PARAMS: set[str] = set()
@@ -321,7 +323,8 @@ def init_pyrosetta(
         f"{extra_res_flag}"
         "-ex1 -extrachi_cutoff 18 "
         "-use_input_sc -detect_disulf -no_optH true "
-        f"-mute {mute_flags}{extra_tail}"
+        f"-mute {mute_flags}{extra_tail}",
+        silent=True,
     )
     _LOADED_INIT_PARAMS.update(os.path.abspath(p) for p in raw_params)
 

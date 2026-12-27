@@ -277,13 +277,20 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
                 "rank_score": 0.85,
             }
         ],
+        winner_rows=[
+            ("Best", "Clone 1"),
+            ("Score", "-120.000 REU (ref2015_cart)"),
+        ],
     )
     out_dock = capsys.readouterr().out
     assert "=== POSE DOCKING SUMMARY ===\n\n" in out_dock
     assert "Energy (REU)" in out_dock
     assert "Rank score" in out_dock
     assert "#1" not in out_dock
+    assert "Clone #1" not in out_dock
     assert "   1      1" in out_dock
+    assert "> Best  : Clone 1" in out_dock
+    assert "> Score : -120.000 REU (ref2015_cart)" in out_dock
 
     print_per_residue_energy_report(
         [
@@ -366,6 +373,7 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     assert "Score (REU)" in out_mut
     assert "ΔΔG (REU)" in out_mut
     assert "G (chi = -, 3 contacts)" in out_mut
+    assert "> Best : A10G (ΔΔG = -1.20 REU)" in out_mut
 
     wt_m = {
         "interface_energy": -10.0,
@@ -386,3 +394,115 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     assert "=== INTERFACE ΔΔG COMPARISON ===\n\n" in out_ic2
     assert "Wildtype" in out_ic2
     assert "Shape complementarity" in out_ic2
+
+
+def test_init_pyrosetta_is_silent_and_mutes_init_tracers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+    import sys
+    import types
+
+    calls: list[tuple[tuple, dict]] = []
+
+    def _fake_init(*args, **kwargs) -> None:
+        calls.append((args, kwargs))
+
+    already_had_pyrosetta = "pyrosetta" in sys.modules
+    saved_engine_mods = {
+        name: mod for name, mod in sys.modules.items() if name.startswith("engine.")
+    }
+
+    if not already_had_pyrosetta:
+        try:
+            importlib.import_module("pyrosetta")
+            already_had_pyrosetta = True
+        except ImportError:
+            pass
+
+    if already_had_pyrosetta:
+        import pyrosetta
+
+        prepare_mod = importlib.import_module("engine.prepare")
+        monkeypatch.setattr(prepare_mod, "init", _fake_init)
+        monkeypatch.setattr(pyrosetta.rosetta.basic, "was_init_called", lambda: False)
+        prepare_mod.init_pyrosetta(verbose=False)
+    else:
+        placeholder = type("_Placeholder", (), {})
+
+        class _StubModule(types.ModuleType):
+            def __getattr__(self, name: str):
+                if name.startswith("__") and name.endswith("__"):
+                    raise AttributeError(name)
+                return placeholder
+
+        fake_pyrosetta = _StubModule("pyrosetta")
+        fake_pyrosetta.init = _fake_init  # type: ignore[attr-defined]
+        fake_rosetta = _StubModule("pyrosetta.rosetta")
+        fake_rosetta.basic = types.SimpleNamespace(was_init_called=lambda: False)  # type: ignore[attr-defined]
+        fake_pyrosetta.rosetta = fake_rosetta  # type: ignore[attr-defined]
+
+        submodules = (
+            "pyrosetta.rosetta.core",
+            "pyrosetta.rosetta.core.chemical",
+            "pyrosetta.rosetta.core.conformation",
+            "pyrosetta.rosetta.core.id",
+            "pyrosetta.rosetta.core.kinematics",
+            "pyrosetta.rosetta.core.pose",
+            "pyrosetta.rosetta.core.pose.metrics",
+            "pyrosetta.rosetta.core.scoring",
+            "pyrosetta.rosetta.core.scoring.constraints",
+            "pyrosetta.rosetta.core.scoring.func",
+            "pyrosetta.rosetta.core.scoring.dssp",
+            "pyrosetta.rosetta.core.scoring.sasa",
+            "pyrosetta.rosetta.core.scoring.hbonds",
+            "pyrosetta.rosetta.core.select",
+            "pyrosetta.rosetta.core.select.residue_selector",
+            "pyrosetta.rosetta.protocols",
+            "pyrosetta.rosetta.protocols.analysis",
+            "pyrosetta.rosetta.protocols.moves",
+            "pyrosetta.rosetta.protocols.rigid",
+            "pyrosetta.rosetta.utility",
+            "pyrosetta.rosetta.numeric",
+            "pyrosetta.rosetta.numeric.geometry",
+        )
+        try:
+            monkeypatch.setitem(sys.modules, "pyrosetta", fake_pyrosetta)
+            monkeypatch.setitem(sys.modules, "pyrosetta.rosetta", fake_rosetta)
+            for mod_name in submodules:
+                monkeypatch.setitem(sys.modules, mod_name, _StubModule(mod_name))
+            prepare_mod = importlib.import_module("engine.prepare")
+            prepare_mod.init_pyrosetta(verbose=False)
+        finally:
+            for name in list(sys.modules):
+                if name.startswith("engine.") and name not in saved_engine_mods:
+                    sys.modules.pop(name, None)
+
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert kwargs.get("silent") is True
+    flags = args[0]
+    assert "-mute " in flags
+    assert "core.init" in flags
+    assert "basic.random.init_random_generator" in flags
+    assert "core.init" in prepare_mod.PYROSETTA_MUTE_CHANNELS
+    assert "basic.random.init_random_generator" in prepare_mod.PYROSETTA_MUTE_CHANNELS
+
+
+def test_protocol_output_section_and_stream_table_contracts() -> None:
+    root = Path(__file__).resolve().parent.parent
+
+    dock_src = (root / "protocols" / "dock.py").read_text(encoding="utf-8")
+    assert "WINNER & OUTPUT" not in dock_src
+    assert "Clone #" not in dock_src
+    assert "f\"Clone {best['clone']}\"" in dock_src
+    assert 'print_section("OUTPUT")' in dock_src
+
+    relax_src = (root / "protocols" / "relax.py").read_text(encoding="utf-8")
+    assert 'print_section("CONSTRAINED RELAXATION SUMMARY")' in relax_src
+    assert 'print_section("OUTPUT")' in relax_src
+
+    mutate_src = (root / "protocols" / "mutate.py").read_text(encoding="utf-8")
+    assert 'widths[-1] = max(24, len("Sidechain"))' in mutate_src
+    assert 'rows.append(("Best"' not in mutate_src
+    assert 'print_section("OUTPUT")' in mutate_src

@@ -486,8 +486,9 @@ def print_dock_summary_report(
     ranked_entries: list[dict],
     *,
     top_n: int = 50,
+    winner_rows: list[tuple[str, str]] | None = None,
 ) -> None:
-    """Print ranked docking clone summary table."""
+    """Print ranked docking clone summary table and optional winner KV summary."""
     del interface_name
     if not ranked_entries:
         return
@@ -526,6 +527,8 @@ def print_dock_summary_report(
             alignments=(">", ">", ">", ">", ">", ">", ">", ">", ">"),
         )
     )
+    if winner_rows:
+        print_kv_block(winner_rows, leading_blank=True)
 
 
 def print_per_residue_energy_report(
@@ -818,6 +821,11 @@ def print_mutation_ensemble_report(
         "POSE MUTAGENESIS SUMMARY",
         ranked,
         has_interface=has_interface,
+    )
+    best = ranked[0]
+    print_kv_block(
+        [("Best", f"{best['tag']} (ΔΔG = {best['ddg']:+.2f} REU)")],
+        leading_blank=True,
     )
 
 

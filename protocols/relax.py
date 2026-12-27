@@ -270,28 +270,32 @@ def run_protocol(
 
     if verbose:
         history = prepared.relax_history
-        rows: list[tuple[str, str | None]] = []
+        summary_rows: list[tuple[str, str | None]] = []
         if len(history) >= 2:
             init_s = float(history[0]["total_score"])
             final_s = float(history[-1]["total_score"])
-            rows.append(
+            summary_rows.append(
                 ("Score", f"{init_s:.3f} -> {final_s:.3f} REU (Δ = {final_s - init_s:+.3f} REU)")
             )
             last_rmsd = history[-1].get("rmsd") or {}
             if last_rmsd:
-                rows.extend(format_rmsd_summary_lines(last_rmsd))
+                summary_rows.extend(format_rmsd_summary_lines(last_rmsd))
         elif len(history) == 1:
             init_s = float(history[0]["total_score"])
-            rows.append(("Score", f"{init_s:.3f} REU"))
+            summary_rows.append(("Score", f"{init_s:.3f} REU"))
+
+        if summary_rows:
+            print_section("CONSTRAINED RELAXATION SUMMARY")
+            print_kv_block(summary_rows)
 
         num_dumped_cycles = max(0, len(history) - 1) if len(history) >= 2 else total_cycles
-        rows.append(("Output", dumped_path))
+        output_rows: list[tuple[str, str | None]] = [("Output", dumped_path)]
         if dump_all_dir is not None and not score_only:
-            rows.append(("Dumped", f"{num_dumped_cycles} cycle poses -> {dump_all_dir}"))
-        rows.append(("Export", export_summary))
-        rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
-        print_section("CONSTRAINED RELAXATION SUMMARY")
-        print_kv_block(rows)
+            output_rows.append(("Dumped", f"{num_dumped_cycles} cycle poses -> {dump_all_dir}"))
+        output_rows.append(("Export", export_summary))
+        output_rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
+        print_section("OUTPUT")
+        print_kv_block(output_rows)
 
     return dumped_path
 
