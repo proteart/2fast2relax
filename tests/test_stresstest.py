@@ -198,6 +198,27 @@ def test_validate_physics_bounds() -> None:
             "interface_metrics": {"interface_energy": -20.0, "sc": 0.4, "dSASA": 1000.0},
         },
     )
+    assert (
+        st.validate_physics_bounds(
+            "mutate",
+            {
+                "global_summary": [
+                    {"variant": "A_S100A", "ddg": 1.5, "shell_ddg": 1.48},
+                    {"variant": "A_R120G", "ddg": 4.2, "shell_ddg": 3.75},
+                ]
+            },
+        )
+        == []
+    )
+    assert st.validate_physics_bounds(
+        "mutate",
+        {
+            "global_summary": [
+                {"variant": "A_S100A", "ddg": 1.5, "shell_ddg": 1.48},
+                {"variant": "A_R120G", "ddg": 4.2, "shell_ddg": 3.0},
+            ]
+        },
+    )
     assert st.validate_physics_bounds(
         "mutate",
         {
@@ -476,9 +497,10 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     assert "\n\n=== STRESS TEST SUMMARY ===\n" in captured.out
     assert "\n\n\n" not in captured.out
     assert "9/9 steps" in captured.out
-    assert captured.out.rstrip().endswith(
-        f"> Elapsed   : {captured.out.splitlines()[-1].split(' : ', 1)[1]}"
-    )
+    assert captured.out.endswith("\n\n")
+    assert not captured.out.endswith("\n\n\n")
+    last_line = captured.out.rstrip().splitlines()[-1]
+    assert last_line.startswith("> Elapsed   : ")
 
     # Quiet pass emits nothing on stdout or stderr
     monkeypatch.setattr(

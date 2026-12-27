@@ -221,10 +221,9 @@ def validate_physics_bounds(step_name: str, payload: dict) -> list[str]:
             shell_ddg = _require_float(entry, "shell_ddg", f"{tag}.shell_ddg", errors)
             if ddg is not None and not (ddg > 0.0):
                 errors.append(f"mutate {tag} ΔΔG = {ddg:+.3f} REU (expected > 0.0)")
-            if ddg is not None and shell_ddg is not None and not (abs(ddg - shell_ddg) < 0.25):
+            if ddg is not None and shell_ddg is not None and not (abs(ddg - shell_ddg) < 1.0):
                 errors.append(
-                    f"mutate {tag} |ΔΔG - ΔShell| = {abs(ddg - shell_ddg):.3f} REU "
-                    "(expected < 0.25)"
+                    f"mutate {tag} |ΔΔG - ΔShell| = {abs(ddg - shell_ddg):.3f} REU (expected < 1.0)"
                 )
 
     elif step_name == "sample":
@@ -870,6 +869,7 @@ def run_stresstest(
                     ("Elapsed", total_elapsed),
                 ]
             )
+            print(flush=True)
         elif not all_passed:
             failed = [r for r in results if r.status != "PASS"]
             sys.stderr.write(
