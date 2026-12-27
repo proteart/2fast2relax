@@ -234,7 +234,7 @@ def run_protocol(
                 ("Scorefunction", eff_sfxn),
                 (
                     "Schedule",
-                    [relax_label, f"  {num_cycles} cycles (scale = {r_scale})"],
+                    [relax_label, f"{num_cycles} cycles (scale = {r_scale})"],
                 ),
             ]
         )

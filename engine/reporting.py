@@ -114,9 +114,7 @@ def format_prep_summary_lines(
     pose_lines: list[str] = []
     if n_res is not None:
         pose_lines.append(f"{n_res} residues")
-        pose_lines.extend(f"  {c}" for c in chains)
-    else:
-        pose_lines.extend(str(c) for c in chains)
+    pose_lines.extend(str(c) for c in chains)
     pose_val = "\n".join(pose_lines)
 
     prep_parts: list[str] = []

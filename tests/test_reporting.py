@@ -160,9 +160,9 @@ def test_format_prep_summary_lines() -> None:
             "\n".join(
                 [
                     "200 residues",
-                    "  A (185 protein)",
-                    "  B (ATP)",
-                    "  C (14 HOH)",
+                    "A (185 protein)",
+                    "B (ATP)",
+                    "C (14 HOH)",
                 ]
             ),
         ),
@@ -182,7 +182,7 @@ def test_format_prep_summary_lines() -> None:
     prefixed = format_prep_summary_lines(ps, label_prefix="Wildtype")
     assert len(prefixed) == 1
     assert prefixed[0][0] == "Wildtype"
-    assert "200 residues\n  A (185 protein)" in prefixed[0][1]
+    assert "200 residues\nA (185 protein)" in prefixed[0][1]
     assert "kept 14 waters (86 pruned)" in prefixed[0][1]
 
     excl = format_prep_summary_lines(

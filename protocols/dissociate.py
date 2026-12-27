@@ -276,7 +276,7 @@ def define_protocol(
                     [
                         f"{num_clones} clones",
                         relax_label,
-                        f"  {num_cycles} cycles (scale = {relax_scale})",
+                        f"{num_cycles} cycles (scale = {relax_scale})",
                         f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
                     ],
                 ),

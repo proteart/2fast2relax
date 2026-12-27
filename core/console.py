@@ -64,10 +64,9 @@ def kv_block(
     """Format an aligned key-value block, omitting rows with None or empty values.
 
     Multi-line strings (containing ``"\\n"``) and sequences of strings render each
-    subsequent item on its own continuation line indented to align directly under
+    subsequent item on its own continuation line indented to align flush under
     the first character of the value (no ``>`` or ``:`` on continuation lines).
-    Empty or whitespace-only entries are omitted, while intentional leading
-    indentation (such as ``"  "`` on child lines) is preserved verbatim.
+    Empty or whitespace-only entries are omitted.
     """
     kept: list[tuple[str, list[str]]] = []
     for label, value in rows:

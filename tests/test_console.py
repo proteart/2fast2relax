@@ -139,22 +139,22 @@ def test_kv_block_multiline_continuation_alignment() -> None:
     )
     assert "EmptySeq" not in seq_block
 
-    two_level = kv_block(
+    flat_block = kv_block(
         [
-            ("Pose", "501 residues\n  A (336 protein)\n   \n  C (ATP)"),
-            ("Schedule", ["full relax", "  10 cycles (scale = 2)"]),
+            ("Pose", "501 residues\nA (336 protein)\n   \nC (ATP)"),
+            ("Schedule", ["full relax", "10 cycles (scale = 2)"]),
         ]
     )
-    assert two_level == "\n".join(
+    assert flat_block == "\n".join(
         [
             "> Pose     : 501 residues",
-            "               A (336 protein)",
-            "               C (ATP)",
+            "             A (336 protein)",
+            "             C (ATP)",
             "> Schedule : full relax",
-            "               10 cycles (scale = 2)",
+            "             10 cycles (scale = 2)",
         ]
     )
-    assert "\t" not in two_level
+    assert "\t" not in flat_block
 
 
 def test_warn_and_print_warn() -> None:

@@ -405,10 +405,10 @@ def define_protocol(
             schedule_lines = [
                 var_part,
                 mode_part,
-                f"  {num_cycles} cycles (scale = {relax_scale})",
+                f"{num_cycles} cycles (scale = {relax_scale})",
             ]
         else:
-            schedule_lines = [var_part, "fixed-neighbor", "  0 cycles"]
+            schedule_lines = [var_part, "fixed-neighbor", "0 cycles"]
         setup_rows: list[tuple[str, str | list[str] | None]] = [
             ("Input", os.path.basename(prepared.input_pdb_path)),
             *format_prep_summary_lines(prepared.prep_summary),
