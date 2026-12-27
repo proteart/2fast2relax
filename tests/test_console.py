@@ -97,6 +97,49 @@ def test_kv_block_alignment_and_filtering() -> None:
     assert buf2.getvalue() == "\n> Key : Value\n"
 
 
+def test_kv_block_multiline_continuation_alignment() -> None:
+    newline_block = kv_block(
+        [
+            ("Output", "/path/to/structure_relaxed.cif"),
+            ("Export", "/path/to/export.csv (11 rows)\n/path/to/export.json"),
+            ("Elapsed", "3m 7.21s"),
+        ]
+    )
+    assert newline_block == "\n".join(
+        [
+            "> Output  : /path/to/structure_relaxed.cif",
+            "> Export  : /path/to/export.csv (11 rows)",
+            "            /path/to/export.json",
+            "> Elapsed : 3m 7.21s",
+        ]
+    )
+    cont_line = newline_block.splitlines()[2]
+    assert cont_line.startswith(" " * (2 + len("Elapsed") + 3))
+    assert ">" not in cont_line
+    assert ":" not in cont_line
+
+    seq_block = kv_block(
+        [
+            ("Structure", "/work/1ATP_processed.cif"),
+            (
+                "Parameters",
+                ["/work/1ATP_processed_ATP.params", "", "/work/1ATP_processed_MG.params"],
+            ),
+            ("EmptySeq", ["", ""]),
+            ("Elapsed", "4.20 s"),
+        ]
+    )
+    assert seq_block == "\n".join(
+        [
+            "> Structure  : /work/1ATP_processed.cif",
+            "> Parameters : /work/1ATP_processed_ATP.params",
+            "               /work/1ATP_processed_MG.params",
+            "> Elapsed    : 4.20 s",
+        ]
+    )
+    assert "EmptySeq" not in seq_block
+
+
 def test_warn_and_print_warn() -> None:
     assert warn("something happened") == "> [WARN] : something happened"
     assert warn("padded", label_width=8) == "> [WARN]   : padded"

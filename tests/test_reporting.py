@@ -168,7 +168,7 @@ def test_export_summary_and_batch_exporter(
     assert format_export_summary(None, 0, "b.json") == "b.json"
     assert format_export_summary("a.csv", 1, None) == "a.csv (1 row)"
     assert format_export_summary("a.csv", 2, None) == "a.csv (2 rows)"
-    assert format_export_summary("a.csv", 3, "b.json") == "a.csv (3 rows) \u00b7\u00b7\u00b7 b.json"
+    assert format_export_summary("a.csv", 3, "b.json") == "a.csv (3 rows)\nb.json"
 
     csv_single = tmp_path / "single.csv"
     json_single = tmp_path / "single.json"
@@ -178,7 +178,7 @@ def test_export_summary_and_batch_exporter(
         output_csv=str(csv_single),
         output_json=str(json_single),
     )
-    assert summary == f"{csv_single} (1 row) \u00b7\u00b7\u00b7 {json_single}"
+    assert summary == f"{csv_single} (1 row)\n{json_single}"
     assert capsys.readouterr().out == ""
     assert csv_single.is_file() and json_single.is_file()
 
@@ -186,7 +186,7 @@ def test_export_summary_and_batch_exporter(
     json_direct = tmp_path / "direct.json"
     single_exp = BatchExporter(str(csv_direct), str(json_direct), is_batch=False, verbose=True)
     direct_summary = single_exp.add([{"x": 1}], {"x": 1})
-    assert direct_summary == f"{csv_direct} (1 row) \u00b7\u00b7\u00b7 {json_direct}"
+    assert direct_summary == f"{csv_direct} (1 row)\n{json_direct}"
     assert single_exp.finalize() is None
     assert csv_direct.is_file() and json_direct.is_file()
     assert capsys.readouterr().out == ""

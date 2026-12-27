@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from core.cli import windows_to_wsl_path
-from core.console import join_parts
 from engine.primitives import _residue_display_label
 
 if TYPE_CHECKING:
@@ -31,13 +30,14 @@ def format_export_summary(
     n_rows: int,
     json_path: str | None,
 ) -> str | None:
-    """Format written CSV/JSON export paths into a compact one-line summary, or None."""
-    csv_part = None
+    """Format written CSV/JSON export paths (one path per line), or None."""
+    parts: list[str] = []
     if csv_path is not None:
         row_word = "row" if n_rows == 1 else "rows"
-        csv_part = f"{csv_path} ({n_rows} {row_word})"
-    summary = join_parts(csv_part, json_path)
-    return summary or None
+        parts.append(f"{csv_path} ({n_rows} {row_word})")
+    if json_path is not None:
+        parts.append(json_path)
+    return "\n".join(parts) if parts else None
 
 
 class BatchExporter:

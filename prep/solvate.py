@@ -1001,7 +1001,7 @@ def solvate_fixed_pose(
         print_kv_block(
             [
                 ("Structure", output_pdb),
-                ("Parameters", join_parts(*emitted_params) if emitted_params else None),
+                ("Parameters", emitted_params or None),
                 ("Elapsed", total_elapsed),
             ]
         )

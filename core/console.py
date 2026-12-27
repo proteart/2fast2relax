@@ -57,20 +57,47 @@ def print_protocol_banner(
 
 
 def kv_block(
-    rows: Sequence[tuple[str, str | None]],
+    rows: Sequence[tuple[str, str | Sequence[str] | None]],
     *,
     min_label_width: int = 0,
 ) -> str:
-    """Format an aligned key-value block, omitting rows with None or empty values."""
-    kept = [(label, value) for label, value in rows if value is not None and value != ""]
+    """Format an aligned key-value block, omitting rows with None or empty values.
+
+    Multi-line strings (containing ``"\\n"``) and sequences of strings render each
+    subsequent item on its own continuation line indented to align directly under
+    the first character of the value (no ``>`` or ``:`` on continuation lines).
+    """
+    kept: list[tuple[str, list[str]]] = []
+    for label, value in rows:
+        if value is None:
+            continue
+        if isinstance(value, str):
+            lines = [part for part in value.split("\n") if part != ""]
+        else:
+            lines = [
+                part
+                for item in value
+                if item is not None
+                for part in item.split("\n")
+                if part != ""
+            ]
+        if lines:
+            kept.append((label, lines))
     if not kept:
         return ""
+    prefix = "> "
     width = max(min_label_width, *(len(label) for label, _ in kept))
-    return "\n".join(f"> {label:<{width}} : {value}" for label, value in kept)
+    indent = " " * (len(prefix) + width + 3)
+    out_lines: list[str] = []
+    for label, lines in kept:
+        out_lines.append(f"{prefix}{label:<{width}} : {lines[0]}")
+        for cont in lines[1:]:
+            out_lines.append(f"{indent}{cont}")
+    return "\n".join(out_lines)
 
 
 def print_kv_block(
-    rows: Sequence[tuple[str, str | None]],
+    rows: Sequence[tuple[str, str | Sequence[str] | None]],
     *,
     min_label_width: int = 0,
     leading_blank: bool = False,
