@@ -290,7 +290,7 @@ def test_streaming_step_merges_banner_and_preserves_raw_log(
 ) -> None:
     log_ok = tmp_path / "02_process.log"
     script_ok = (
-        "print('\\n\\n=== 2FAST2RELAX : PROCESS ===\\n\\n> Input : 1ATP.cif.gz', flush=True)"
+        "print('\\n\\n=== 2FAST2RELAX : PROCESS ===\\n\\n> Input : 1ATP.cif.gz\\n\\n', flush=True)"
     )
     rc_ok, raw_ok = st._run_streaming_step(
         [sys.executable, "-c", script_ok],
@@ -301,6 +301,7 @@ def test_streaming_step_merges_banner_and_preserves_raw_log(
     )
     assert rc_ok == 0
     assert log_ok.read_text(encoding="utf-8") == raw_ok
+    assert raw_ok.endswith("\n\n\n")
     assert capsys.readouterr().out == (
         "\n=== [2/9] 2FAST2RELAX : PROCESS ===\n\n> Input : 1ATP.cif.gz\n"
     )

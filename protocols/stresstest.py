@@ -305,6 +305,8 @@ def _run_streaming_step(
     log_path.parent.mkdir(parents=True, exist_ok=True)
     chunks: list[str] = []
     emitted_header = False
+    pending_blanks: list[str] = []
+    last_ended_newline = True
     with open(log_path, "w", encoding="utf-8") as log_f:
         proc = subprocess.Popen(
             cmd,
@@ -329,22 +331,34 @@ def _run_streaming_step(
                     sys.stdout.write(
                         f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {match.group(1)} ===\n"
                     )
+                    last_ended_newline = True
                 else:
                     label = banner_name or "STEP"
                     sys.stdout.write(
                         f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n\n"
                     )
                     sys.stdout.write(line)
+                    last_ended_newline = line.endswith("\n")
                 sys.stdout.flush()
                 emitted_header = True
+            elif not line.strip():
+                pending_blanks.append(line)
             else:
+                if pending_blanks:
+                    sys.stdout.write("".join(pending_blanks))
+                    pending_blanks.clear()
                 sys.stdout.write(line)
                 sys.stdout.flush()
+                last_ended_newline = line.endswith("\n")
         rc = proc.wait()
-    if not quiet and not emitted_header:
-        label = banner_name or "STEP"
-        sys.stdout.write(f"\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
-        sys.stdout.flush()
+    if not quiet:
+        if not emitted_header:
+            label = banner_name or "STEP"
+            sys.stdout.write(f"\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
+            sys.stdout.flush()
+        elif not last_ended_newline:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
     return rc, "".join(chunks)
 
 
