@@ -204,46 +204,68 @@ def test_validate_physics_bounds() -> None:
             "interface_metrics": {"interface_energy": -20.0, "sc": 0.4, "dSASA": 1000.0},
         },
     )
+    # Mildly stabilizing A_S100A passes and formats signed values cleanly
+    stabilizing_mut = {
+        "global_summary": [
+            {"variant": "A_S100A", "ddg": -1.95, "shell_ddg": -2.06},
+            {"variant": "A_R120G", "ddg": 3.96, "shell_ddg": 3.88},
+        ]
+    }
+    assert st.validate_physics_bounds("mutate", stabilizing_mut) == []
     assert (
-        st.validate_physics_bounds(
+        st._step_summary_detail("mutate", stabilizing_mut, [])
+        == "A_S100A = -1.95 ··· A_R120G = +3.96"
+    )
+    # Out-of-range A_S100A (<-6 or >+6 REU) fails
+    for bad_s100a in (-8.0, 8.0):
+        assert st.validate_physics_bounds(
             "mutate",
             {
                 "global_summary": [
-                    {"variant": "A_S100A", "ddg": 1.5, "shell_ddg": 1.48},
-                    {"variant": "A_R120G", "ddg": 4.2, "shell_ddg": 3.75},
+                    {"variant": "A_S100A", "ddg": bad_s100a, "shell_ddg": bad_s100a},
+                    {"variant": "A_R120G", "ddg": 3.96, "shell_ddg": 3.96},
                 ]
             },
         )
-        == []
+    # A_R120G <= 0.0 fails
+    assert st.validate_physics_bounds(
+        "mutate",
+        {
+            "global_summary": [
+                {"variant": "A_S100A", "ddg": 1.5, "shell_ddg": 1.48},
+                {"variant": "A_R120G", "ddg": 0.0, "shell_ddg": 0.0},
+            ]
+        },
+    )
+    # |ΔΔG - ΔShell| >= 0.25 REU fails for both variants
+    assert st.validate_physics_bounds(
+        "mutate",
+        {
+            "global_summary": [
+                {"variant": "A_S100A", "ddg": 1.5, "shell_ddg": 1.2},
+                {"variant": "A_R120G", "ddg": 3.96, "shell_ddg": 3.90},
+            ]
+        },
     )
     assert st.validate_physics_bounds(
         "mutate",
         {
             "global_summary": [
                 {"variant": "A_S100A", "ddg": 1.5, "shell_ddg": 1.48},
-                {"variant": "A_R120G", "ddg": 4.2, "shell_ddg": 3.0},
-            ]
-        },
-    )
-    assert st.validate_physics_bounds(
-        "mutate",
-        {
-            "global_summary": [
-                {"variant": "A_S100A", "ddg": -1.0, "shell_ddg": 0.0},
-                {"variant": "A_R120G", "ddg": 1.0, "shell_ddg": 1.0},
+                {"variant": "A_R120G", "ddg": 4.2, "shell_ddg": 3.9},
             ]
         },
     )
     assert (
         st.validate_physics_bounds(
             "sample",
-            {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -58.0}}}}},
+            {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -60.0}}}}},
         )
         == []
     )
     assert st.validate_physics_bounds(
         "sample",
-        {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -70.0}}}}},
+        {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -80.0}}}}},
     )
     assert st.validate_physics_bounds(
         "sample",

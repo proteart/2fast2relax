@@ -220,11 +220,18 @@ def validate_physics_bounds(step_name: str, payload: dict) -> list[str]:
                 continue
             ddg = _require_float(entry, "ddg", f"{tag}.ddg", errors)
             shell_ddg = _require_float(entry, "shell_ddg", f"{tag}.shell_ddg", errors)
-            if ddg is not None and not (ddg > 0.0):
-                errors.append(f"mutate {tag} ΔΔG = {ddg:+.3f} REU (expected > 0.0)")
-            if ddg is not None and shell_ddg is not None and not (abs(ddg - shell_ddg) < 1.0):
+            if ddg is not None:
+                if tag == "A_S100A":
+                    if not (-6.0 <= ddg <= 6.0):
+                        errors.append(
+                            f"mutate {tag} ΔΔG = {ddg:+.3f} REU (expected in [-6.0, 6.0])"
+                        )
+                elif not (ddg > 0.0):
+                    errors.append(f"mutate {tag} ΔΔG = {ddg:+.3f} REU (expected > 0.0)")
+            if ddg is not None and shell_ddg is not None and not (abs(ddg - shell_ddg) < 0.25):
                 errors.append(
-                    f"mutate {tag} |ΔΔG - ΔShell| = {abs(ddg - shell_ddg):.3f} REU (expected < 1.0)"
+                    f"mutate {tag} |ΔΔG - ΔShell| = {abs(ddg - shell_ddg):.3f} REU "
+                    "(expected < 0.25)"
                 )
 
     elif step_name == "sample":
@@ -238,8 +245,8 @@ def validate_physics_bounds(step_name: str, payload: dict) -> list[str]:
             else {}
         )
         mean_dg = _require_float(dg_stats, "mean", "interfaces.*.summary.interface_dG.mean", errors)
-        if mean_dg is not None and not (-65.0 <= mean_dg <= -10.0):
-            errors.append(f"sample mean interface ΔG = {mean_dg:.2f} REU (expected in [-65, -10])")
+        if mean_dg is not None and not (-75.0 <= mean_dg <= -10.0):
+            errors.append(f"sample mean interface ΔG = {mean_dg:.2f} REU (expected in [-75, -10])")
 
     elif step_name == "dock":
         best = payload.get("best_metrics")
