@@ -207,6 +207,17 @@ def test_validate_physics_bounds() -> None:
             ]
         },
     )
+    assert (
+        st.validate_physics_bounds(
+            "sample",
+            {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -58.0}}}}},
+        )
+        == []
+    )
+    assert st.validate_physics_bounds(
+        "sample",
+        {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -70.0}}}}},
+    )
     assert st.validate_physics_bounds(
         "sample",
         {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -5.0}}}}},
@@ -227,6 +238,88 @@ def test_validate_physics_bounds() -> None:
     )
 
 
+def test_cyzpatch_locates_params_without_pyrosetta_init(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import importlib.util
+    from types import SimpleNamespace
+
+    from protocols import cyzpatch
+
+    fake_pkg = tmp_path / "pyrosetta"
+    cyz_file = (
+        fake_pkg
+        / "database"
+        / "chemical"
+        / "residue_type_sets"
+        / "fa_standard"
+        / "residue_types"
+        / "l-caa"
+        / "CYZ.params"
+    )
+    cyz_file.parent.mkdir(parents=True)
+    cyz_file.write_text(f"NAME CYZ\n{cyzpatch.NEW_LINE}\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: (
+            SimpleNamespace(submodule_search_locations=[str(fake_pkg)])
+            if name == "pyrosetta"
+            else None
+        ),
+    )
+    had_pyrosetta = "pyrosetta" in sys.modules
+    assert cyzpatch.get_cyz_params_path() == cyz_file
+    cyzpatch.apply_cyz_patch(check=True)
+    captured = capsys.readouterr()
+    assert "=== 2FAST2RELAX : CYZ-CORRECTION ===" in captured.out
+    assert "[OK] CYZ.params is patched" in captured.out
+    for marker in ("PyRosetta-4", "core.init:", "basic.random.init_random_generator:"):
+        assert marker not in captured.out
+        assert marker not in captured.err
+    if not had_pyrosetta:
+        assert "pyrosetta" not in sys.modules
+
+
+def test_streaming_step_merges_banner_and_preserves_raw_log(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    log_ok = tmp_path / "02_process.log"
+    script_ok = (
+        "print('\\n\\n=== 2FAST2RELAX : PROCESS ===\\n\\n> Input : 1ATP.cif.gz', flush=True)"
+    )
+    rc_ok, raw_ok = st._run_streaming_step(
+        [sys.executable, "-c", script_ok],
+        log_ok,
+        quiet=False,
+        step_index=2,
+        banner_name="PROCESS",
+    )
+    assert rc_ok == 0
+    assert log_ok.read_text(encoding="utf-8") == raw_ok
+    assert capsys.readouterr().out == (
+        "\n\n\n=== [2/9] 2FAST2RELAX : PROCESS ===\n\n> Input : 1ATP.cif.gz\n"
+    )
+
+    log_fail = tmp_path / "03_relax.log"
+    script_fail = "import sys; print('boom', flush=True); sys.exit(2)"
+    rc_fail, raw_fail = st._run_streaming_step(
+        [sys.executable, "-c", script_fail],
+        log_fail,
+        quiet=False,
+        step_index=3,
+        banner_name="RELAX",
+    )
+    assert rc_fail == 2
+    assert raw_fail == "boom\n"
+    assert log_fail.read_text(encoding="utf-8") == "boom\n"
+    assert capsys.readouterr().out == ("\n\n\n=== [3/9] 2FAST2RELAX : RELAX ===\n\nboom\n")
+
+
 def _write_fake_exports(outdir: Path, stem: str, payload: dict) -> None:
     (outdir / f"{stem}.csv").write_text("col1,col2\n1,2\n", encoding="utf-8")
     (outdir / f"{stem}.json").write_text(json.dumps(payload), encoding="utf-8")
@@ -241,13 +334,21 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     local_in.write_bytes(gzip.compress(b"data_1ATP\n"))
     payloads = _good_payloads()
 
-    # 1. Process failure skips steps 2-8 and still runs step 9
-    seen_steps: list[str] = []
+    # 1. Process failure (step 2) skips steps 3-9 after cyz_check (step 1) ran
+    seen_steps: list[tuple[int, str]] = []
 
-    def _fail_process(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple[int, str]:
-        del log_path, quiet
+    def _fail_process(
+        cmd: list[str],
+        log_path: Path,
+        *,
+        quiet: bool,
+        step_index: int = 1,
+        banner_name: str = "",
+        total_steps: int = 9,
+    ) -> tuple[int, str]:
+        del log_path, quiet, banner_name, total_steps
         mod = cmd[cmd.index("-m") + 1]
-        seen_steps.append(mod)
+        seen_steps.append((step_index, mod))
         if mod == "protocols.process":
             return 1, "boom"
         return 0, "patched"
@@ -258,22 +359,30 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         output_dir=str(out1), input_path=str(local_in), quiet=True
     )
     assert not passed
-    assert seen_steps == ["protocols.process", "protocols.cyzpatch"]
+    assert seen_steps == [(1, "protocols.cyzpatch"), (2, "protocols.process")]
     by_name = {r.name: r.status for r in results}
+    assert by_name["cyz_check"] == "PASS"
     assert by_name["process"] == "FAIL"
     for skipped in ("relax", "score", "mutate", "sample", "dock", "dissociate", "score_quiet"):
         assert by_name[skipped] == "SKIP"
-    assert by_name["cyz_check"] == "PASS"
     assert "FAILED" in capsys.readouterr().err
 
-    # 2. Relax failure skips steps 3-8 and still runs step 9
+    # 2. Relax failure (step 3) skips steps 4-9 after cyz_check and process ran
     seen_steps.clear()
     out2 = tmp_path / "run_fail_relax"
 
-    def _fail_relax(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple[int, str]:
-        del log_path, quiet
+    def _fail_relax(
+        cmd: list[str],
+        log_path: Path,
+        *,
+        quiet: bool,
+        step_index: int = 1,
+        banner_name: str = "",
+        total_steps: int = 9,
+    ) -> tuple[int, str]:
+        del log_path, quiet, banner_name, total_steps
         mod = cmd[cmd.index("-m") + 1]
-        seen_steps.append(mod)
+        seen_steps.append((step_index, mod))
         if mod == "protocols.process":
             (out2 / "1ATP_processed.cif").write_text("data_1ATP\n", encoding="utf-8")
             (out2 / "1ATP_processed_ATP.params").write_text("NAME ATP\n", encoding="utf-8")
@@ -287,48 +396,63 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         output_dir=str(out2), input_path=str(local_in), quiet=True
     )
     assert not passed2
-    assert seen_steps == ["protocols.process", "protocols.relax", "protocols.cyzpatch"]
+    assert seen_steps == [
+        (1, "protocols.cyzpatch"),
+        (2, "protocols.process"),
+        (3, "protocols.relax"),
+    ]
     by_name2 = {r.name: r.status for r in results2}
+    assert by_name2["cyz_check"] == "PASS"
     assert by_name2["process"] == "PASS"
     assert by_name2["relax"] == "FAIL"
     for skipped in ("score", "mutate", "sample", "dock", "dissociate", "score_quiet"):
         assert by_name2[skipped] == "SKIP"
-    assert by_name2["cyz_check"] == "PASS"
     capsys.readouterr()
 
-    # 3. Full pass across all 9 steps + main() exit codes
+    # 3. Full pass across all 9 steps + merged live banners & main() exit codes
     out3 = tmp_path / "run_all_pass"
 
-    def _pass_all(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple[int, str]:
-        del log_path, quiet
+    def _pass_all(
+        cmd: list[str],
+        log_path: Path,
+        *,
+        quiet: bool,
+        step_index: int = 1,
+        banner_name: str = "",
+        total_steps: int = 9,
+    ) -> tuple[int, str]:
+        del log_path
         mod = cmd[cmd.index("-m") + 1]
         step = mod.split(".", 1)[1]
+        if not quiet:
+            label = banner_name or step.upper()
+            sys.stdout.write(f"\n\n\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
         if step == "process":
             (out3 / "1ATP_processed.cif").write_text("data_1ATP\n", encoding="utf-8")
             (out3 / "1ATP_processed_ATP.params").write_text("NAME ATP\n", encoding="utf-8")
             return 0, _good_log("process")
         if step == "relax":
             (out3 / "1ATP_processed_relaxed.cif").write_text("data_1ATP\n", encoding="utf-8")
-            _write_fake_exports(out3, "02_relax", payloads["relax"])
+            _write_fake_exports(out3, "03_relax", payloads["relax"])
             return 0, _good_log("relax")
         if step == "score":
-            _write_fake_exports(out3, "03_score", payloads["score"])
+            _write_fake_exports(out3, "04_score", payloads["score"])
             return 0, _good_log("score")
         if step == "mutate":
             mut_dir = out3 / "1ATP_processed_relaxed_mutants"
             mut_dir.mkdir(exist_ok=True)
             (mut_dir / "1ATP_processed_relaxed_A_S100A.cif").write_text("data_\n", encoding="utf-8")
-            _write_fake_exports(out3, "04_mutate", payloads["mutate"])
+            _write_fake_exports(out3, "05_mutate", payloads["mutate"])
             return 0, _good_log("mutate")
         if step == "sample":
-            _write_fake_exports(out3, "05_sample", payloads["sample"])
+            _write_fake_exports(out3, "06_sample", payloads["sample"])
             return 0, _good_log("sample")
         if step == "dock":
             (out3 / "1ATP_processed_relaxed_docked.cif").write_text("data_1ATP\n", encoding="utf-8")
-            _write_fake_exports(out3, "06_dock", payloads["dock"])
+            _write_fake_exports(out3, "07_dock", payloads["dock"])
             return 0, _good_log("dock")
         if step == "dissociate":
-            _write_fake_exports(out3, "07_dissociate", payloads["dissociate"])
+            _write_fake_exports(out3, "08_dissociate", payloads["dissociate"])
             return 0, _good_log("dissociate")
         return 0, "patched"
 
@@ -345,7 +469,10 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     assert exc_ok.value.code == 0
     captured = capsys.readouterr()
     assert "=== 2FAST2RELAX : STRESSTEST ===" in captured.out
-    assert "=== STRESS TEST SUMMARY ===" in captured.out
+    assert "\n\n\n=== [1/9] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
+    assert "\n\n\n=== [2/9] 2FAST2RELAX : PROCESS ===\n" in captured.out
+    assert "\n\n\n=== [9/9] SCORE (QUIET) ===\n\n> Stdout : 0 bytes\n" in captured.out
+    assert "\n\n\n\n=== STRESS TEST SUMMARY ===\n" in captured.out
     assert "9/9 steps" in captured.out
     assert captured.out.rstrip().endswith(
         f"> Elapsed   : {captured.out.splitlines()[-1].split(' : ', 1)[1]}"

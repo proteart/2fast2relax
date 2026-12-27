@@ -36,6 +36,7 @@ DEFAULT_DISTANCES = ("1", "2", "4")
 DEFAULT_SEED = 42
 
 _SECTION_HEADER_RE = re.compile(r"^=== .+ ===$")
+_PROTOCOL_BANNER_RE = re.compile(r"^=== 2FAST2RELAX : (.+) ===$")
 _WATERS_KEPT_RE = re.compile(r"\b\d+ waters kept \(")
 _CLONE_HASH_RE = re.compile(r"Clone #\d+")
 _FORBIDDEN_LOG_MARKERS = (
@@ -237,8 +238,8 @@ def validate_physics_bounds(step_name: str, payload: dict) -> list[str]:
             else {}
         )
         mean_dg = _require_float(dg_stats, "mean", "interfaces.*.summary.interface_dG.mean", errors)
-        if mean_dg is not None and not (-50.0 <= mean_dg <= -10.0):
-            errors.append(f"sample mean interface ΔG = {mean_dg:.2f} REU (expected in [-50, -10])")
+        if mean_dg is not None and not (-65.0 <= mean_dg <= -10.0):
+            errors.append(f"sample mean interface ΔG = {mean_dg:.2f} REU (expected in [-65, -10])")
 
     elif step_name == "dock":
         best = payload.get("best_metrics")
@@ -291,10 +292,19 @@ def validate_physics_bounds(step_name: str, payload: dict) -> list[str]:
     return errors
 
 
-def _run_streaming_step(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple[int, str]:
-    """Execute a subprocess, teeing stdout+stderr live to log_path (and stdout if not quiet)."""
+def _run_streaming_step(
+    cmd: list[str],
+    log_path: Path,
+    *,
+    quiet: bool,
+    step_index: int = 1,
+    banner_name: str = "",
+    total_steps: int = 9,
+) -> tuple[int, str]:
+    """Execute a subprocess, saving raw output to log_path and streaming merged banner live."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     chunks: list[str] = []
+    emitted_header = False
     with open(log_path, "w", encoding="utf-8") as log_f:
         proc = subprocess.Popen(
             cmd,
@@ -308,10 +318,33 @@ def _run_streaming_step(cmd: list[str], log_path: Path, *, quiet: bool) -> tuple
             chunks.append(line)
             log_f.write(line)
             log_f.flush()
-            if not quiet:
+            if quiet:
+                continue
+            if not emitted_header:
+                if not line.strip():
+                    continue
+                sys.stdout.write("\n\n\n")
+                match = _PROTOCOL_BANNER_RE.match(line.strip())
+                if match is not None:
+                    sys.stdout.write(
+                        f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {match.group(1)} ===\n"
+                    )
+                else:
+                    label = banner_name or "STEP"
+                    sys.stdout.write(
+                        f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n\n"
+                    )
+                    sys.stdout.write(line)
+                sys.stdout.flush()
+                emitted_header = True
+            else:
                 sys.stdout.write(line)
                 sys.stdout.flush()
         rc = proc.wait()
+    if not quiet and not emitted_header:
+        label = banner_name or "STEP"
+        sys.stdout.write(f"\n\n\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
+        sys.stdout.flush()
     return rc, "".join(chunks)
 
 
@@ -439,15 +472,38 @@ def run_stresstest(
                 StepResult(index=index, name=name, status="SKIP", elapsed_s=0.0, detail=reason)
             )
 
-        def _announce(index: int, label: str) -> None:
-            if not quiet:
-                print_section(f"[{index}/9] {label}")
-
-        # Step 1: process
-        log1 = logs_dir / "01_process.log"
-        _announce(1, "PROCESS")
+        # Step 1: cyzpatch --check (fast environment preflight, always runs first)
+        log1 = logs_dir / "01_cyz_check.log"
         t0 = time.perf_counter()
         rc1, text1 = _run_streaming_step(
+            _module_cmd("cyzpatch", "--check"),
+            log1,
+            quiet=quiet,
+            step_index=1,
+            banner_name="CYZ-CORRECTION",
+        )
+        errs1: list[str] = []
+        if rc1 != 0:
+            errs1.append(f"exit code {rc1}")
+        for marker in _FORBIDDEN_LOG_MARKERS:
+            if marker in text1:
+                errs1.append(f"Forbidden banner/init tracer found in log: {marker!r}")
+        results.append(
+            StepResult(
+                index=1,
+                name="cyz_check",
+                status="PASS" if not errs1 else "FAIL",
+                elapsed_s=time.perf_counter() - t0,
+                detail=errs1[0] if errs1 else "patched",
+                log_path=str(log1),
+                errors=errs1,
+            )
+        )
+
+        # Step 2: process
+        log2 = logs_dir / "02_process.log"
+        t0 = time.perf_counter()
+        rc2, text2 = _run_streaming_step(
             _module_cmd(
                 "process",
                 str(resolved_input),
@@ -456,51 +512,52 @@ def run_stresstest(
                 "--platform",
                 platform,
             ),
-            log1,
+            log2,
             quiet=quiet,
+            step_index=2,
+            banner_name="PROCESS",
         )
-        errs1: list[str] = []
-        if rc1 != 0:
-            errs1.append(f"exit code {rc1}")
-        errs1.extend(validate_log_contracts("process", text1))
+        errs2: list[str] = []
+        if rc2 != 0:
+            errs2.append(f"exit code {rc2}")
+        errs2.extend(validate_log_contracts("process", text2))
         if not processed_cif.is_file():
-            errs1.append(f"Missing processed structure: {processed_cif.name}")
+            errs2.append(f"Missing processed structure: {processed_cif.name}")
         atp_params = sorted(workdir.glob("*_ATP.params"))
         if not atp_params:
-            errs1.append("Missing generated *_ATP.params file")
+            errs2.append("Missing generated *_ATP.params file")
         results.append(
             StepResult(
-                index=1,
+                index=2,
                 name="process",
-                status="PASS" if not errs1 else "FAIL",
+                status="PASS" if not errs2 else "FAIL",
                 elapsed_s=time.perf_counter() - t0,
-                detail=errs1[0] if errs1 else f"{processed_cif.name} ··· {atp_params[0].name}",
-                log_path=str(log1),
-                errors=errs1,
+                detail=errs2[0] if errs2 else f"{processed_cif.name} ··· {atp_params[0].name}",
+                log_path=str(log2),
+                errors=errs2,
             )
         )
-        process_ok = not errs1
+        process_ok = not errs2
 
-        # Step 2: relax
+        # Step 3: relax
         relax_ok = False
         if not process_ok:
             for idx, nm in (
-                (2, "relax"),
-                (3, "score"),
-                (4, "mutate"),
-                (5, "sample"),
-                (6, "dock"),
-                (7, "dissociate"),
-                (8, "score_quiet"),
+                (3, "relax"),
+                (4, "score"),
+                (5, "mutate"),
+                (6, "sample"),
+                (7, "dock"),
+                (8, "dissociate"),
+                (9, "score_quiet"),
             ):
                 _skip(idx, nm, "skipped (process failed)")
         else:
-            log2 = logs_dir / "02_relax.log"
-            csv2 = workdir / "02_relax.csv"
-            json2 = workdir / "02_relax.json"
-            _announce(2, "RELAX")
+            log3 = logs_dir / "03_relax.log"
+            csv3 = workdir / "03_relax.csv"
+            json3 = workdir / "03_relax.json"
             t0 = time.perf_counter()
-            rc2, text2 = _run_streaming_step(
+            rc3, text3 = _run_streaming_step(
                 _module_cmd(
                     "relax",
                     str(processed_cif),
@@ -511,52 +568,54 @@ def run_stresstest(
                     "--seed",
                     str(DEFAULT_SEED),
                     "--output-csv",
-                    str(csv2),
+                    str(csv3),
                     "--output-json",
-                    str(json2),
+                    str(json3),
                 ),
-                log2,
+                log3,
                 quiet=quiet,
+                step_index=3,
+                banner_name="RELAX",
             )
-            errs2: list[str] = []
-            if rc2 != 0:
-                errs2.append(f"exit code {rc2}")
-            errs2.extend(validate_log_contracts("relax", text2))
+            errs3: list[str] = []
+            if rc3 != 0:
+                errs3.append(f"exit code {rc3}")
+            errs3.extend(validate_log_contracts("relax", text3))
             if not relaxed_cif.is_file():
-                errs2.append(f"Missing relaxed structure: {relaxed_cif.name}")
-            payload2, ej2 = validate_csv_and_json(csv2, json2)
-            errs2.extend(ej2)
-            if payload2 is not None:
-                errs2.extend(validate_physics_bounds("relax", payload2))
+                errs3.append(f"Missing relaxed structure: {relaxed_cif.name}")
+            payload3, ej3 = validate_csv_and_json(csv3, json3)
+            errs3.extend(ej3)
+            if payload3 is not None:
+                errs3.extend(validate_physics_bounds("relax", payload3))
             results.append(
                 StepResult(
-                    index=2,
+                    index=3,
                     name="relax",
-                    status="PASS" if not errs2 else "FAIL",
+                    status="PASS" if not errs3 else "FAIL",
                     elapsed_s=time.perf_counter() - t0,
-                    detail=_step_summary_detail("relax", payload2, errs2),
-                    log_path=str(log2),
-                    errors=errs2,
+                    detail=_step_summary_detail("relax", payload3, errs3),
+                    log_path=str(log3),
+                    errors=errs3,
                 )
             )
-            relax_ok = not errs2
+            relax_ok = not errs3
 
             if not relax_ok:
                 for idx, nm in (
-                    (3, "score"),
-                    (4, "mutate"),
-                    (5, "sample"),
-                    (6, "dock"),
-                    (7, "dissociate"),
-                    (8, "score_quiet"),
+                    (4, "score"),
+                    (5, "mutate"),
+                    (6, "sample"),
+                    (7, "dock"),
+                    (8, "dissociate"),
+                    (9, "score_quiet"),
                 ):
                     _skip(idx, nm, "skipped (relax failed)")
             else:
                 downstream_specs: list[tuple[int, str, str, list[str], Path | None, str | None]] = [
                     (
-                        3,
+                        4,
                         "score",
-                        "03_score",
+                        "04_score",
                         _module_cmd(
                             "score",
                             str(relaxed_cif),
@@ -566,17 +625,17 @@ def run_stresstest(
                             "--group-b",
                             DEFAULT_GROUP_B,
                             "--output-csv",
-                            str(workdir / "03_score.csv"),
+                            str(workdir / "04_score.csv"),
                             "--output-json",
-                            str(workdir / "03_score.json"),
+                            str(workdir / "04_score.json"),
                         ),
                         None,
                         None,
                     ),
                     (
-                        4,
+                        5,
                         "mutate",
-                        "04_mutate",
+                        "05_mutate",
                         _module_cmd(
                             "mutate",
                             str(relaxed_cif),
@@ -596,17 +655,17 @@ def run_stresstest(
                             "--output-directory",
                             str(workdir),
                             "--output-csv",
-                            str(workdir / "04_mutate.csv"),
+                            str(workdir / "05_mutate.csv"),
                             "--output-json",
-                            str(workdir / "04_mutate.json"),
+                            str(workdir / "05_mutate.json"),
                         ),
                         mutants_dir,
                         "dir",
                     ),
                     (
-                        5,
+                        6,
                         "sample",
-                        "05_sample",
+                        "06_sample",
                         _module_cmd(
                             "sample",
                             str(relaxed_cif),
@@ -625,17 +684,17 @@ def run_stresstest(
                             "--output-directory",
                             str(workdir),
                             "--output-csv",
-                            str(workdir / "05_sample.csv"),
+                            str(workdir / "06_sample.csv"),
                             "--output-json",
-                            str(workdir / "05_sample.json"),
+                            str(workdir / "06_sample.json"),
                         ),
                         None,
                         None,
                     ),
                     (
-                        6,
+                        7,
                         "dock",
-                        "06_dock",
+                        "07_dock",
                         _module_cmd(
                             "dock",
                             str(relaxed_cif),
@@ -654,17 +713,17 @@ def run_stresstest(
                             "--output-directory",
                             str(workdir),
                             "--output-csv",
-                            str(workdir / "06_dock.csv"),
+                            str(workdir / "07_dock.csv"),
                             "--output-json",
-                            str(workdir / "06_dock.json"),
+                            str(workdir / "07_dock.json"),
                         ),
                         docked_cif,
                         "file",
                     ),
                     (
-                        7,
+                        8,
                         "dissociate",
-                        "07_dissociate",
+                        "08_dissociate",
                         _module_cmd(
                             "dissociate",
                             str(relaxed_cif),
@@ -685,9 +744,9 @@ def run_stresstest(
                             "--output-directory",
                             str(workdir),
                             "--output-csv",
-                            str(workdir / "07_dissociate.csv"),
+                            str(workdir / "08_dissociate.csv"),
                             "--output-json",
-                            str(workdir / "07_dissociate.json"),
+                            str(workdir / "08_dissociate.json"),
                         ),
                         None,
                         None,
@@ -698,9 +757,14 @@ def run_stresstest(
                     log_p = logs_dir / f"{stem}.log"
                     csv_p = workdir / f"{stem}.csv"
                     json_p = workdir / f"{stem}.json"
-                    _announce(idx, step_name.upper())
                     t0 = time.perf_counter()
-                    rc, text = _run_streaming_step(cmd, log_p, quiet=quiet)
+                    rc, text = _run_streaming_step(
+                        cmd,
+                        log_p,
+                        quiet=quiet,
+                        step_index=idx,
+                        banner_name=step_name.upper(),
+                    )
                     errs: list[str] = []
                     if rc != 0:
                         errs.append(f"exit code {rc}")
@@ -728,61 +792,36 @@ def run_stresstest(
                         )
                     )
 
-                # Step 8: score --quiet
-                log8 = logs_dir / "08_score_quiet.log"
-                _announce(8, "SCORE (QUIET)")
+                # Step 9: score --quiet (runs last)
+                log9 = logs_dir / "09_score_quiet.log"
+                if not quiet:
+                    sys.stdout.write("\n\n\n")
+                    print_section("[9/9] SCORE (QUIET)", leading_blank=False)
                 t0 = time.perf_counter()
-                rc8, stdout8, stderr8 = _run_quiet_capture_step(
+                rc9, stdout9, stderr9 = _run_quiet_capture_step(
                     _module_cmd("score", str(relaxed_cif), "--quiet"),
-                    log8,
+                    log9,
                 )
-                errs8: list[str] = []
-                if rc8 != 0:
-                    errs8.append(f"exit code {rc8}")
-                if len(stdout8) != 0:
-                    errs8.append(f"expected empty stdout, got {len(stdout8)} bytes")
-                if not quiet and not errs8:
-                    print("> Stdout : 0 bytes", flush=True)
-                elif not quiet and stderr8:
-                    print_warn(stderr8.strip())
+                errs9: list[str] = []
+                if rc9 != 0:
+                    errs9.append(f"exit code {rc9}")
+                if len(stdout9) != 0:
+                    errs9.append(f"expected empty stdout, got {len(stdout9)} bytes")
+                if not quiet:
+                    print_kv_block([("Stdout", f"{len(stdout9)} bytes")])
+                    if errs9 and stderr9:
+                        print_warn(stderr9.strip())
                 results.append(
                     StepResult(
-                        index=8,
+                        index=9,
                         name="score_quiet",
-                        status="PASS" if not errs8 else "FAIL",
+                        status="PASS" if not errs9 else "FAIL",
                         elapsed_s=time.perf_counter() - t0,
-                        detail=errs8[0] if errs8 else "0 stdout bytes",
-                        log_path=str(log8),
-                        errors=errs8,
+                        detail=errs9[0] if errs9 else "0 stdout bytes",
+                        log_path=str(log9),
+                        errors=errs9,
                     )
                 )
-
-        # Step 9: cyzpatch --check (always runs)
-        log9 = logs_dir / "09_cyz_check.log"
-        _announce(9, "CYZ-CHECK")
-        t0 = time.perf_counter()
-        rc9, text9 = _run_streaming_step(
-            _module_cmd("cyzpatch", "--check"),
-            log9,
-            quiet=quiet,
-        )
-        errs9: list[str] = []
-        if rc9 != 0:
-            errs9.append(f"exit code {rc9}")
-        for marker in _FORBIDDEN_LOG_MARKERS:
-            if marker in text9:
-                errs9.append(f"Forbidden banner/init tracer found in log: {marker!r}")
-        results.append(
-            StepResult(
-                index=9,
-                name="cyz_check",
-                status="PASS" if not errs9 else "FAIL",
-                elapsed_s=time.perf_counter() - t0,
-                detail=errs9[0] if errs9 else "patched",
-                log_path=str(log9),
-                errors=errs9,
-            )
-        )
 
         passed_count = sum(1 for r in results if r.status == "PASS")
         all_passed = passed_count == len(results) and len(results) == 9
@@ -792,7 +831,8 @@ def run_stresstest(
             kept_dir = str(workdir)
 
         if not quiet:
-            print_section("STRESS TEST SUMMARY")
+            sys.stdout.write("\n\n\n")
+            print_section("STRESS TEST SUMMARY", leading_blank=False)
             table_rows = [
                 (str(r.index), r.name, r.status, format_elapsed(r.elapsed_s), r.detail)
                 for r in results

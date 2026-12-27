@@ -1,26 +1,38 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
+import os
 import shutil
 import sys
 from pathlib import Path
-
-import pyrosetta
 
 from core.console import print_kv_block, print_protocol_banner
 
 OLD_LINE = "ICOOR_INTERNAL    CB  -118.371758   77.240662    1.528861   CA    N     C"
 NEW_LINE = "ICOOR_INTERNAL    CB  -119.999992   69.400002    1.528861   CA    N     C"
+_CYZ_REL_PATH = Path("chemical/residue_type_sets/fa_standard/residue_types/l-caa/CYZ.params")
 
 
 def get_cyz_params_path() -> Path:
+    spec = importlib.util.find_spec("pyrosetta")
+    if spec is not None and spec.submodule_search_locations:
+        for loc in spec.submodule_search_locations:
+            cand = Path(loc) / "database" / _CYZ_REL_PATH
+            if cand.is_file():
+                return cand
+
+    db_env = os.environ.get("PYROSETTA_DATABASE", "").strip()
+    if db_env:
+        cand = Path(db_env) / _CYZ_REL_PATH
+        if cand.is_file():
+            return cand
+
+    import pyrosetta
+
     if not pyrosetta.rosetta.basic.was_init_called():
-        pyrosetta.init("-mute all")
-    return Path(
-        pyrosetta.rosetta.basic.database.full_name(
-            "chemical/residue_type_sets/fa_standard/residue_types/l-caa/CYZ.params"
-        )
-    )
+        pyrosetta.init("-mute all", silent=True)
+    return Path(pyrosetta.rosetta.basic.database.full_name(str(_CYZ_REL_PATH)))
 
 
 def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
