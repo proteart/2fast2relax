@@ -19,7 +19,7 @@ Use Sections 1–5 to route changes to the right package layer and public symbol
 | `core/` | None (stdlib only) | `core.*` (plus function-local lazy imports in `parse_ligand_params` and `run_batch_cli` in `core/cli.py`) | No top-level imports from `prep`, `engine`, or `protocols`; never imports `protocols` anywhere. |
 | `prep/` | OpenMM, PDBFixer, RDKit, OpenFF/GAFF2, NumPy, SciPy | `core.*`, strictly lower `prep.*` layers (`reformat` L0 < `params` L1 < `solvate` L2) | Never imports `engine` or `protocols` anywhere. |
 | `engine/` | PyRosetta, NumPy (4 submodules are pure Python) | `core.*`, strictly lower `engine.*` layers (L0–L6 below) | Never imports `protocols` or the `engine` converger (`from engine import ...`) inside `engine/*.py`. |
-| `protocols/` | Split by protocol (see right) | `core.*`, and either `prep.*` (`protocols/process.py`) or `engine.*` (all other 7 protocols) | `protocols/process.py` never imports `engine`; the other 7 protocols never import `prep`. |
+| `protocols/` | Split by protocol (see right) | `core.*`, and either `prep.*` (`protocols/process.py`), `engine.*` (`relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`), or stdlib+`core.*` (`cyzpatch`, `stresstest`) | `protocols/process.py` never imports `engine`; the other 8 protocols never import `prep`. |
 
 ### Internal `engine/` Strict Downward DAG (`test_engine_strict_downward_imports`)
 
@@ -59,8 +59,8 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── core/                      # Layer-0 stdlib utilities shared by prep, engine, and protocols
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
-├── protocols/                 # 8 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 74 pytest tests (52 pure-Python CI + 22 `@pytest.mark.{openmm,pyrosetta}`)
+├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
+└── tests/                     # 87 pytest tests (63 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -68,7 +68,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `core/__init__.py` | None | Exposes `cli`, `console`, and `constants` submodules. |
 | `core/constants.py` | None | Physical cutoffs, restraint tolerances/stddevs, score weights, `CHAIN_ID_POOL`, residue sets, protocol defaults. |
 | `core/cli.py` | None | `argparse` flag builders (`add_verbosity_flags`, `add_relax_scope_flag`, standardized `--waters`/`--deprotonation`/`--pymol`), path/WSL normalizers, mode/DOF/scale validators, `run_batch_cli`. |
-| `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner`, `kv_block`, `warn`, `join_parts`, `format_table` (right-trimmed rows), and live `StreamTable`. |
+| `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner` (default `leading_blank=True`), flush multi-line `kv_block`, `warn`, `join_parts` (` ··· `), `format_table` (right-trimmed rows), and live `StreamTable`. |
 | `prep/__init__.py` | OpenMM stack | Re-exports `generate_rosetta_params`, `parse_rosetta_params`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`. |
 | `prep/reformat.py` | OpenMM, PDBFixer | L0: Raw PDB/mmCIF sanitization, AltLoc/chain-break handling, PDBFixer heavy-atom/loop repair, chain/residue standardization. |
 | `prep/params.py` | OpenMM, RDKit, OpenFF | L1: 3-tier ligand/PTM/chromophore parameterization (user `.params`, GAFF2, Tier-3 frozen XML) and `.params` ICOOR generation. |
@@ -78,11 +78,11 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `engine/primitives.py` | NumPy | L0: `is_water`/`is_metal`/`is_ligand`/`is_chromophore`, `sinusoidal_ramp`, `resolve_relax_schedule`, site/mutation parsers, `rank_dock_poses`, `compute_dissociation_metrics`. |
 | `engine/structures.py` | PyRosetta | L0: `strip_virtual_root`, `.gz` reader, `REMARK 3` discovery/injection (`ROSETTA_PARAMS`, `FIXED_CHROMOPHORE`), `dump_final_pose`, `dump_prepared_pose`. |
 | `engine/constraints.py` | PyRosetta, NumPy | L1: Coordinate (DSSP/pocket/ligand/water/chromophore), interface, Watson-Crick base-pair, metal (3-tuple return), chromophore-link (3-tuple return), and tether constraints. |
-| `engine/operations.py` | PyRosetta, NumPy | L2: Residue/chain selectors, jump maps, rigid-body perturbation/separation, subpose extraction, SVD patch-normal frames, mobility resolution. |
-| `engine/reporting.py` | None | L3: `format_table` (via `core.console`), `format_*_summary*` helpers, `print_rmsd_report` (via `print_kv_block`), and structured console tables for score/ddG, mutagenesis, interface, dissociation, and docking reports. |
-| `engine/export.py` | NumPy | L3: `BatchExporter`, `emit_export`, `format_export_summary`, `_sanitize_for_json`, CSV/JSON writers, and `build_{score,mutate,sample_interface,dissociate,dock,relax}_export`. |
-| `engine/scoring.py` | PyRosetta, NumPy | L4: Torsion/Cartesian `ScoreFunction` factories, dry scoring, aligned Cα/heavy RMSD, `InterfaceAnalyzerMover` metrics, per-residue energy & pose ΔΔG. |
-| `engine/prepare.py` | PyRosetta | L5: `PreparedPose`, `init_pyrosetta`, `init_batch_pyrosetta`, colliding `.params` resolution, `load_pose`, `waters='structural'|'all'|'none'` pruning, star/interface `FoldTree`, metal deprotonation. |
+| `engine/operations.py` | PyRosetta, NumPy | L2: Residue/chain selectors, jump maps, rigid-body perturbation/separation, disulfide-safe subpose extraction (`_get_disulfide_pairs`, `_restore_disulfides`), SVD patch-normal frames, mobility resolution. |
+| `engine/reporting.py` | None | L3: `format_table` (via `core.console`), stacked `format_*_summary*` helpers (`kept X waters`), `print_rmsd_report` (via `print_kv_block`), and structured console tables for score/ddG, mutagenesis, interface, dissociation, and docking reports. |
+| `engine/export.py` | NumPy | L3: `BatchExporter`, `emit_export`, newline-stacked `format_export_summary`, `_sanitize_for_json`, CSV/JSON writers, and `build_{score,mutate,sample_interface,dissociate,dock,relax}_export`. |
+| `engine/scoring.py` | PyRosetta, NumPy | L4: Torsion/Cartesian `ScoreFunction` factories, dry scoring, aligned Cα/heavy RMSD, disulfide-safe `InterfaceAnalyzerMover` metrics, per-residue energy & pose ΔΔG. |
+| `engine/prepare.py` | PyRosetta | L5: `PreparedPose`, silent `init_pyrosetta`/`init_batch_pyrosetta` (muting `core.init`, `basic.random.init_random_generator`, `core.conformation.Conformation`), colliding `.params` resolution, `load_pose`, `waters='structural'|'all'|'none'` pruning, star/interface `FoldTree`, metal deprotonation. |
 | `engine/relaxation.py` | PyRosetta | L5: `MoveMap`/`PackerTask` builders, Small/Shear moves, centralized 4+1 `run_constrained_relax` (`use_pymol=False` default), and `run_{local,full,interface}_relax`. |
 | `engine/mutagenesis.py` | PyRosetta | L6: Site/mutation token resolution against `Pose`, `apply_point_mutations`, sidechain χ/contact summaries, matched-WT baseline relaxation. |
 | `protocols/__init__.py` | None | Empty package marker (no eager imports) enabling `python -m protocols.<module>` and console entrypoints. |
@@ -93,14 +93,17 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `protocols/sample.py` | PyRosetta | CLI & API (`2fast2relax-sample`) for multi-clone rigid-body perturbation and bound/separated binding ΔG (`--relax {local,full}`). |
 | `protocols/dissociate.py` | PyRosetta | CLI & API (`2fast2relax-dissociate`) for SVD-normal or COM pull-profile ΔG(d), gradient, and AUC analysis (`--relax {local,full}`). |
 | `protocols/dock.py` | PyRosetta | CLI & API (`2fast2relax-dock`) for bilateral interface optimization (`--relax {local,full}`) and two-stage hotspot-tethered docking (`--tether`). |
-| `protocols/cyzpatch.py` | PyRosetta | CLI utility (`2fast2relax-cyz-correction`) to check, apply, or revert the `CYZ.params` `N-CA-CB` angle patch (`102.76° -> 110.60°`). |
+| `protocols/cyzpatch.py` | None (spec lookup; lazy PyRosetta fallback) | CLI utility (`2fast2relax-cyz-correction`) to check, apply, or revert the `CYZ.params` `N-CA-CB` angle patch (`102.76° -> 110.60°`) without initializing PyRosetta. |
+| `protocols/stresstest.py` | None (subprocesses) | CLI & API (`2fast2relax-stresstest`, `run_stresstest`) running the live-RCSB `1ATP` 9-step end-to-end contract and physics stress test. |
+| `tests/conftest.py` | None | Registers `--stresstest`, `--stresstest-out`, `--stresstest-input`, `--stresstest-platform` and skips `@pytest.mark.stresstest` unless `--stresstest` is passed. |
 | `tests/test_architecture.py` | Pure + markers | Enforces `engine` DAG, 4-package boundaries, lazy imports, `engine.__all__` parity, and `pyproject.toml`/`protocols` sync. |
 | `tests/test_cli.py` | None | Unit tests for `core/cli.py` parsers, output resolution, execution flags, relax scale, standardized flags (`--waters`, `--deprotonation`, `--pymol`, `--relax`, `process`/`mutate` AST checks), and `--ligand-params` error paths. |
-| `tests/test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, `extract_prepare_kwargs`, and `run_batch_cli` lifecycle. |
-| `tests/test_console.py` | None | Pure-Python unit tests for `core/console.py` helpers (`section`, `protocol_banner`, `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`). |
+| `tests/test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, `extract_prepare_kwargs`, universal CLI padding contracts (`run_batch_cli`, `process.main`), and `run_batch_cli` lifecycle. |
+| `tests/test_console.py` | None | Pure-Python unit tests for `core/console.py` helpers (`section`, `protocol_banner`, multi-line `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`). |
 | `tests/test_primitives.py` | NumPy | Pure-Python tests for `engine/primitives.py` math/parsers and all `engine/export.py` `build_*_export` schemas (including `--ddg`). |
-| `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, and CLI fail-fast validation. |
-| `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, standardized report printers, `format_export_summary`, and `BatchExporter` single/batch behavior. |
+| `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, CLI fail-fast validation, and disulfide-safe subpose/quiet-score regression. |
+| `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, standardized report printers, `format_export_summary`, `BatchExporter`, silent `init_pyrosetta`, and protocol `OUTPUT`/`StreamTable` contracts. |
+| `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py` & `protocols/cyzpatch.py` (RCSB fetch, log contracts, physics bounds, merged streaming banners, dependency skipping) plus opt-in `@pytest.mark.stresstest` live `1ATP` test. |
 | `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ). |
 | `tests/test_params.py` | `openmm` marker | Tests `prep.params` dihedral/ICOOR roundtrip math and `parse_rosetta_params`. |
 | `tests/test_cif.py` | `openmm` marker | Tests `prep.solvate._sanitize_openmm_cif_lines` occupancy normalization and `_struct_conn` filtering. |
@@ -119,6 +122,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `2fast2relax-dissociate` | `protocols/dissociate.py` | `run_protocol`, `define_protocol` | `--relax {local,full}`; samples `--distances` vs. `--separation 250.0` Å along `--pull-mode {svd,com}`; `--dump-all` writes `<stem>_cloneXX_dY.YY_dissociated.<ext>` | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_dissociate_export` |
 | `2fast2relax-dock` | `protocols/dock.py` | `run_protocol`, `define_protocol` | `--clones 25` default, `--relax {local,full}`; dumps top-ranked `<stem>_docked.<ext>` (plus ranked clones on `--dump-all`) | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_dock_export` |
 | `2fast2relax-cyz-correction` | `protocols/cyzpatch.py` | `apply_cyz_patch`, `get_cyz_params_path` | Mutates PyRosetta database `CYZ.params` in place with `CYZ.params.bak` backup (`--check`, `--revert`) | Standalone utility (no `PreparedPose` or `BatchExporter`) |
+| `2fast2relax-stresstest` | `protocols/stresstest.py` | `run_stresstest`, `fetch_1atp_cif`, `validate_log_contracts`, `validate_physics_bounds` | Temp dir or `--output-directory` with `logs/01_cyz_check.log`..`09_score_quiet.log`, structures, and `03_relax`..`08_dissociate` CSV/JSON exports (`--input`, `--platform`, `--keep-files`, `--quiet`) | Subprocess runner (stdlib + `core.{cli,console}` only) |
 
 All commands can also be invoked via `python -m protocols.<module>` (e.g., `python -m protocols.relax --help`). Never invoke `python protocols/<module>.py` directly from an uninstalled checkout because `sys.path[0]` becomes `protocols/` and breaks `core`/`engine`/`prep` imports.
 
@@ -175,6 +179,8 @@ All commands can also be invoked via `python -m protocols.<module>` (e.g., `pyth
 - **Metal Coordination, Bridging `HIS`, and `CYZ` `RamaPrePro`**: `deprotonate_all_coordinating_residues` (`engine/prepare.py`) never alters disulfide cysteines (`DISULFIDE`/`CYD`) or bridging histidines coordinating metals on both `ND1` and `NE2` (`<=2.8` Å). Whenever `CYZ` is present or swapped in, `_patch_cyz_rama_prepro` must set the `RamaPrePro` mainchain torsion table to `"CYS"` for **both** `pre_pro=False` and `pre_pro=True`.
 - **Batch `.params` Collisions**: Rosetta crashes if `-extra_res_fa` loads a `.params` whose `NAME` duplicates a built-in `fa_standard` type (e.g., `CRO`) or another batch ligand. `init_pyrosetta` rewrites colliding `NAME` headers to temporary `<NAME>_EXT` files via `_resolve_colliding_params` (preserving 3-letter `IO_STRING`), and defers batch `.params` sharing the same 3-letter `IO_STRING` to per-pose `PoseResidueTypeSet` registration in `load_pose`.
 - **Digit-Chain Labels & `2fast2relax-score --ddg` CSV Schema**: Bare digits like `"123"` parse as chainless residue numbers (`_parse_site_fields("123") == ("num", ("123", None))`) and raise `ValueError` on multi-chain poses; digit chain IDs require `"1:23"` or `"1G23"`. In `engine.export.build_score_export`, `mode == "ddg"` outputs a **single summary row** unless `show_per_residue=True` (`--per-residue`), which emits `MUT`-first, descending-`|ddg|` per-residue rows.
+- **Disulfide-Safe Subpose & Pose Appending**: Rosetta's `pdbslice` (`engine/operations.py:extract_subpose_by_residues`) and `append_pose_to_pose` (`engine/scoring.py:compute_dock_metrics`) do not transfer `CYD` (`DISULFIDE` variant) partner connections. `_get_disulfide_pairs` and `_restore_disulfides` re-link all surviving disulfide pairs via `fix_disulfides` (0.0 Å drift) and strip orphaned `DISULFIDE` variants when slicing a single partner, while multi-water subposes append via `append_residue_by_jump`.
+- **Silent PyRosetta Init & Universal CLI Padding**: `init_pyrosetta` passes `silent=True` and mutes `core.init`, `basic.random.init_random_generator`, and `core.conformation.Conformation` so `--quiet` emits 0 stdout bytes (including on disulfide complexes). Every non-quiet CLI entrypoint emits 1 leading blank line (`print_protocol_banner` defaults to `leading_blank=True`) and 1 trailing blank line (`run_batch_cli`, `process.main`, `cyzpatch`, `stresstest`), uses flush-aligned multi-line `kv_block` continuations, and uses `kept X waters (...)` wording.
 
 ---
 
@@ -188,12 +194,13 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 52 passed, 22 deselected, 0 skipped
+#    Expect: 63 passed, 24 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 52 passed, 22 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 74 passed, 0 skipped
+#    - In bare env (no OpenMM/PyRosetta): 63 passed, 24 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 86 passed, 1 skipped (opt-in --stresstest)
+#    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v
 
 # 4. Editable install (exposes 2fast2relax-* CLI commands without pulling PyPI deps over conda)
@@ -208,13 +215,15 @@ assert importlib.metadata.version('2fast2relax') == '1.0.0'
 for pkg in (
     'core', 'prep', 'engine', 'protocols',
     'protocols.process', 'protocols.relax', 'protocols.score', 'protocols.mutate',
-    'protocols.sample', 'protocols.dissociate', 'protocols.dock', 'protocols.cyzpatch',
+    'protocols.sample', 'protocols.dissociate', 'protocols.dock',
+    'protocols.cyzpatch', 'protocols.stresstest',
 ):
     assert importlib.util.find_spec(pkg) is not None, f'Missing module: {pkg}'
 for cmd in (
     '2fast2relax-process', '2fast2relax-relax', '2fast2relax-score',
     '2fast2relax-mutate', '2fast2relax-sample',
-    '2fast2relax-dissociate', '2fast2relax-dock', '2fast2relax-cyz-correction',
+    '2fast2relax-dissociate', '2fast2relax-dock',
+    '2fast2relax-cyz-correction', '2fast2relax-stresstest',
 ):
     assert shutil.which(cmd, path='/tmp/wheel-test/bin') is not None, f'Missing CLI: {cmd}'
 ")
