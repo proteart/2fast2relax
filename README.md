@@ -7,7 +7,7 @@
 
 An end-to-end structural biology and protein-engineering suite pairing OpenMM structure preparation and explicit-solvent equilibration with PyRosetta constrained relaxation, scoring, mutagenesis, interface $\Delta G$ sampling, dissociation profiling, and hotspot-tethered docking.
 
-Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covalently linked chromophores, metal coordination sites, and explicit structural hydration shells—supporting single structures or batch directories with automated `.params` generation, residue-level mobility controls, and structured CSV/JSON exports across all seven CLI protocols (plus the `CYZ.params` geometry correction utility and the built-in `2fast2relax-stresstest` end-to-end suite).
+Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covalently linked chromophores, metal coordination sites, and explicit structural hydration shells—supporting single structures or batch directories with automated `.params` generation, residue-level mobility controls, and structured CSV/JSON exports across all CLI protocols.
 
 ## Installation
 
