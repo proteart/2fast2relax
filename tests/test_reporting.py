@@ -139,7 +139,7 @@ def test_format_prep_summary_lines() -> None:
         ("Pose", "200 residues \u00b7\u00b7\u00b7 A (185 protein), B (ATP), C (14 HOH)"),
         (
             "Preparation",
-            "waters 14 kept (86 pruned) \u00b7\u00b7\u00b7 metal swaps HIS 63 -> HIS_D "
+            "14 waters kept (86 pruned) \u00b7\u00b7\u00b7 metal swaps HIS 63 -> HIS_D "
             "\u00b7\u00b7\u00b7 chromophore CRO A:66 \u00b7\u00b7\u00b7 PTMs SEP A:42 "
             "\u00b7\u00b7\u00b7 parameters ATP.params",
         ),
@@ -148,17 +148,17 @@ def test_format_prep_summary_lines() -> None:
     assert len(prefixed) == 1
     assert prefixed[0][0] == "Wildtype"
     assert "200 residues" in prefixed[0][1]
-    assert "waters 14 kept (86 pruned)" in prefixed[0][1]
+    assert "14 waters kept (86 pruned)" in prefixed[0][1]
 
     excl = format_prep_summary_lines(
         {"waters_mode": "excluded", "waters_kept": 0, "waters_removed": 5}
     )
-    assert excl == [("Preparation", "waters 0 kept (5 stripped)")]
+    assert excl == [("Preparation", "0 waters kept (5 stripped)")]
 
     kept_all = format_prep_summary_lines(
         {"waters_mode": "all", "waters_kept": 12, "waters_removed": 0}
     )
-    assert kept_all == [("Preparation", "waters 12 kept (all)")]
+    assert kept_all == [("Preparation", "12 waters kept (all)")]
 
 
 def test_export_summary_and_batch_exporter(
@@ -282,6 +282,8 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     assert "=== POSE DOCKING SUMMARY ===\n\n" in out_dock
     assert "Energy (REU)" in out_dock
     assert "Rank score" in out_dock
+    assert "#1" not in out_dock
+    assert "   1      1" in out_dock
 
     print_per_residue_energy_report(
         [

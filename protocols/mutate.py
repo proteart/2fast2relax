@@ -424,7 +424,7 @@ def define_protocol(
     stream_table: StreamTable | None = None
     if stream_mode:
         print_section("POSE MUTAGENESIS")
-        headers = ["#", "Variant", "Score (REU)", "ΔΔG (REU)", "ΔShell", "Δfa_rep"]
+        headers = ["Rank", "Variant", "Score (REU)", "ΔΔG (REU)", "ΔShell", "Δfa_rep"]
         aligns = [">", "<", ">", ">", ">", ">"]
         if do_iface:
             headers.extend(["ΔEnergy", "ΔShape", "ΔSASA"])
@@ -432,7 +432,7 @@ def define_protocol(
         headers.append("Sidechain")
         aligns.append("<")
         widths = [len(h) for h in headers]
-        widths[0] = max(len("#"), len(str(n_var)))
+        widths[0] = max(len("Rank"), len(str(n_var)))
         widths[1] = max(len("Variant"), max(len(t) for t, _ in variants))
         stream_table = StreamTable(headers, widths, aligns)
         stream_table.print_header(leading_blank=False)

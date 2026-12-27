@@ -121,11 +121,11 @@ def format_prep_summary_lines(
     waters_kept = int(prep_summary.get("waters_kept", 0) or 0)
     waters_removed = int(prep_summary.get("waters_removed", 0) or 0)
     if waters_mode == "excluded" and waters_removed:
-        prep_parts.append(f"waters 0 kept ({waters_removed} stripped)")
+        prep_parts.append(f"0 waters kept ({waters_removed} stripped)")
     elif waters_mode == "all" and waters_kept:
-        prep_parts.append(f"waters {waters_kept} kept (all)")
+        prep_parts.append(f"{waters_kept} waters kept (all)")
     elif waters_kept or waters_removed:
-        prep_parts.append(f"waters {waters_kept} kept ({waters_removed} pruned)")
+        prep_parts.append(f"{waters_kept} waters kept ({waters_removed} pruned)")
 
     metal_swaps = prep_summary.get("metal_swaps") or ()
     if metal_swaps:
@@ -506,7 +506,7 @@ def print_dock_summary_report(
     rows = [
         (
             str(rank),
-            f"#{p['clone']}",
+            str(p["clone"]),
             f"{p['interface_energy']:.2f}",
             f"{p['sc']:.3f}",
             f"{p['dSASA']:.1f}",
