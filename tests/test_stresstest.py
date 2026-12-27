@@ -302,7 +302,7 @@ def test_streaming_step_merges_banner_and_preserves_raw_log(
     assert rc_ok == 0
     assert log_ok.read_text(encoding="utf-8") == raw_ok
     assert capsys.readouterr().out == (
-        "\n\n\n=== [2/9] 2FAST2RELAX : PROCESS ===\n\n> Input : 1ATP.cif.gz\n"
+        "\n=== [2/9] 2FAST2RELAX : PROCESS ===\n\n> Input : 1ATP.cif.gz\n"
     )
 
     log_fail = tmp_path / "03_relax.log"
@@ -317,7 +317,7 @@ def test_streaming_step_merges_banner_and_preserves_raw_log(
     assert rc_fail == 2
     assert raw_fail == "boom\n"
     assert log_fail.read_text(encoding="utf-8") == "boom\n"
-    assert capsys.readouterr().out == ("\n\n\n=== [3/9] 2FAST2RELAX : RELAX ===\n\nboom\n")
+    assert capsys.readouterr().out == ("\n=== [3/9] 2FAST2RELAX : RELAX ===\n\nboom\n")
 
 
 def _write_fake_exports(outdir: Path, stem: str, payload: dict) -> None:
@@ -426,7 +426,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         step = mod.split(".", 1)[1]
         if not quiet:
             label = banner_name or step.upper()
-            sys.stdout.write(f"\n\n\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
+            sys.stdout.write(f"\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
         if step == "process":
             (out3 / "1ATP_processed.cif").write_text("data_1ATP\n", encoding="utf-8")
             (out3 / "1ATP_processed_ATP.params").write_text("NAME ATP\n", encoding="utf-8")
@@ -468,11 +468,12 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         st.main()
     assert exc_ok.value.code == 0
     captured = capsys.readouterr()
-    assert "=== 2FAST2RELAX : STRESSTEST ===" in captured.out
-    assert "\n\n\n=== [1/9] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
-    assert "\n\n\n=== [2/9] 2FAST2RELAX : PROCESS ===\n" in captured.out
-    assert "\n\n\n=== [9/9] SCORE (QUIET) ===\n\n> Stdout : 0 bytes\n" in captured.out
-    assert "\n\n\n\n=== STRESS TEST SUMMARY ===\n" in captured.out
+    assert captured.out.startswith("\n=== 2FAST2RELAX : STRESSTEST ===\n\n")
+    assert "\n\n=== [1/9] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
+    assert "\n\n=== [2/9] 2FAST2RELAX : PROCESS ===\n" in captured.out
+    assert "\n\n=== [9/9] SCORE (QUIET) ===\n\n> Stdout : 0 bytes\n" in captured.out
+    assert "\n\n=== STRESS TEST SUMMARY ===\n" in captured.out
+    assert "\n\n\n" not in captured.out
     assert "9/9 steps" in captured.out
     assert captured.out.rstrip().endswith(
         f"> Elapsed   : {captured.out.splitlines()[-1].split(' : ', 1)[1]}"

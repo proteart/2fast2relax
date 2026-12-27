@@ -323,7 +323,7 @@ def _run_streaming_step(
             if not emitted_header:
                 if not line.strip():
                     continue
-                sys.stdout.write("\n\n\n")
+                sys.stdout.write("\n")
                 match = _PROTOCOL_BANNER_RE.match(line.strip())
                 if match is not None:
                     sys.stdout.write(
@@ -343,7 +343,7 @@ def _run_streaming_step(
         rc = proc.wait()
     if not quiet and not emitted_header:
         label = banner_name or "STEP"
-        sys.stdout.write(f"\n\n\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
+        sys.stdout.write(f"\n=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n")
         sys.stdout.flush()
     return rc, "".join(chunks)
 
@@ -441,7 +441,7 @@ def run_stresstest(
             input_source = f"{RCSB_1ATP_URL} -> {resolved_input.name}"
 
         if not quiet:
-            print_protocol_banner("STRESSTEST")
+            print_protocol_banner("STRESSTEST", leading_blank=True)
             print_kv_block(
                 [
                     ("Input", input_source),
@@ -795,8 +795,7 @@ def run_stresstest(
                 # Step 9: score --quiet (runs last)
                 log9 = logs_dir / "09_score_quiet.log"
                 if not quiet:
-                    sys.stdout.write("\n\n\n")
-                    print_section("[9/9] SCORE (QUIET)", leading_blank=False)
+                    print_section("[9/9] SCORE (QUIET)")
                 t0 = time.perf_counter()
                 rc9, stdout9, stderr9 = _run_quiet_capture_step(
                     _module_cmd("score", str(relaxed_cif), "--quiet"),
@@ -831,8 +830,7 @@ def run_stresstest(
             kept_dir = str(workdir)
 
         if not quiet:
-            sys.stdout.write("\n\n\n")
-            print_section("STRESS TEST SUMMARY", leading_blank=False)
+            print_section("STRESS TEST SUMMARY")
             table_rows = [
                 (str(r.index), r.name, r.status, format_elapsed(r.elapsed_s), r.detail)
                 for r in results
