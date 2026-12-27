@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/github/license/proteart/2fast2relax)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg?style=flat-square)](https://www.python.org/downloads/)
 
-<img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="275" align="right">
+<img src="https://i.imgur.com/TELp0Mj.png" alt="2fast2relax figure" width="275" align="right">
 
 An end-to-end structural biology and protein-engineering suite pairing OpenMM structure preparation and explicit-solvent equilibration with PyRosetta constrained relaxation, scoring, mutagenesis, interface $\Delta G$ sampling, dissociation profiling, and hotspot-tethered docking.
 
