@@ -1,23 +1,23 @@
 ## 2fast2relax
 
-[![License: MIT](https://img.shields.io/github/license/proteart/2Fast2Relax)](LICENSE)
+[![License: MIT](https://img.shields.io/github/license/proteart/2fast2relax)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg?style=flat-square)](https://www.python.org/downloads/)
 
 <img src="https://i.imgur.com/YzBXupS.png" alt="2fast2relax figure" width="275" align="right">
 
 An end-to-end structural biology and protein-engineering suite pairing OpenMM structure preparation and explicit-solvent equilibration with PyRosetta constrained relaxation, scoring, mutagenesis, interface $\Delta G$ sampling, dissociation profiling, and hotspot-tethered docking.
 
-Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covalently linked chromophores, metal coordination sites, and explicit structural hydration shells—supporting single structures or batch directories with automated `.params` generation, residue-level mobility controls, and structured CSV/JSON exports across all seven CLI protocols (plus the `CYZ.params` geometry correction utility).
+Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covalently linked chromophores, metal coordination sites, and explicit structural hydration shells—supporting single structures or batch directories with automated `.params` generation, residue-level mobility controls, and structured CSV/JSON exports across all seven CLI protocols (plus the `CYZ.params` geometry correction utility and the built-in `2fast2relax-stresstest` end-to-end suite).
 
 ## Installation
 
 #### Local (macOS / Linux / WSL2)
 
-Installing exposes the console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, and `2fast2relax-cyz-correction` alongside `python -m protocols.<name>`.
+Installing exposes the 9 console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, `2fast2relax-cyz-correction`, and `2fast2relax-stresstest` alongside `python -m protocols.<name>`.
 
 ```bash
-git clone https://github.com/proteart/2Fast2Relax.git
-cd 2Fast2Relax
+git clone https://github.com/proteart/2fast2relax.git
+cd 2fast2relax
 conda env create -f env.yaml
 conda activate 2fast2relax
 python -c "import pyrosetta_installer; pyrosetta_installer.install_pyrosetta()"
@@ -40,14 +40,14 @@ conda install -c conda-forge "openmm" "cuda-version=12"
 To enable GPU acceleration for OpenMM preparation on Colab, select a GPU runtime first (`Runtime → Change runtime type → GPU`).
 
 ```bash
-!git clone https://github.com/proteart/2Fast2Relax.git /content/2Fast2Relax
-%cd /content/2Fast2Relax
+!git clone https://github.com/proteart/2fast2relax.git /content/2fast2relax
+%cd /content/2fast2relax
 
 !pip install -q 'condacolab==0.1.*'
 import condacolab
 condacolab.install()
 
-%cd /content/2Fast2Relax
+%cd /content/2fast2relax
 !mamba install -y -c conda-forge --file requirements.txt
 !pip install -q pyrosetta-installer
 !python -c "import pyrosetta_installer; pyrosetta_installer.install_pyrosetta()"
@@ -135,7 +135,7 @@ input_pdb                                               Path to input structure 
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -174,7 +174,7 @@ input_pdb                                               Path to input structure 
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --quiet                                                 Suppress terminal score/ΔΔG reports
 --verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
@@ -207,7 +207,7 @@ input_pdb                                               Path to input structure 
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -336,6 +336,7 @@ input_pdb                                               Path to input structure 
 --metal-constraint {on,off}                             Enable or disable metal coordination constraints (default: on)
 --basepair-constraint {on,off}                          Enable or disable nucleic acid Watson-Crick base-pair constraints (default: on)
 --quiet                                                 Suppress per-clone and summary logging
+--verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 --clones INT                                            Number of jittered bound replicate clones (default: 5)
 --distances DISTANCES [DISTANCES ...]                   Separation distances in Å (default: 0.25 0.5 0.75 1 1.5 2 3 4 5 6 8 10 12)
 --distance-scale FLOAT                                  Multiplier applied to separation distances, e.g. 0.5 to halve or 2 to double (default: 1)
@@ -382,7 +383,7 @@ input_pdb                                               Path to input structure 
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -392,6 +393,7 @@ input_pdb                                               Path to input structure 
 --metal-constraint {on,off}                             Enable or disable metal coordination constraints (default: on)
 --basepair-constraint {on,off}                          Enable or disable nucleic acid Watson-Crick base-pair constraints (default: on)
 --quiet                                                 Suppress per-clone and summary logging
+--verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
 --clones INT                                            Number of perturbed sampling clones (default: 25)
 --translation-jitter FLOAT                              Max rigid-body translation jitter in Å (default: 0.25)
 --rotation-jitter FLOAT                                 Max rigid-body rotation jitter in degrees (default: 1.25)
@@ -429,7 +431,7 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 
 ### 2fast2relax-stresstest (protocols.stresstest)
 
-Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline) and executes all 9 end-to-end checks (`process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, `score --quiet`, and `cyzpatch --check`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
+Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline) and executes all 9 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, and `score --quiet`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
 
 ```text
 2fast2relax-stresstest [options]

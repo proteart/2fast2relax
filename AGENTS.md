@@ -19,7 +19,7 @@ Use Sections 1–5 to route changes to the right package layer and public symbol
 | `core/` | None (stdlib only) | `core.*` (plus function-local lazy imports in `parse_ligand_params` and `run_batch_cli` in `core/cli.py`) | No top-level imports from `prep`, `engine`, or `protocols`; never imports `protocols` anywhere. |
 | `prep/` | OpenMM, PDBFixer, RDKit, OpenFF/GAFF2, NumPy, SciPy | `core.*`, strictly lower `prep.*` layers (`reformat` L0 < `params` L1 < `solvate` L2) | Never imports `engine` or `protocols` anywhere. |
 | `engine/` | PyRosetta, NumPy (4 submodules are pure Python) | `core.*`, strictly lower `engine.*` layers (L0–L6 below) | Never imports `protocols` or the `engine` converger (`from engine import ...`) inside `engine/*.py`. |
-| `protocols/` | Split by protocol (see right) | `core.*`, and either `prep.*` (`protocols/process.py`), `engine.*` (`relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`), or stdlib+`core.*` (`cyzpatch`, `stresstest`) | `protocols/process.py` never imports `engine`; the other 8 protocols never import `prep`. |
+| `protocols/` | Split by protocol (see right) | `core.*`, and either `prep.*` (`protocols/process.py`), `engine.*` (`relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`), stdlib+`core.*` (`stresstest`), or spec lookup with lazy `pyrosetta` fallback (`cyzpatch`) | `protocols/process.py` never imports `engine`; the other 8 protocols never import `prep`. |
 
 ### Internal `engine/` Strict Downward DAG (`test_engine_strict_downward_imports`)
 
@@ -68,7 +68,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `core/__init__.py` | None | Exposes `cli`, `console`, and `constants` submodules. |
 | `core/constants.py` | None | Physical cutoffs, restraint tolerances/stddevs, score weights, `CHAIN_ID_POOL`, residue sets, protocol defaults. |
 | `core/cli.py` | None | `argparse` flag builders (`add_verbosity_flags`, `add_relax_scope_flag`, standardized `--waters`/`--deprotonation`/`--pymol`), path/WSL normalizers, mode/DOF/scale validators, `run_batch_cli`. |
-| `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner` (default `leading_blank=True`), flush multi-line `kv_block`, `warn`, `join_parts` (` ··· `), `format_table` (right-trimmed rows), and live `StreamTable`. |
+| `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner`, `print_protocol_banner` (default `leading_blank=True`), flush multi-line `kv_block`, `warn`, `join_parts` (` ··· `), `format_table` (right-trimmed rows), and live `StreamTable`. |
 | `prep/__init__.py` | OpenMM stack | Re-exports `generate_rosetta_params`, `parse_rosetta_params`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`. |
 | `prep/reformat.py` | OpenMM, PDBFixer | L0: Raw PDB/mmCIF sanitization, AltLoc/chain-break handling, PDBFixer heavy-atom/loop repair, chain/residue standardization. |
 | `prep/params.py` | OpenMM, RDKit, OpenFF | L1: 3-tier ligand/PTM/chromophore parameterization (user `.params`, GAFF2, Tier-3 frozen XML) and `.params` ICOOR generation. |
@@ -181,6 +181,7 @@ All commands can also be invoked via `python -m protocols.<module>` (e.g., `pyth
 - **Digit-Chain Labels & `2fast2relax-score --ddg` CSV Schema**: Bare digits like `"123"` parse as chainless residue numbers (`_parse_site_fields("123") == ("num", ("123", None))`) and raise `ValueError` on multi-chain poses; digit chain IDs require `"1:23"` or `"1G23"`. In `engine.export.build_score_export`, `mode == "ddg"` outputs a **single summary row** unless `show_per_residue=True` (`--per-residue`), which emits `MUT`-first, descending-`|ddg|` per-residue rows.
 - **Disulfide-Safe Subpose & Pose Appending**: Rosetta's `pdbslice` (`engine/operations.py:extract_subpose_by_residues`) and `append_pose_to_pose` (`engine/scoring.py:compute_dock_metrics`) do not transfer `CYD` (`DISULFIDE` variant) partner connections. `_get_disulfide_pairs` and `_restore_disulfides` re-link all surviving disulfide pairs via `fix_disulfides` (0.0 Å drift) and strip orphaned `DISULFIDE` variants when slicing a single partner, while multi-water subposes append via `append_residue_by_jump`.
 - **Silent PyRosetta Init & Universal CLI Padding**: `init_pyrosetta` passes `silent=True` and mutes `core.init`, `basic.random.init_random_generator`, and `core.conformation.Conformation` so `--quiet` emits 0 stdout bytes (including on disulfide complexes). Every non-quiet CLI entrypoint emits 1 leading blank line (`print_protocol_banner` defaults to `leading_blank=True`) and 1 trailing blank line (`run_batch_cli`, `process.main`, `cyzpatch`, `stresstest`), uses flush-aligned multi-line `kv_block` continuations, and uses `kept X waters (...)` wording.
+- **Mutate Streaming vs. Summary Tables**: `protocols/mutate.py`'s execution-order `=== POSE MUTAGENESIS ===` `StreamTable` starts with `Variant` and omits `Rank` and `Sidechain` (preserving conditional `--interface` columns), while `=== POSE MUTAGENESIS SUMMARY ===` (`engine/reporting.py:print_mutation_ensemble_report`) retains sorted `Rank` and dynamically sized `Sidechain`.
 
 ---
 

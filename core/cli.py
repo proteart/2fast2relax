@@ -263,7 +263,7 @@ def add_pyrosetta_prep_flags(
     prep.add_argument(
         "--score-waters",
         action="store_true",
-        help="Include retained waters during scoring, interface ΔG, and ΔΔG evaluation",
+        help="Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation",
     )
     prep.add_argument(
         "--deprotonation",

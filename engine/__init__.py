@@ -1,4 +1,4 @@
-"""2Fast2Relax PyRosetta utilities package (backwards-compatible lazy converger)."""
+"""2Fast2Relax PyRosetta utilities package (lazy converger)."""
 
 from __future__ import annotations
 

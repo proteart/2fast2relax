@@ -1,4 +1,4 @@
-"""Shared constants and CLI flag/batch utilities for 2Fast2Relax."""
+"""Shared constants, console formatters, and CLI flag/batch utilities for 2Fast2Relax."""
 
 from __future__ import annotations
 
