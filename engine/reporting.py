@@ -68,11 +68,11 @@ def format_constraints_summary(counts: dict) -> str:
     for key in counts.get("disabled", ()):
         parts.append(f"{disabled_labels.get(key, key)} = off")
 
-    return join_parts(*parts) or "none"
+    return "\n".join(parts) or "none"
 
 
 def format_rmsd_summary_lines(metrics: dict[str, float]) -> list[tuple[str, str]]:
-    """Format RMSD and contact delta metrics into compact key-value summary rows."""
+    """Format RMSD and contact delta metrics into stacked key-value summary rows."""
     lines: list[tuple[str, str]] = []
     rmsd_parts: list[str] = []
     for key, label in (
@@ -86,7 +86,7 @@ def format_rmsd_summary_lines(metrics: dict[str, float]) -> list[tuple[str, str]
         if key in metrics:
             rmsd_parts.append(f"{label} = {metrics[key]:.3f} Å")
     if rmsd_parts:
-        lines.append(("RMSD", join_parts(*rmsd_parts)))
+        lines.append(("RMSD", "\n".join(rmsd_parts)))
 
     contact_parts: list[str] = []
     if "ligand_polar_contact_mean_dd" in metrics:
@@ -98,7 +98,7 @@ def format_rmsd_summary_lines(metrics: dict[str, float]) -> list[tuple[str, str]
         max_d = metrics.get("metal_contact_max_dd", mean_d)
         contact_parts.append(f"Metal Δd = {mean_d:.3f} / {max_d:.3f} Å")
     if contact_parts:
-        lines.append(("Contacts", join_parts(*contact_parts)))
+        lines.append(("Contacts", "\n".join(contact_parts)))
 
     return lines
 
@@ -108,24 +108,27 @@ def format_prep_summary_lines(
     *,
     label_prefix: str = "",
 ) -> list[tuple[str, str]]:
-    """Format PreparedPose.prep_summary into Pose/Preparation (or single prefixed) KV rows."""
+    """Format PreparedPose.prep_summary into stacked Pose/Preparation (or prefixed) KV rows."""
     n_res = prep_summary.get("n_residues")
     chains = prep_summary.get("chains") or ()
-    pose_val = join_parts(
-        f"{n_res} residues" if n_res is not None else None,
-        ", ".join(str(c) for c in chains) if chains else None,
-    )
+    pose_lines: list[str] = []
+    if n_res is not None:
+        pose_lines.append(f"{n_res} residues")
+        pose_lines.extend(f"  {c}" for c in chains)
+    else:
+        pose_lines.extend(str(c) for c in chains)
+    pose_val = "\n".join(pose_lines)
 
     prep_parts: list[str] = []
     waters_mode = prep_summary.get("waters_mode")
     waters_kept = int(prep_summary.get("waters_kept", 0) or 0)
     waters_removed = int(prep_summary.get("waters_removed", 0) or 0)
     if waters_mode == "excluded" and waters_removed:
-        prep_parts.append(f"0 waters kept ({waters_removed} stripped)")
+        prep_parts.append(f"kept 0 waters ({waters_removed} stripped)")
     elif waters_mode == "all" and waters_kept:
-        prep_parts.append(f"{waters_kept} waters kept (all)")
+        prep_parts.append(f"kept {waters_kept} waters (all)")
     elif waters_kept or waters_removed:
-        prep_parts.append(f"{waters_kept} waters kept ({waters_removed} pruned)")
+        prep_parts.append(f"kept {waters_kept} waters ({waters_removed} pruned)")
 
     metal_swaps = prep_summary.get("metal_swaps") or ()
     if metal_swaps:
@@ -143,10 +146,10 @@ def format_prep_summary_lines(
     if params:
         prep_parts.append(f"parameters {', '.join(str(p) for p in params)}")
 
-    prep_val = join_parts(*prep_parts)
+    prep_val = "\n".join(prep_parts)
 
     if label_prefix:
-        combined = join_parts(pose_val or None, prep_val or None)
+        combined = "\n".join(p for p in (pose_val, prep_val) if p)
         return [(label_prefix, combined)] if combined else []
 
     out: list[tuple[str, str]] = []

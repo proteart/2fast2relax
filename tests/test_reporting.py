@@ -67,31 +67,43 @@ def test_format_constraints_summary() -> None:
             "disabled": ["coord"],
         }
     )
-    assert summary == (
-        "coordinate = 301 \u00b7\u00b7\u00b7 interface = 24 \u00b7\u00b7\u00b7 "
-        "metal = 4 \u00b7\u00b7\u00b7 angles = 6 \u00b7\u00b7\u00b7 dihedrals = 4 \u00b7\u00b7\u00b7 "
-        "basepair = 12 \u00b7\u00b7\u00b7 coplanarity = 6 \u00b7\u00b7\u00b7 "
-        "chromophore = 2 \u00b7\u00b7\u00b7 chromophore angles = 4 \u00b7\u00b7\u00b7 "
-        "chromophore omegas = 2 \u00b7\u00b7\u00b7 coordinate = off"
+    assert summary == "\n".join(
+        [
+            "coordinate = 301",
+            "interface = 24",
+            "metal = 4",
+            "angles = 6",
+            "dihedrals = 4",
+            "basepair = 12",
+            "coplanarity = 6",
+            "chromophore = 2",
+            "chromophore angles = 4",
+            "chromophore omegas = 2",
+            "coordinate = off",
+        ]
     )
     assert format_constraints_summary({"metal": (0, 0, 0), "disabled": ["metal"]}) == "metal = off"
     assert (
         format_constraints_summary({"coord": 12, "metal": (2, 0, 0)})
-        == "coordinate = 12 \u00b7\u00b7\u00b7 metal = 2"
+        == "coordinate = 12\nmetal = 2"
     )
-    assert (
-        format_constraints_summary(
-            {"coord": 495, "iface": 9, "metal": (8, 12, 11), "basepair": (0, 0)}
-        )
-        == "coordinate = 495 \u00b7\u00b7\u00b7 interface = 9 \u00b7\u00b7\u00b7 "
-        "metal = 8 \u00b7\u00b7\u00b7 angles = 12 \u00b7\u00b7\u00b7 dihedrals = 11"
+    assert format_constraints_summary(
+        {"coord": 495, "iface": 9, "metal": (8, 12, 11), "basepair": (0, 0)}
+    ) == "\n".join(
+        [
+            "coordinate = 495",
+            "interface = 9",
+            "metal = 8",
+            "angles = 12",
+            "dihedrals = 11",
+        ]
     )
 
 
 def test_format_rmsd_summary_lines() -> None:
     assert format_rmsd_summary_lines({}) == []
     assert format_rmsd_summary_lines({"ca_rmsd": 0.25, "overall_heavy_rmsd": 0.4}) == [
-        ("RMSD", "Cα = 0.250 Å \u00b7\u00b7\u00b7 Complex = 0.400 Å")
+        ("RMSD", "Cα = 0.250 Å\nComplex = 0.400 Å")
     ]
     lines = format_rmsd_summary_lines(
         {
@@ -110,13 +122,20 @@ def test_format_rmsd_summary_lines() -> None:
     assert lines == [
         (
             "RMSD",
-            "Cα = 0.123 Å \u00b7\u00b7\u00b7 Protein = 0.234 Å \u00b7\u00b7\u00b7 "
-            "Chromophore = 0.010 Å \u00b7\u00b7\u00b7 Nucleic = 0.300 Å \u00b7\u00b7\u00b7 "
-            "Ligand = 0.400 Å \u00b7\u00b7\u00b7 Complex = 0.500 Å",
+            "\n".join(
+                [
+                    "Cα = 0.123 Å",
+                    "Protein = 0.234 Å",
+                    "Chromophore = 0.010 Å",
+                    "Nucleic = 0.300 Å",
+                    "Ligand = 0.400 Å",
+                    "Complex = 0.500 Å",
+                ]
+            ),
         ),
         (
             "Contacts",
-            "Ligand polar Δd = 0.050 / 0.120 Å \u00b7\u00b7\u00b7 Metal Δd = 0.020 / 0.040 Å",
+            "Ligand polar Δd = 0.050 / 0.120 Å\nMetal Δd = 0.020 / 0.040 Å",
         ),
     ]
 
@@ -136,29 +155,45 @@ def test_format_prep_summary_lines() -> None:
     }
     rows = format_prep_summary_lines(ps)
     assert rows == [
-        ("Pose", "200 residues \u00b7\u00b7\u00b7 A (185 protein), B (ATP), C (14 HOH)"),
+        (
+            "Pose",
+            "\n".join(
+                [
+                    "200 residues",
+                    "  A (185 protein)",
+                    "  B (ATP)",
+                    "  C (14 HOH)",
+                ]
+            ),
+        ),
         (
             "Preparation",
-            "14 waters kept (86 pruned) \u00b7\u00b7\u00b7 metal swaps HIS 63 -> HIS_D "
-            "\u00b7\u00b7\u00b7 chromophore CRO A:66 \u00b7\u00b7\u00b7 PTMs SEP A:42 "
-            "\u00b7\u00b7\u00b7 parameters ATP.params",
+            "\n".join(
+                [
+                    "kept 14 waters (86 pruned)",
+                    "metal swaps HIS 63 -> HIS_D",
+                    "chromophore CRO A:66",
+                    "PTMs SEP A:42",
+                    "parameters ATP.params",
+                ]
+            ),
         ),
     ]
     prefixed = format_prep_summary_lines(ps, label_prefix="Wildtype")
     assert len(prefixed) == 1
     assert prefixed[0][0] == "Wildtype"
-    assert "200 residues" in prefixed[0][1]
-    assert "14 waters kept (86 pruned)" in prefixed[0][1]
+    assert "200 residues\n  A (185 protein)" in prefixed[0][1]
+    assert "kept 14 waters (86 pruned)" in prefixed[0][1]
 
     excl = format_prep_summary_lines(
         {"waters_mode": "excluded", "waters_kept": 0, "waters_removed": 5}
     )
-    assert excl == [("Preparation", "0 waters kept (5 stripped)")]
+    assert excl == [("Preparation", "kept 0 waters (5 stripped)")]
 
     kept_all = format_prep_summary_lines(
         {"waters_mode": "all", "waters_kept": 12, "waters_removed": 0}
     )
-    assert kept_all == [("Preparation", "12 waters kept (all)")]
+    assert kept_all == [("Preparation", "kept 12 waters (all)")]
 
 
 def test_export_summary_and_batch_exporter(

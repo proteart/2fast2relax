@@ -123,9 +123,9 @@ def test_kv_block_multiline_continuation_alignment() -> None:
             ("Structure", "/work/1ATP_processed.cif"),
             (
                 "Parameters",
-                ["/work/1ATP_processed_ATP.params", "", "/work/1ATP_processed_MG.params"],
+                ["/work/1ATP_processed_ATP.params", "   ", "", "/work/1ATP_processed_MG.params"],
             ),
-            ("EmptySeq", ["", ""]),
+            ("EmptySeq", ["", "   "]),
             ("Elapsed", "4.20 s"),
         ]
     )
@@ -138,6 +138,23 @@ def test_kv_block_multiline_continuation_alignment() -> None:
         ]
     )
     assert "EmptySeq" not in seq_block
+
+    two_level = kv_block(
+        [
+            ("Pose", "501 residues\n  A (336 protein)\n   \n  C (ATP)"),
+            ("Schedule", ["full relax", "  10 cycles (scale = 2)"]),
+        ]
+    )
+    assert two_level == "\n".join(
+        [
+            "> Pose     : 501 residues",
+            "               A (336 protein)",
+            "               C (ATP)",
+            "> Schedule : full relax",
+            "               10 cycles (scale = 2)",
+        ]
+    )
+    assert "\t" not in two_level
 
 
 def test_warn_and_print_warn() -> None:

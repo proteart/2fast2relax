@@ -57,7 +57,7 @@ def print_protocol_banner(
 
 
 def kv_block(
-    rows: Sequence[tuple[str, str | Sequence[str] | None]],
+    rows: Sequence[tuple[str, str | Sequence[str | None] | None]],
     *,
     min_label_width: int = 0,
 ) -> str:
@@ -66,20 +66,22 @@ def kv_block(
     Multi-line strings (containing ``"\\n"``) and sequences of strings render each
     subsequent item on its own continuation line indented to align directly under
     the first character of the value (no ``>`` or ``:`` on continuation lines).
+    Empty or whitespace-only entries are omitted, while intentional leading
+    indentation (such as ``"  "`` on child lines) is preserved verbatim.
     """
     kept: list[tuple[str, list[str]]] = []
     for label, value in rows:
         if value is None:
             continue
         if isinstance(value, str):
-            lines = [part for part in value.split("\n") if part != ""]
+            lines = [part for part in value.split("\n") if part.strip()]
         else:
             lines = [
                 part
                 for item in value
                 if item is not None
                 for part in item.split("\n")
-                if part != ""
+                if part.strip()
             ]
         if lines:
             kept.append((label, lines))
@@ -97,7 +99,7 @@ def kv_block(
 
 
 def print_kv_block(
-    rows: Sequence[tuple[str, str | Sequence[str] | None]],
+    rows: Sequence[tuple[str, str | Sequence[str | None] | None]],
     *,
     min_label_width: int = 0,
     leading_blank: bool = False,

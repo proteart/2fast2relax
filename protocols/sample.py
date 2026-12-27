@@ -43,7 +43,6 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
-    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -253,13 +252,13 @@ def define_protocol(
                 ("Scorefunction", eff_scorefxn_name),
                 (
                     "Schedule",
-                    join_parts(
+                    [
                         f"{num_clones} clones",
                         relax_label,
-                        f"{num_cycles} cycles (scale = {relax_scale})",
+                        f"  {num_cycles} cycles (scale = {relax_scale})",
                         f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
                         f"separation = {separation_distance:g} Å ({pull_mode.upper()})",
-                    ),
+                    ],
                 ),
             ]
         )

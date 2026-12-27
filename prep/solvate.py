@@ -13,7 +13,6 @@ from scipy.spatial import cKDTree
 from core.cli import format_elapsed, infer_output_ext, is_cif_path, windows_to_wsl_path
 from core.console import (
     format_table,
-    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -549,13 +548,13 @@ def solvate_fixed_pose(
         )
 
     if verbose and not _in_batch:
-        opts = join_parts(
+        opts = [
             f"pH = {ph:g}",
             f"renumber = {renumber_mode}",
             "solvation = off" if not solvate else None,
             f"padding = {padding_nm:g} nm" if solvate else None,
             f"shell = {shell_nm:g} nm" if solvate else None,
-        )
+        ]
         print_protocol_banner("PROCESS")
         print_kv_block(
             [
@@ -622,9 +621,9 @@ def solvate_fixed_pose(
         print_section("SANITIZE & PARAMETERIZE")
         print_kv_block(
             [
-                ("Cleaned", join_parts(*clean_log.get("cleaned_parts", ())) or "none"),
-                ("Repaired", join_parts(*clean_log.get("repaired_parts", ())) or "none"),
-                ("Ligands", join_parts(*ligands_parts) if ligands_parts else None),
+                ("Cleaned", clean_log.get("cleaned_parts") or "none"),
+                ("Repaired", clean_log.get("repaired_parts") or "none"),
+                ("Ligands", ligands_parts or None),
             ]
         )
 
@@ -791,18 +790,18 @@ def solvate_fixed_pose(
                     maxIterations=quench_iterations,
                 )
             eff_dt_fs = min(timestep_fs, 1.0) if retried_safe else timestep_fs
-            dynamics_summary = join_parts(
+            dynamics_summary: str | list[str | None] = [
                 f"{platform.getName()}",
                 f"{num_fixed_atoms} fixed atoms",
                 f"equilibration = {sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
                 quench_part,
-            )
+            ]
         else:
-            dynamics_summary = join_parts(
+            dynamics_summary = [
                 f"{platform.getName()}",
                 f"{num_fixed_atoms} fixed atoms",
                 "minimization only",
-            )
+            ]
 
         # 11. Wrap waters to nearest periodic solute image and strip added bulk counterions
         state = simulation.context.getState(getPositions=True, enforcePeriodicBox=False)
@@ -898,16 +897,14 @@ def solvate_fixed_pose(
 
     if not solvate:
         if structural_waters:
-            waters_summary = (
-                f"{kept_waters} kept (structural, {len(distant_waters)} non-structural pruned)"
-            )
+            waters_summary = f"kept {kept_waters} waters (structural, {len(distant_waters)} non-structural pruned)"
         else:
-            waters_summary = f"{kept_waters} kept (no solvation)"
+            waters_summary = f"kept {kept_waters} waters (no solvation)"
     elif structural_waters:
-        waters_summary = f"{kept_waters} kept (structural, {len(distant_waters)} pruned)"
+        waters_summary = f"kept {kept_waters} waters (structural, {len(distant_waters)} pruned)"
     else:
         waters_summary = (
-            f"{kept_waters} kept (shell <= {shell_nm:g} nm, {len(distant_waters)} pruned)"
+            f"kept {kept_waters} waters (shell <= {shell_nm:g} nm, {len(distant_waters)} pruned)"
         )
 
     if verbose:

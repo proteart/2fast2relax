@@ -33,7 +33,7 @@ def _good_log(step: str) -> str:
     if step == "mutate":
         return (
             "=== 2FAST2RELAX : MUTATE ===\n\n"
-            "> Preparation : 10 waters kept (5 pruned)\n\n"
+            "> Preparation : kept 10 waters (5 pruned)\n\n"
             "=== POSE MUTAGENESIS ===\n\n"
             "Rank  Variant  Score (REU)\n"
             "--------------------------\n\n"
@@ -45,14 +45,14 @@ def _good_log(step: str) -> str:
     if step == "dock":
         return (
             "=== 2FAST2RELAX : DOCK ===\n\n"
-            "> Preparation : 10 waters kept (5 pruned)\n\n"
+            "> Preparation : kept 10 waters (5 pruned)\n\n"
             "=== POSE DOCKING SUMMARY ===\n\n"
             "> Best : Clone 1\n\n"
             "=== OUTPUT ===\n\n> Elapsed : 1.0 s\n"
         )
     return (
         f"=== 2FAST2RELAX : {step.upper()} ===\n\n"
-        "> Preparation : 10 waters kept (5 pruned)\n\n"
+        "> Preparation : kept 10 waters (5 pruned)\n\n"
         "=== OUTPUT ===\n\n> Elapsed : 1.0 s\n"
     )
 
@@ -153,7 +153,9 @@ def test_validate_log_contracts() -> None:
         assert st.validate_log_contracts(step, _good_log(step)) == []
 
     # Wrong trailing section header
-    bad_header = "=== 2FAST2RELAX : RELAX ===\n> 5 waters kept (1 pruned)\n=== SUMMARY ===\n"
+    bad_header = (
+        "=== 2FAST2RELAX : RELAX ===\n> Preparation : kept 5 waters (1 pruned)\n=== SUMMARY ===\n"
+    )
     errs = st.validate_log_contracts("relax", bad_header)
     assert any("OUTPUT" in e for e in errs)
 
@@ -162,9 +164,9 @@ def test_validate_log_contracts() -> None:
         errs = st.validate_log_contracts("score", _good_log("score") + f"\n{marker} noise\n")
         assert any(marker in e for e in errs)
 
-    # Missing waters kept line
+    # Missing kept waters line
     no_wat = "=== 2FAST2RELAX : SCORE ===\n=== OUTPUT ===\n"
-    assert any("waters kept" in e for e in st.validate_log_contracts("score", no_wat))
+    assert any("kept <N> waters" in e for e in st.validate_log_contracts("score", no_wat))
 
     # Missing second Rank  Variant table in mutate
     bad_mut = _good_log("mutate").replace("Rank  Variant", "Rank  Other", 1)

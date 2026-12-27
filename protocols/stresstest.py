@@ -37,7 +37,7 @@ DEFAULT_SEED = 42
 
 _SECTION_HEADER_RE = re.compile(r"^=== .+ ===$")
 _PROTOCOL_BANNER_RE = re.compile(r"^=== 2FAST2RELAX : (.+) ===$")
-_WATERS_KEPT_RE = re.compile(r"\b\d+ waters kept \(")
+_WATERS_KEPT_RE = re.compile(r"\bkept \d+ waters \(")
 _CLONE_HASH_RE = re.compile(r"Clone #\d+")
 _FORBIDDEN_LOG_MARKERS = (
     "PyRosetta-4",
@@ -116,7 +116,7 @@ def validate_log_contracts(step_name: str, log_text: str) -> list[str]:
     if step_name in {"relax", "score", "mutate", "sample", "dock", "dissociate"} and not (
         _WATERS_KEPT_RE.search(log_text)
     ):
-        errors.append("Missing standardized '<N> waters kept (...)' wording")
+        errors.append("Missing standardized 'kept <N> waters (...)' wording")
 
     if step_name == "mutate" and log_text.count("Rank  Variant") < 2:
         errors.append(
@@ -462,7 +462,7 @@ def run_stresstest(
                     ("Platform", platform),
                     (
                         "Parameters",
-                        join_parts(
+                        [
                             f"group_a = {DEFAULT_GROUP_A}",
                             f"group_b = {DEFAULT_GROUP_B}",
                             f"mutations = {DEFAULT_MUTATIONS}",
@@ -470,7 +470,7 @@ def run_stresstest(
                             f"clones = {DEFAULT_CLONES}",
                             f"distances = {' '.join(DEFAULT_DISTANCES)}",
                             f"seed = {DEFAULT_SEED}",
-                        ),
+                        ],
                     ),
                 ]
             )

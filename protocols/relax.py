@@ -37,7 +37,6 @@ from core.cli import (
     validate_relax_cli_args,
 )
 from core.console import (
-    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -235,7 +234,7 @@ def run_protocol(
                 ("Scorefunction", eff_sfxn),
                 (
                     "Schedule",
-                    join_parts(relax_label, f"{num_cycles} cycles (scale = {r_scale})"),
+                    [relax_label, f"  {num_cycles} cycles (scale = {r_scale})"],
                 ),
             ]
         )

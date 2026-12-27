@@ -47,7 +47,6 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
-    join_parts,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -217,15 +216,21 @@ def _build_tether_dock_runner(
 
     patch_com, patch_normal = compute_patch_normal_frame(pose, hotspot_indices, group_a, group_b)
     tether_info = {
-        "patch": join_parts(
-            f"{len(hotspot_indices)} hotspot residues",
-            f"COM = ({patch_com[0]:.2f}, {patch_com[1]:.2f}, {patch_com[2]:.2f})",
-            f"normal = ({patch_normal[0]:.3f}, {patch_normal[1]:.3f}, {patch_normal[2]:.3f})",
+        "patch": "\n".join(
+            [
+                f"{len(hotspot_indices)} hotspot residues",
+                f"COM = ({patch_com[0]:.2f}, {patch_com[1]:.2f}, {patch_com[2]:.2f})",
+                f"normal = ({patch_normal[0]:.3f}, {patch_normal[1]:.3f}, {patch_normal[2]:.3f})",
+            ]
         ),
-        "tether": join_parts(
-            f"offset = {'auto' if tether_offset is None else f'{tether_offset:g} Å'}",
-            f"stddev = {eff_tether_stddev:g} Å",
-            "stage 2 mobile jump" if stage2_mobile_jump else None,
+        "tether": "\n".join(
+            part
+            for part in (
+                f"offset = {'auto' if tether_offset is None else f'{tether_offset:g} Å'}",
+                f"stddev = {eff_tether_stddev:g} Å",
+                "stage 2 mobile jump" if stage2_mobile_jump else None,
+            )
+            if part is not None
         ),
     }
 
@@ -743,7 +748,7 @@ def define_protocol(
             if n_iface is not None
             else f"{''.join(group_a)} vs {''.join(group_b)} (cutoff = {interface_cutoff:g} Å)"
         )
-        setup_rows: list[tuple[str, str | None]] = [
+        setup_rows: list[tuple[str, str | list[str] | None]] = [
             ("Input", os.path.basename(prepared.input_pdb_path)),
             *format_prep_summary_lines(prepared.prep_summary),
             ("Interface", iface_desc),
@@ -756,12 +761,12 @@ def define_protocol(
         setup_rows.append(
             (
                 "Schedule",
-                join_parts(
+                [
                     f"{num_clones} clones",
                     relax_label,
-                    f"{num_cycles} cycles (scale = {relax_scale})",
+                    f"  {num_cycles} cycles (scale = {relax_scale})",
                     f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
-                ),
+                ],
             )
         )
         print_kv_block(setup_rows)

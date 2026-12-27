@@ -402,12 +402,14 @@ def define_protocol(
         )
         if use_relax:
             mode_part = f"{mode_label} (<= {shell_cutoff:g} Å)" if local_relax else mode_label
-            schedule_str = join_parts(
-                var_part, mode_part, f"{num_cycles} cycles (scale = {relax_scale})"
-            )
+            schedule_lines = [
+                var_part,
+                mode_part,
+                f"  {num_cycles} cycles (scale = {relax_scale})",
+            ]
         else:
-            schedule_str = join_parts(var_part, "fixed-neighbor", "0 cycles")
-        setup_rows: list[tuple[str, str | None]] = [
+            schedule_lines = [var_part, "fixed-neighbor", "  0 cycles"]
+        setup_rows: list[tuple[str, str | list[str] | None]] = [
             ("Input", os.path.basename(prepared.input_pdb_path)),
             *format_prep_summary_lines(prepared.prep_summary),
         ]
@@ -416,7 +418,7 @@ def define_protocol(
         setup_rows.extend(
             [
                 ("Scorefunction", eff_scorefxn_name),
-                ("Schedule", schedule_str),
+                ("Schedule", schedule_lines),
             ]
         )
         print_kv_block(setup_rows)
