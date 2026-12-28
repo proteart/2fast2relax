@@ -37,7 +37,7 @@ DEFAULT_SEED = 42
 
 _SECTION_HEADER_RE = re.compile(r"^=== .+ ===$")
 _PROTOCOL_BANNER_RE = re.compile(r"^=== 2FAST2RELAX : (.+) ===$")
-_WATERS_KEPT_RE = re.compile(r"\bkept \d+ waters \(")
+_WATERS_KEPT_RE = re.compile(r"\bkept \d+ waters? \(")
 _CLONE_HASH_RE = re.compile(r"Clone #\d+")
 _FORBIDDEN_LOG_MARKERS = (
     "PyRosetta-4",

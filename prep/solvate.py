@@ -15,6 +15,7 @@ from scipy.spatial import cKDTree
 from core.cli import format_elapsed, infer_output_ext, is_cif_path, windows_to_wsl_path
 from core.console import (
     format_table,
+    pluralize,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -704,7 +705,7 @@ def solvate_fixed_pose(
         if param_log.get("native_ptms"):
             ligands_parts.append(f"PTM = {', '.join(param_log['native_ptms'])}")
         if not detailed and param_log.get("added_atoms", 0) > 0:
-            ligands_parts.append(f"+{param_log['added_atoms']} atoms")
+            ligands_parts.append(f"+{pluralize(param_log['added_atoms'], 'atom')}")
         sanitize_rows: list[tuple[str, str | Sequence[str | None] | None]] = [
             ("Cleaned", clean_log.get("cleaned_parts") or "none"),
             ("Repaired", clean_log.get("repaired_parts") or "none"),
@@ -725,8 +726,8 @@ def solvate_fixed_pose(
                 diag_parts = [
                     f"GAFF2 = {len(param_log.get('gaff_registered', []))}",
                     f"Tier3 = {len(param_log.get('tier3_registered', []))}",
-                    f"+{param_log.get('added_atoms', 0)} atoms",
-                    f"+{param_log.get('added_bonds', 0)} bonds",
+                    f"+{pluralize(param_log.get('added_atoms', 0), 'atom')}",
+                    f"+{pluralize(param_log.get('added_bonds', 0), 'bond')}",
                 ]
                 sanitize_rows.append(("Details", ", ".join(diag_parts)))
         print_section("SANITIZE & PARAMETERIZE")
@@ -897,14 +898,14 @@ def solvate_fixed_pose(
             eff_dt_fs = min(timestep_fs, 1.0) if retried_safe else timestep_fs
             dynamics_summary = [
                 f"{platform.getName()}",
-                f"{num_fixed_atoms} fixed atoms",
+                pluralize(num_fixed_atoms, "fixed atom"),
                 f"equilibration = {sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
                 quench_part,
             ]
         else:
             dynamics_summary = [
                 f"{platform.getName()}",
-                f"{num_fixed_atoms} fixed atoms",
+                pluralize(num_fixed_atoms, "fixed atom"),
                 "minimization only",
             ]
 
@@ -1002,14 +1003,20 @@ def solvate_fixed_pose(
 
     if not solvate:
         if structural_waters:
-            waters_summary = f"kept {kept_waters} waters (structural, {len(distant_waters)} non-structural pruned)"
+            waters_summary = (
+                f"kept {pluralize(kept_waters, 'water')} "
+                f"(structural, {len(distant_waters)} non-structural pruned)"
+            )
         else:
-            waters_summary = f"kept {kept_waters} waters (no solvation)"
+            waters_summary = f"kept {pluralize(kept_waters, 'water')} (no solvation)"
     elif structural_waters:
-        waters_summary = f"kept {kept_waters} waters (structural, {len(distant_waters)} pruned)"
+        waters_summary = (
+            f"kept {pluralize(kept_waters, 'water')} (structural, {len(distant_waters)} pruned)"
+        )
     else:
         waters_summary = (
-            f"kept {kept_waters} waters (shell <= {shell_nm:g} nm, {len(distant_waters)} pruned)"
+            f"kept {pluralize(kept_waters, 'water')} "
+            f"(shell <= {shell_nm:g} nm, {len(distant_waters)} pruned)"
         )
 
     if verbose:
@@ -1018,7 +1025,9 @@ def solvate_fixed_pose(
             ("Waters", waters_summary),
         ]
         if detailed and bare_waters_protonated > 0:
-            solv_rows.append(("Protonated", f"{bare_waters_protonated} bare crystal waters"))
+            solv_rows.append(
+                ("Protonated", pluralize(bare_waters_protonated, "bare crystal water"))
+            )
         print_section("SOLVATION & STANDARDIZATION")
         print_kv_block(solv_rows)
         chain_rows = _mapping_entries_to_chain_rows(mapping_entries)

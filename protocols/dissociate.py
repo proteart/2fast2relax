@@ -43,6 +43,7 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
+    pluralize,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -269,7 +270,7 @@ def define_protocol(
         relax_label = "full relax" if full_relax else "local relax"
         num_cycles = resolve_relax_schedule(relax_scale)[0]
         dist_lines = [
-            f"{len(all_dists)} points (0..{all_dists[-1]:g} Å)",
+            f"{pluralize(len(all_dists), 'point')} (0..{all_dists[-1]:g} Å)",
             f"reference = {ref_distance:g} Å ({pull_mode.upper()})",
         ]
         if abs(scale - 1.0) > 1e-9:
@@ -279,7 +280,7 @@ def define_protocol(
             "dump = all clones" if dump_all_dir is not None else None,
         ]
         schedule_lines = format_relax_schedule_lines(
-            leading_lines=(f"{num_clones} clones", relax_label),
+            leading_lines=(pluralize(num_clones, "clone"), relax_label),
             num_cycles=num_cycles,
             relax_scale=relax_scale,
             pack_only=pack_only,
@@ -324,7 +325,8 @@ def define_protocol(
                 (
                     "Interface",
                     f"{''.join(group_a)} vs {''.join(group_b)} "
-                    f"({len(interface_residues)} residues, cutoff = {interface_cutoff:g} Å)",
+                    f"({pluralize(len(interface_residues), 'residue')}, "
+                    f"cutoff = {interface_cutoff:g} Å)",
                 ),
                 ("Distances", dist_lines),
                 ("Scorefunction", sfxn_label),

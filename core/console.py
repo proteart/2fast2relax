@@ -134,6 +134,11 @@ def join_parts(*parts: str | None, sep: str = " \u00b7\u00b7\u00b7 ") -> str:
     return sep.join(part for part in parts if part is not None and part != "")
 
 
+def pluralize(count: int, singular: str, plural: str | None = None) -> str:
+    """Format an integer count with its singular or plural noun."""
+    return f"{count} {singular if count == 1 else (plural or singular + 's')}"
+
+
 def format_table(
     headers: Sequence[str],
     rows: Sequence[Sequence[str]],

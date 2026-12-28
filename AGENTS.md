@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 100 pytest tests (76 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
+└── tests/                     # 102 pytest tests (78 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -68,7 +68,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `core/__init__.py` | None | Exposes `cli`, `console`, and `constants` submodules. |
 | `core/constants.py` | None | Physical cutoffs, restraint tolerances/stddevs, score weights, `CHAIN_ID_POOL`, residue sets, protocol defaults. |
 | `core/cli.py` | None | `argparse` flag builders (`add_verbosity_flags`, `add_relax_scope_flag`, standardized `--waters`/`--deprotonation`/`--pymol`), path/WSL normalizers, mode/DOF/scale validators, `run_batch_cli`. |
-| `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner`, `print_protocol_banner` (default `leading_blank=True`), flush multi-line `kv_block`, `warn`, `join_parts` (` ··· `), `format_table` (right-trimmed rows), and live `StreamTable`. |
+| `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner`, `print_protocol_banner` (default `leading_blank=True`), flush multi-line `kv_block`, `warn`, `join_parts` (` ··· `), `pluralize`, `format_table` (right-trimmed rows), and live `StreamTable`. |
 | `prep/__init__.py` | OpenMM stack | Re-exports `generate_rosetta_params`, `parse_rosetta_params`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`. |
 | `prep/reformat.py` | OpenMM, PDBFixer | L0: Raw PDB/mmCIF sanitization, AltLoc/chain-break handling, PDBFixer heavy-atom/loop repair, chain/residue standardization. |
 | `prep/params.py` | OpenMM, RDKit, OpenFF | L1: 3-tier ligand/PTM/chromophore parameterization (user `.params`, GAFF2, Tier-3 frozen XML) and `.params` ICOOR generation. |
@@ -197,12 +197,12 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 76 passed, 24 deselected, 0 skipped
+#    Expect: 78 passed, 24 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 76 passed, 24 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 99 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 78 passed, 24 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 101 passed, 1 skipped (opt-in --stresstest)
 #    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v
 

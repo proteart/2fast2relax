@@ -164,6 +164,10 @@ def test_validate_log_contracts() -> None:
         errs = st.validate_log_contracts("score", _good_log("score") + f"\n{marker} noise\n")
         assert any(marker in e for e in errs)
 
+    # Singular 'kept 1 water (...)' is also valid
+    one_wat = _good_log("score").replace("kept 10 waters (5 pruned)", "kept 1 water (2 pruned)")
+    assert st.validate_log_contracts("score", one_wat) == []
+
     # Missing kept waters line
     no_wat = "=== 2FAST2RELAX : SCORE ===\n=== OUTPUT ===\n"
     assert any("kept <N> waters" in e for e in st.validate_log_contracts("score", no_wat))

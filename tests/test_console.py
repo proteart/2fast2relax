@@ -10,6 +10,7 @@ from core.console import (
     format_table,
     join_parts,
     kv_block,
+    pluralize,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -171,6 +172,20 @@ def test_join_parts() -> None:
     assert join_parts("a", None, "", "b", "c") == "a \u00b7\u00b7\u00b7 b \u00b7\u00b7\u00b7 c"
     assert join_parts("x", "y", sep=", ") == "x, y"
     assert join_parts(None, "") == ""
+
+
+def test_pluralize() -> None:
+    assert pluralize(0, "clone") == "0 clones"
+    assert pluralize(1, "clone") == "1 clone"
+    assert pluralize(2, "clone") == "2 clones"
+    assert pluralize(1, "point") == "1 point"
+    assert pluralize(3, "point") == "3 points"
+    assert pluralize(1, "variant") == "1 variant"
+    assert pluralize(0, "water") == "0 waters"
+    assert pluralize(1, "water") == "1 water"
+    assert pluralize(0, "entry", "entries") == "0 entries"
+    assert pluralize(1, "entry", "entries") == "1 entry"
+    assert pluralize(4, "entry", "entries") == "4 entries"
 
 
 def test_format_table_behavior() -> None:

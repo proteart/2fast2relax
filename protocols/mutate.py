@@ -42,6 +42,7 @@ from core.cli import (
 from core.console import (
     StreamTable,
     join_parts,
+    pluralize,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -407,9 +408,7 @@ def define_protocol(
         else:
             mode_label = "fixed-neighbor"
         num_cycles = resolve_relax_schedule(relax_scale)[0] if use_relax else 0
-        var_part = (
-            f"{n_var} {'variant' if n_var == 1 else 'variants'}{', saturation' if saturate else ''}"
-        )
+        var_part = f"{pluralize(n_var, 'variant')}{', saturation' if saturate else ''}"
         extra_schedule: list[str] = []
         if saturate:
             if not include_wt:
@@ -763,7 +762,7 @@ def run_protocol(
                     prepared, out_pdb, pose=v["pose"], verbose=False, start_time=None
                 )
                 dumped_paths.append(out_pdb)
-            output_label = f"{len(dumped_paths)} mutant structure(s) -> {target_dir}"
+            output_label = f"{pluralize(len(dumped_paths), 'mutant structure')} -> {target_dir}"
 
     result["dumped_paths"] = dumped_paths
 

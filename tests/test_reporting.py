@@ -195,6 +195,16 @@ def test_format_prep_summary_lines() -> None:
     )
     assert kept_all == [("Preparation", "kept 12 waters (all)")]
 
+    singular = format_prep_summary_lines(
+        {"n_residues": 1, "waters_mode": "structural", "waters_kept": 1, "waters_removed": 5}
+    )
+    assert singular == [("Pose", "1 residue"), ("Preparation", "kept 1 water (5 pruned)")]
+
+    singular_all = format_prep_summary_lines(
+        {"waters_mode": "all", "waters_kept": 1, "waters_removed": 0}
+    )
+    assert singular_all == [("Preparation", "kept 1 water (all)")]
+
 
 def test_export_summary_and_batch_exporter(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1067,3 +1077,190 @@ def test_protocol_banner_permutations(
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = orig
+
+
+def test_singular_count_formatting(
+    import_with_pyrosetta_stub,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify singular counts (1 clone, 1 variant, 1 contact, 1 residue, 1 cycle) avoid plural -s."""
+    from engine.reporting import format_relax_schedule_lines
+
+    assert format_relax_schedule_lines(num_cycles=1) == ["1 cycle"]
+    assert format_relax_schedule_lines(num_cycles=1, relax_scale=1) == ["1 cycle (scale = 1)"]
+
+    # Interface size = 1 residue
+    pose = _make_fake_pose()
+    iface_cfg = {"A_B": {"group_a": ["A"], "group_b": ["B"]}}
+    iface_metrics = {
+        "A_B": {
+            "chains": (["A"], ["B"]),
+            "complexed_score": -100.0,
+            "group_a_score_sep": -45.0,
+            "group_b_score_sep": -45.0,
+            "separated_score": -90.0,
+            "interface_ΔG": -10.0,
+            "per_residue_ΔG": {1: -10.0},
+            "per_residue_pair_ΔG": {1: -8.0},
+            "per_residue_reorg_ΔG": {1: -2.0},
+            "interface_res_sum": -10.0,
+            "non_interface_reorg": 0.0,
+            "whole_body_residual": 0.0,
+            "size": 1,
+            "composition": {"hydrophobic": 1, "polar": 0, "charged": 0},
+        }
+    }
+    print_interface_iteration_report(pose, iface_cfg, iface_metrics, show_per_residue=True)
+    out_iface = capsys.readouterr().out
+    assert "> Size        : 1 residue\n" in out_iface
+    assert "1 residues" not in out_iface
+
+    # Mutation table with 1 contact
+    print_mutation_ensemble_report(
+        [
+            {
+                "tag": "A10G",
+                "mut_score": -100.0,
+                "ddg": -1.0,
+                "shell_ddg": -0.5,
+                "d_fa_rep": 0.0,
+                "sidechains": [
+                    {"chain": "A", "pdb_num": "10", "mut_aa1": "G", "chis": [], "contacts_4A": 1}
+                ],
+            }
+        ]
+    )
+    out_mut_tbl = capsys.readouterr().out
+    assert "G (chi = -, 1 contact)" in out_mut_tbl
+    assert "1 contacts" not in out_mut_tbl
+
+    # Protocol banners with singular counts (1 clone, 1 residue, 1 variant)
+    class _StopAfterBanner(RuntimeError):
+        pass
+
+    def _stop(*_a, **_kw):
+        raise _StopAfterBanner
+
+    fake_pose = SimpleNamespace(
+        clone=lambda: fake_pose,
+        fold_tree=lambda *_a: None,
+        total_residue=lambda: 2,
+    )
+    prepared = SimpleNamespace(
+        pose=fake_pose,
+        initial=fake_pose,
+        virtual_root=3,
+        input_pdb_path="1abc.cif",
+        chain_ids=["A", "B"],
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        base_scorefxn_cartesian=SimpleNamespace(),
+        base_scorefxn_torsion=SimpleNamespace(),
+        coordinating_res_indices=[],
+        pocket_res_indices=[],
+        chromophore_res_indices=[],
+        pmm=None,
+        prep_summary={"n_residues": 1, "chains": ["A (1 protein)"]},
+    )
+
+    sample_proto = import_with_pyrosetta_stub("protocols.sample")
+    monkeypatch.setattr(sample_proto, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    monkeypatch.setattr(sample_proto, "build_interface_fold_tree", lambda *_a, **_kw: (None, 1, 2))
+    monkeypatch.setattr(sample_proto, "score_and_report_dry", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        sample_proto, "collect_group_interface_residues", lambda *_a, **_kw: ({}, [1])
+    )
+    monkeypatch.setattr(sample_proto, "build_separated_interface_dict", lambda *_a, **_kw: {})
+    monkeypatch.setattr(sample_proto, "resolve_mobility_selection", _stop)
+    with pytest.raises(_StopAfterBanner):
+        sample_proto.define_protocol(prepared, group_a="A", group_b="B", num_clones=1, verbose=True)
+    out_sample = capsys.readouterr().out
+    assert "1 clone\n" in out_sample
+    assert "1 clones" not in out_sample
+    assert "(1 residue, cutoff =" in out_sample
+    assert "1 residues" not in out_sample
+
+    dissoc_proto = import_with_pyrosetta_stub("protocols.dissociate")
+    monkeypatch.setattr(dissoc_proto, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    monkeypatch.setattr(dissoc_proto, "build_interface_fold_tree", lambda *_a, **_kw: (None, 1, 2))
+    monkeypatch.setattr(dissoc_proto, "score_and_report_dry", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        dissoc_proto, "collect_group_interface_residues", lambda *_a, **_kw: ({}, [1])
+    )
+    monkeypatch.setattr(dissoc_proto, "build_separated_interface_dict", lambda *_a, **_kw: {})
+    monkeypatch.setattr(dissoc_proto, "resolve_mobility_selection", _stop)
+    with pytest.raises(_StopAfterBanner):
+        dissoc_proto.define_protocol(
+            prepared,
+            group_a="A",
+            group_b="B",
+            num_clones=1,
+            distances=[2.0],
+            verbose=True,
+        )
+    out_dissoc = capsys.readouterr().out
+    assert "1 clone\n" in out_dissoc
+    assert "1 clones" not in out_dissoc
+    assert "(1 residue, cutoff =" in out_dissoc
+    assert "2 points (0..2 Å)" in out_dissoc
+
+    dock_proto = import_with_pyrosetta_stub("protocols.dock")
+    monkeypatch.setattr(dock_proto, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    monkeypatch.setattr(dock_proto, "build_interface_fold_tree", lambda *_a, **_kw: (None, 1, 2))
+    monkeypatch.setattr(dock_proto, "score_and_report_dry", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        dock_proto,
+        "ScoreFunctionFactory",
+        SimpleNamespace(create_score_function=lambda *_a: SimpleNamespace()),
+    )
+    monkeypatch.setattr(
+        dock_proto,
+        "_build_interface_dock_runner",
+        lambda *_a, **_kw: (1, 0.0, [], None, _stop, 1),
+    )
+    monkeypatch.setattr(dock_proto, "extract_subpose_by_chains", _stop)
+    with pytest.raises(_StopAfterBanner):
+        dock_proto.define_protocol(
+            prepared, group_a="A", group_b="B", num_clones=1, jitter_scale=0.0, verbose=True
+        )
+    out_dock = capsys.readouterr().out
+    assert "1 clone\n" in out_dock
+    assert "1 clones" not in out_dock
+    assert "(1 residue, cutoff =" in out_dock
+
+    mutate_proto = import_with_pyrosetta_stub("protocols.mutate")
+    prepared.chromophore_res_indices = set()
+    prepared.coordinating_res_indices = set()
+    monkeypatch.setattr(mutate_proto, "reset_score_weights", lambda *_a, **_kw: SimpleNamespace())
+    monkeypatch.setattr(
+        mutate_proto,
+        "ScoreFunctionFactory",
+        SimpleNamespace(create_score_function=lambda *_a: SimpleNamespace()),
+    )
+    monkeypatch.setattr(mutate_proto, "resolve_mobility_selection", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        mutate_proto,
+        "get_residue_sets",
+        lambda *_a, **_kw: {
+            "chromophore": set(),
+            "virtual": set(),
+            "water": set(),
+            "metal": set(),
+            "ligand": set(),
+        },
+    )
+    fake_pose.residue = lambda _i: SimpleNamespace(name1=lambda: "A")
+    monkeypatch.setattr(mutate_proto, "parse_mutate_variants", lambda _s: [["A:10G"]])
+    monkeypatch.setattr(
+        mutate_proto,
+        "resolve_mutation_token",
+        lambda _p, _tok, **_kw: (1, "A", "10", "G"),
+    )
+    fake_pose.remove_constraints = _stop
+    monkeypatch.setattr(mutate_proto, "validate_mutation_target", lambda *_a, **_kw: None)
+    with pytest.raises(_StopAfterBanner):
+        mutate_proto.define_protocol(prepared, mutate=["A:10G"], verbose=True)
+    out_mutate = capsys.readouterr().out
+    assert "1 variant\n" in out_mutate
+    assert "1 variants" not in out_mutate

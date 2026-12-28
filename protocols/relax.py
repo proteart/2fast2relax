@@ -37,6 +37,7 @@ from core.cli import (
     validate_relax_cli_args,
 )
 from core.console import (
+    pluralize,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -349,7 +350,9 @@ def run_protocol(
         num_dumped_cycles = max(0, len(history) - 1) if len(history) >= 2 else total_cycles
         output_rows: list[tuple[str, str | None]] = [("Output", dumped_path)]
         if dump_all_dir is not None:
-            output_rows.append(("Dumped", f"{num_dumped_cycles} cycle poses -> {dump_all_dir}"))
+            output_rows.append(
+                ("Dumped", f"{pluralize(num_dumped_cycles, 'cycle pose')} -> {dump_all_dir}")
+            )
         output_rows.append(("Export", export_summary))
         output_rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
         print_section("OUTPUT")

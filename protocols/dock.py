@@ -47,6 +47,7 @@ from core.cli import (
 )
 from core.console import (
     StreamTable,
+    pluralize,
     print_kv_block,
     print_protocol_banner,
     print_section,
@@ -225,7 +226,7 @@ def _build_tether_dock_runner(
     tether_info = {
         "patch": "\n".join(
             [
-                f"{len(hotspot_indices)} hotspot residues",
+                pluralize(len(hotspot_indices), "hotspot residue"),
                 f"COM = ({patch_com[0]:.2f}, {patch_com[1]:.2f}, {patch_com[2]:.2f})",
                 f"normal = ({patch_normal[0]:.3f}, {patch_normal[1]:.3f}, {patch_normal[2]:.3f})",
             ]
@@ -753,7 +754,7 @@ def define_protocol(
         num_cycles = resolve_relax_schedule(relax_scale)[0]
         iface_desc = (
             f"{''.join(group_a)} vs {''.join(group_b)} "
-            f"({n_iface} residues, cutoff = {interface_cutoff:g} Å)"
+            f"({pluralize(n_iface, 'residue')}, cutoff = {interface_cutoff:g} Å)"
             if n_iface is not None
             else f"{''.join(group_a)} vs {''.join(group_b)} (cutoff = {interface_cutoff:g} Å)"
         )
@@ -775,7 +776,7 @@ def define_protocol(
             "dump = all clones" if dump_all else None,
         ]
         schedule_lines = format_relax_schedule_lines(
-            leading_lines=(f"{num_clones} clones", relax_label),
+            leading_lines=(pluralize(num_clones, "clone"), relax_label),
             num_cycles=num_cycles,
             relax_scale=relax_scale,
             pack_only=pack_only,
@@ -1027,7 +1028,7 @@ def run_protocol(
                 f"{base_stem}_rank{rank:0{r_w}d}_clone{entry['clone']:0{c_w}d}_docked{out_ext}",
             )
             dump_prepared_pose(prepared, clone_pdb, pose=entry["pose"], verbose=False)
-        dumped_clones_msg = f"{len(ranked)} ranked clone pose(s) -> {dump_dir}"
+        dumped_clones_msg = f"{pluralize(len(ranked), 'ranked clone pose')} -> {dump_dir}"
 
     export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:

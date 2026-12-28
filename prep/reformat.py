@@ -10,7 +10,7 @@ import openmm as mm
 from openmm import app, unit
 from pdbfixer import PDBFixer
 
-from core.console import print_warn
+from core.console import pluralize, print_warn
 from core.constants import (
     CHAIN_ID_POOL,
     CHROMOPHORE_RESIDUES,
@@ -1828,27 +1828,33 @@ def prepare_cleaned_solute(
     if clean_stats["altloc_residues_resolved"] > 0:
         cleaned_parts.append(f"{clean_stats['altloc_residues_resolved']} AltLoc")
     if clean_stats["buffer_residues_stripped"]:
-        cleaned_parts.append(f"{len(clean_stats['buffer_residues_stripped'])} buffers")
+        cleaned_parts.append(pluralize(len(clean_stats["buffer_residues_stripped"]), "buffer"))
     if clean_stats["glycans_stripped"]:
-        cleaned_parts.append(f"{len(clean_stats['glycans_stripped'])} glycans")
+        cleaned_parts.append(pluralize(len(clean_stats["glycans_stripped"]), "glycan"))
     if clean_stats["waters_stripped_early"] > 0:
-        cleaned_parts.append(f"{clean_stats['waters_stripped_early']} crystal waters")
+        cleaned_parts.append(pluralize(clean_stats["waters_stripped_early"], "crystal water"))
     if clean_stats["zero_occ_atoms_stripped"] > 0:
-        cleaned_parts.append(f"{clean_stats['zero_occ_atoms_stripped']} zero-occupancy atoms")
+        cleaned_parts.append(
+            pluralize(clean_stats["zero_occ_atoms_stripped"], "zero-occupancy atom")
+        )
     if clean_stats["nan_atoms_stripped"] > 0:
-        cleaned_parts.append(f"{clean_stats['nan_atoms_stripped']} NaN atoms")
+        cleaned_parts.append(pluralize(clean_stats["nan_atoms_stripped"], "NaN atom"))
     if clean_stats["chain_breaks_split"] > 0:
-        cleaned_parts.append(f"{clean_stats['chain_breaks_split']} gaps split")
+        cleaned_parts.append(f"{pluralize(clean_stats['chain_breaks_split'], 'gap')} split")
     if clean_stats["single_res_stubs_dropped"]:
-        cleaned_parts.append(f"{len(clean_stats['single_res_stubs_dropped'])} stubs dropped")
+        cleaned_parts.append(
+            f"{pluralize(len(clean_stats['single_res_stubs_dropped']), 'stub')} dropped"
+        )
     if clean_stats["five_prime_phosphates_stripped"] > 0:
         cleaned_parts.append(f"{clean_stats['five_prime_phosphates_stripped']} 5'-P stripped")
     if clean_stats["ligand_atom_names_deduped"] > 0:
         cleaned_parts.append(
-            f"{clean_stats['ligand_atom_names_deduped']} ligand names deduplicated"
+            f"{pluralize(clean_stats['ligand_atom_names_deduped'], 'ligand name')} deduplicated"
         )
     if clean_stats["metal_conects_stripped"] > 0:
-        cleaned_parts.append(f"{clean_stats['metal_conects_stripped']} metal CONECT records")
+        cleaned_parts.append(
+            pluralize(clean_stats["metal_conects_stripped"], "metal CONECT record")
+        )
     if clean_stats.get("conect_overflow_skipped"):
         extra_msg = (
             " (including inline chromophore peptide links!)"

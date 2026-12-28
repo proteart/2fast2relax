@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from core.cli import windows_to_wsl_path
+from core.console import pluralize
 from engine.primitives import _residue_display_label
 
 if TYPE_CHECKING:
@@ -33,8 +34,7 @@ def format_export_summary(
     """Format written CSV/JSON export paths (one path per line), or None."""
     parts: list[str] = []
     if csv_path is not None:
-        row_word = "row" if n_rows == 1 else "rows"
-        parts.append(f"{csv_path} ({n_rows} {row_word})")
+        parts.append(f"{csv_path} ({pluralize(n_rows, 'row')})")
     if json_path is not None:
         parts.append(json_path)
     return "\n".join(parts) if parts else None

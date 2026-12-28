@@ -25,7 +25,7 @@ from pyrosetta.rosetta.core.scoring import ScoreFunction
 from pyrosetta.rosetta.utility import vector1_core_chemical_VariantType
 
 from core.cli import is_cif_path, windows_to_wsl_path
-from core.console import print_warn
+from core.console import pluralize, print_warn
 from core.constants import (
     METAL_COORDINATION_CUTOFF,
     METAL_COORDINATION_PREFILTER_PAD,
@@ -1028,7 +1028,7 @@ def _summarize_chain_tags(pose: Pose, chain_starts: list[int], chain_ends: list[
             else:
                 tags.append(f"{cid} ({','.join(uniq)})")
         else:
-            tags.append(f"{cid} ({total} residues)")
+            tags.append(f"{cid} ({pluralize(total, 'residue')})")
     return tags
 
 

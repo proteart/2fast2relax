@@ -10,6 +10,7 @@ from core.console import (
 )
 from core.console import (
     join_parts,
+    pluralize,
     print_kv_block,
     print_section,
 )
@@ -194,9 +195,9 @@ def format_relax_schedule_lines(
 
     if num_cycles is not None:
         if relax_scale is not None:
-            lines.append(f"{num_cycles} cycles (scale = {relax_scale})")
+            lines.append(f"{pluralize(num_cycles, 'cycle')} (scale = {relax_scale})")
         else:
-            lines.append(f"{num_cycles} cycles")
+            lines.append(pluralize(num_cycles, "cycle"))
 
     mode_label: str | None = None
     if pack_only:
@@ -343,7 +344,7 @@ def format_prep_summary_lines(
     chains = prep_summary.get("chains") or ()
     pose_lines: list[str] = []
     if n_res is not None:
-        pose_lines.append(f"{n_res} residues")
+        pose_lines.append(pluralize(n_res, "residue"))
     pose_lines.extend(str(c) for c in chains)
     pose_val = "\n".join(pose_lines)
 
@@ -358,11 +359,11 @@ def format_prep_summary_lines(
             prep_parts.append("waters = none")
     elif waters_mode == "all":
         if waters_kept:
-            prep_parts.append(f"kept {waters_kept} waters (all)")
+            prep_parts.append(f"kept {pluralize(waters_kept, 'water')} (all)")
         else:
             prep_parts.append("waters = all")
     elif waters_kept or waters_removed:
-        prep_parts.append(f"kept {waters_kept} waters ({waters_removed} pruned)")
+        prep_parts.append(f"kept {pluralize(waters_kept, 'water')} ({waters_removed} pruned)")
 
     metal_swaps = prep_summary.get("metal_swaps") or ()
     if metal_swaps:
@@ -535,7 +536,7 @@ def print_interface_iteration_report(
             print_kv_block(
                 [
                     ("Sum check", sum_check),
-                    ("Size", f"{metrics['size']} residues"),
+                    ("Size", pluralize(metrics["size"], "residue")),
                     ("Composition", comp_str),
                 ],
                 leading_blank=True,
@@ -852,9 +853,6 @@ def print_pose_ddg_report(
         format_table(headers, rows, sep="  ", alignments=("<", ">", ">", ">"), footer_row=total_row)
     )
 
-    def _res_word(n: int) -> str:
-        return "residue" if n == 1 else "residues"
-
     mut_rows = ddg_result["mutated_residues"]
     summary_rows: list[tuple[str, str | None]]
     if mut_rows:
@@ -865,18 +863,19 @@ def print_pose_ddg_report(
         summary_rows = [
             (f"Mutated ({n_mut})", mut_tags),
             (
-                f"Mutated site ({n_mut} {_res_word(n_mut)})",
+                f"Mutated site ({pluralize(n_mut, 'residue')})",
                 (
                     f"{ddg_result['mut_site_ddg']:+.3f} REU "
                     f"(Δref = {ddg_result['mut_site_d_ref']:+.3f})"
                 ),
             ),
             (
-                f"Local shell <= {ddg_result['shell_cutoff']:.1f} Å ({n_shell} {_res_word(n_shell)})",
+                f"Local shell <= {ddg_result['shell_cutoff']:.1f} Å "
+                f"({pluralize(n_shell, 'residue')})",
                 f"{ddg_result['shell_ddg']:+.3f} REU",
             ),
             (
-                f"Remote drift ({n_remote} {_res_word(n_remote)})",
+                f"Remote drift ({pluralize(n_remote, 'residue')})",
                 f"{ddg_result['remote_ddg']:+.3f} REU",
             ),
             ("Aligned Cα RMSD", f"{ddg_result['ca_rmsd']:.3f} Å"),
@@ -995,7 +994,9 @@ def _format_mutation_table(
         sc_parts = []
         for s in e["sidechains"]:
             chi_s = "/".join(f"{c:.0f}" for c in s["chis"]) if s["chis"] else "-"
-            sc_parts.append(f"{s['mut_aa1']} (chi = {chi_s}, {s['contacts_4A']} contacts)")
+            sc_parts.append(
+                f"{s['mut_aa1']} (chi = {chi_s}, {pluralize(s['contacts_4A'], 'contact')})"
+            )
         sc_summary = ", ".join(sc_parts)
 
         base = (
