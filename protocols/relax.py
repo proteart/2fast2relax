@@ -70,6 +70,12 @@ from engine.prepare import (
     PreparedPose,
     prepare_pose,
 )
+from engine.reporting import (
+    format_mobility_summary,
+    format_relax_schedule_lines,
+    format_restraint_overrides,
+    format_scorefunction_label,
+)
 
 __all__ = [
     "define_protocol",
@@ -223,24 +229,85 @@ def run_protocol(
         if output_pdb is not None and proto_kw.get("output_format", "auto") == "auto":
             proto_kw["output_format"] = "cif" if is_cif_path(output_pdb_path) else "pdb"
 
-    r_scale = proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
+    rc: RelaxConfig | None = proto_kw.get("relax_config")
+    cc: ConstraintConfig | None = proto_kw.get("constraint_config")
+    r_scale = (
+        rc.relax_scale if rc is not None else proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
+    )
     total_cycles, _, _ = resolve_relax_schedule(r_scale)
-    num_cycles = 0 if score_only else total_cycles
+    eff_score_only = bool(rc.score_only if rc is not None else score_only)
+    num_cycles = 0 if eff_score_only else total_cycles
     is_local = bool(proto_kw.get("shell_cutoff") is not None or proto_kw.get("mobile_residues"))
     relax_label = "local relax" if is_local else "full relax"
     eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
     if verbose:
-        schedule_lines = [relax_label, f"{num_cycles} cycles (scale = {r_scale})"]
-        eff_smallshear = float(proto_kw.get("smallshear", 0.0) or 0.0)
-        if not score_only and eff_smallshear > 0.0:
-            ss_suffix = ", constant" if proto_kw.get("smallshear_constant", False) else ""
-            schedule_lines.append(f"smallshear (scale = {eff_smallshear:g}{ss_suffix})")
+        ps = prepared.prep_summary or {}
+        sfxn_label = format_scorefunction_label(eff_sfxn, score_waters=bool(prepared.score_waters))
+        schedule_lines = format_relax_schedule_lines(
+            leading_lines=() if eff_score_only else (relax_label,),
+            num_cycles=None if eff_score_only else num_cycles,
+            relax_scale=None if eff_score_only else r_scale,
+            score_only=eff_score_only,
+            pack_only=bool(rc.pack_only if rc is not None else proto_kw.get("pack_only", False)),
+            min_only=bool(rc.min_only if rc is not None else proto_kw.get("min_only", False)),
+            torsion_only=bool(
+                rc.torsion_only if rc is not None else proto_kw.get("torsion_only", False)
+            ),
+            cartesian_only=bool(
+                rc.cartesian_only if rc is not None else proto_kw.get("cartesian_only", False)
+            ),
+            sidechain_only=bool(
+                rc.sidechain_only if rc is not None else proto_kw.get("sidechain_only", False)
+            ),
+            backbone_only=bool(
+                rc.backbone_only if rc is not None else proto_kw.get("backbone_only", False)
+            ),
+            reference=rc.reference if rc is not None else proto_kw.get("reference"),
+            smallshear=float(proto_kw.get("smallshear", 0.0) or 0.0),
+            smallshear_constant=bool(proto_kw.get("smallshear_constant", False)),
+            torsion_max_iter=(
+                rc.torsion_max_iter
+                if rc is not None
+                else proto_kw.get("torsion_max_iter", CONSTRAINED_TORSION_MINIMIZER_ITERATIONS)
+            ),
+            cartesian_max_iter=(
+                rc.cartesian_max_iter
+                if rc is not None
+                else proto_kw.get("cartesian_max_iter", CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS)
+            ),
+            tolerance=(
+                rc.tolerance
+                if rc is not None
+                else proto_kw.get("tolerance", CONSTRAINED_MINIMIZER_TOLERANCE)
+            ),
+            seed=ps.get("seed", prep_kw.get("seed")),
+            threads=ps.get("threads", prep_kw.get("threads", 1)),
+            use_pymol=bool(
+                proto_kw.get("use_pymol")
+                if proto_kw.get("use_pymol") is not None
+                else ps.get("use_pymol", prepared.pmm is not None)
+            ),
+            extra_flags=ps.get("extra_flags", prep_kw.get("extra_flags", "")),
+            trailing_lines=("dump = all cycles",) if (dump_all and not eff_score_only) else (),
+        )
+        mobility_val = format_mobility_summary(
+            proto_kw.get("mobile_residues"),
+            proto_kw.get("fixed_residues"),
+            proto_kw.get("shell_cutoff"),
+        )
+        restraints_val = (
+            None
+            if eff_score_only
+            else format_restraint_overrides(cc if cc is not None else proto_kw)
+        )
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
-                *format_prep_summary_lines(prepared.prep_summary),
-                ("Scorefunction", eff_sfxn),
+                *format_prep_summary_lines(ps),
+                ("Scorefunction", sfxn_label),
                 ("Schedule", schedule_lines),
+                ("Mobility", mobility_val),
+                ("Restraints", restraints_val),
             ]
         )
 

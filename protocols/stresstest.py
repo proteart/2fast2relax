@@ -468,6 +468,7 @@ def run_stresstest(
                     ("Input", input_source),
                     ("Directory", str(workdir)),
                     ("Platform", platform),
+                    ("Keep files", "on" if keep_files else None),
                     (
                         "Parameters",
                         [

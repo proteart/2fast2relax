@@ -776,3 +776,355 @@ def test_relax_schedule_banner_smallshear(
     )
     out_score = capsys.readouterr().out
     assert "smallshear" not in out_score
+
+
+def test_shared_banner_formatters() -> None:
+    from engine.config import ConstraintConfig
+    from engine.export import build_score_export
+    from engine.reporting import (
+        format_jitter_line,
+        format_mobility_summary,
+        format_relax_schedule_lines,
+        format_restraint_overrides,
+        format_scorefunction_label,
+    )
+
+    # 1. Scorefunction label vs raw export schema
+    assert format_scorefunction_label("ref2015_cart") == "ref2015_cart"
+    assert (
+        format_scorefunction_label("ref2015_cart", score_waters=True)
+        == "ref2015_cart (with waters)"
+    )
+    rows, payload = build_score_export(
+        {
+            "mode": "ddg",
+            "scorefxn_name": "ref2015_cart",
+            "wt_score": -100.0,
+            "mut_score": -98.0,
+            "total_ddg": 2.0,
+        },
+        input_pdb="in.pdb",
+        mut_pdb="mut.pdb",
+    )
+    assert rows[0]["scorefxn"] == "ref2015_cart"
+    assert payload["scorefxn_name"] == "ref2015_cart"
+
+    # 2. format_prep_summary_lines defaults vs non-default prep overrides
+    default_ps = {
+        "n_residues": 100,
+        "chains": ["A (100 protein)"],
+        "deprotonate_coordinating": True,
+        "pocket_cutoff": 4.0,
+    }
+    assert format_prep_summary_lines(default_ps) == [("Pose", "100 residues\nA (100 protein)")]
+
+    overridden_ps = {
+        "n_residues": 100,
+        "chains": ["A (100 protein)"],
+        "waters_mode": "excluded",
+        "waters_removed": 0,
+        "deprotonate_coordinating": False,
+        "pocket_cutoff": 6.0,
+    }
+    prep_dict = dict(format_prep_summary_lines(overridden_ps))
+    assert prep_dict["Preparation"] == "waters = none\ndeprotonation = off\npocket cutoff = 6 Å"
+
+    all_zero_ps = {"waters_mode": "all", "waters_kept": 0}
+    assert dict(format_prep_summary_lines(all_zero_ps))["Preparation"] == "waters = all"
+
+    # 3. format_relax_schedule_lines defaults vs overrides vs score_only
+    assert format_relax_schedule_lines(
+        leading_lines=("full relax",), num_cycles=10, relax_scale=2
+    ) == ["full relax", "10 cycles (scale = 2)"]
+
+    assert format_relax_schedule_lines(
+        score_only=True,
+        num_cycles=10,
+        relax_scale=2,
+        pack_only=True,
+        sidechain_only=True,
+        reference="initial",
+        smallshear=1.0,
+        torsion_max_iter=200,
+        seed=42,
+    ) == ["score only", "seed = 42"]
+
+    full_overrides = format_relax_schedule_lines(
+        leading_lines=("full relax",),
+        num_cycles=5,
+        relax_scale=1,
+        torsion_only=True,
+        backbone_only=True,
+        reference="current",
+        smallshear=0.5,
+        smallshear_constant=True,
+        torsion_max_iter=100,
+        cartesian_max_iter=40,
+        tolerance=1e-5,
+        seed=7,
+        threads=4,
+        use_pymol=True,
+        extra_flags="-ex2",
+        trailing_lines=("dump = all cycles",),
+    )
+    assert full_overrides == [
+        "full relax",
+        "5 cycles (scale = 1)",
+        "mode = torsion",
+        "dof = backbone",
+        "reference = current",
+        "smallshear (scale = 0.5, constant)",
+        "minimizer = 100/40 iters, tol = 1e-05",
+        "dump = all cycles",
+        "seed = 7",
+        "threads = 4",
+        "pymol = on",
+        "extra flags = -ex2",
+    ]
+
+    # 4. format_mobility_summary
+    assert format_mobility_summary(None, None, None) is None
+    assert format_mobility_summary([], [], None) is None
+    assert (
+        format_mobility_summary(["A:10", "A:12"], ["B:1"], 8.0)
+        == "mobile = A:10, A:12\nfixed = B:1\nshell <= 8 Å"
+    )
+
+    # 5. format_restraint_overrides
+    assert format_restraint_overrides(None) is None
+    assert format_restraint_overrides(ConstraintConfig()) is None
+    cc_over = ConstraintConfig(
+        coordinate_scale=None,
+        add_coordinate=False,
+        interface_scale=0.0,
+        scale_pocket=2.0,
+        scale_ligand=None,
+        add_metal=False,
+        add_basepair=False,
+    )
+    assert format_restraint_overrides(cc_over) == (
+        "coordinate = off\ninterface = harmonic\npocket = 2x\nligand = off\nmetal = off\nbasepair = off"
+    )
+
+    # 6. format_jitter_line
+    assert format_jitter_line(1.0, 5.0, 1.0) == "jitter = 1 Å / 5°"
+    assert format_jitter_line(1.0, 5.0, 2.0) == "jitter = 2 Å / 10° (scale = 2)"
+    assert format_jitter_line(1.0, 5.0, 0.0) == "jitter = off"
+
+
+def test_protocol_banner_permutations(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
+) -> None:
+    import importlib
+    import sys
+    import types
+
+    from engine.config import ConstraintConfig, RelaxConfig
+
+    # 1. relax: --mode score with score_waters vs overridden full relax
+    relax_proto = import_with_pyrosetta_stub("protocols.relax")
+    prep_relax = SimpleNamespace(
+        pose=SimpleNamespace(),
+        initial=SimpleNamespace(),
+        input_pdb_path="8AF0.cif",
+        scorefxn_name="ref2015_cart",
+        score_waters=True,
+        pmm=object(),
+        prep_summary={
+            "n_residues": 50,
+            "chains": ["A (50 protein)"],
+            "deprotonate_coordinating": False,
+            "pocket_cutoff": 6.0,
+            "seed": 42,
+            "threads": 4,
+            "use_pymol": True,
+        },
+        relax_history=[],
+    )
+    monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: prep_relax)
+    monkeypatch.setattr(relax_proto, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_proto, "dump_prepared_pose", lambda _p, out_p, **_kw: out_p)
+
+    relax_proto.run_protocol(
+        "8AF0.cif",
+        protocol_kwargs={"score_only": True, "verbose": True},
+    )
+    out_r_score = capsys.readouterr().out
+    assert "> Scorefunction : ref2015_cart (with waters)\n" in out_r_score
+    assert "> Schedule      : score only\n" in out_r_score
+    assert "cycles" not in out_r_score
+    assert "deprotonation = off" in out_r_score
+    assert "pocket cutoff = 6 Å" in out_r_score
+
+    relax_proto.run_protocol(
+        "8AF0.cif",
+        dump_all=True,
+        protocol_kwargs={
+            "verbose": True,
+            "relax_config": RelaxConfig(relax_scale=1, torsion_only=True, reference="initial"),
+            "constraint_config": ConstraintConfig(add_coordinate=False, coordinate_scale=None),
+            "mobile_residues": ["A:10"],
+            "shell_cutoff": 8.0,
+        },
+    )
+    out_r_full = capsys.readouterr().out
+    assert "mode = torsion" in out_r_full
+    assert "reference = initial" in out_r_full
+    assert "dump = all cycles" in out_r_full
+    assert "seed = 42" in out_r_full
+    assert "threads = 4" in out_r_full
+    assert "pymol = on" in out_r_full
+    assert "> Mobility      : mobile = A:10\n" in out_r_full
+    assert "> Restraints    : coordinate = off\n" in out_r_full
+
+    # 2. score: single + --ddg banner permutations
+    score_proto = import_with_pyrosetta_stub("protocols.score")
+    monkeypatch.setattr(
+        score_proto, "score_pose_dry", lambda *_a, **_kw: (-50.0, SimpleNamespace(), None)
+    )
+    monkeypatch.setattr(score_proto, "score_and_report_dry", lambda *_a, **_kw: None)
+    monkeypatch.setattr(score_proto, "compute_per_residue_energies", lambda *_a, **_kw: [])
+    monkeypatch.setattr(score_proto, "print_per_residue_energy_report", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        score_proto,
+        "compute_pose_ddg",
+        lambda *_a, **_kw: {
+            "scorefxn_name": "ref2015_cart",
+            "wt_score": -50.0,
+            "mut_score": -48.0,
+            "ddg": 2.0,
+            "mutated_residues": [],
+            "shell_cutoff": 10.0,
+            "shell_ddg": 1.5,
+            "per_residue_ddg": [],
+        },
+    )
+    monkeypatch.setattr(score_proto, "print_pose_ddg_report", lambda *_a, **_kw: None)
+
+    score_proto.define_protocol(
+        prep_relax,
+        show_per_residue=True,
+        top_n=0,
+        verbose=True,
+    )
+    out_sc = capsys.readouterr().out
+    assert "> Scorefunction : ref2015_cart (with waters)\n" in out_sc
+    assert "per-residue (top = all)" in out_sc
+    assert "seed = 42" in out_sc
+    assert "threads = 4" in out_sc
+
+    score_proto.define_protocol(
+        prep_relax,
+        prepared_mut=prep_relax,
+        shell_cutoff=10.0,
+        min_abs_ddg=0.5,
+        verbose=True,
+    )
+    out_ddg = capsys.readouterr().out
+    assert "> Scorefunction : ref2015_cart (with waters)\n" in out_ddg
+    assert "shell <= 10 Å" in out_ddg
+    assert "min |ΔΔG| = 0.5" in out_ddg
+
+    # 3. process: _format_process_options and _format_quench_label via lightweight stubs
+    saved_mods = {
+        k: sys.modules.get(k)
+        for k in (
+            "openmm",
+            "openmm.app",
+            "openmm.unit",
+            "scipy",
+            "scipy.spatial",
+            "prep",
+            "prep.params",
+            "prep.reformat",
+            "prep.solvate",
+        )
+    }
+    try:
+        fake_mm = types.ModuleType("openmm")
+        fake_mm.app = types.ModuleType("openmm.app")  # type: ignore[attr-defined]
+        fake_mm.unit = types.ModuleType("openmm.unit")  # type: ignore[attr-defined]
+        fake_scipy = types.ModuleType("scipy")
+        fake_spatial = types.ModuleType("scipy.spatial")
+        fake_spatial.cKDTree = object  # type: ignore[attr-defined]
+        fake_prep = types.ModuleType("prep")
+        fake_prep.__path__ = [str(Path(__file__).resolve().parent.parent / "prep")]  # type: ignore[attr-defined]
+        fake_params = types.ModuleType("prep.params")
+        fake_params.register_unknown_ligands = lambda *_a, **_kw: None  # type: ignore[attr-defined]
+
+        class _AnyMod(types.ModuleType):
+            def __getattr__(self, _name: str):
+                return set()
+
+        fake_reformat = _AnyMod("prep.reformat")
+        for k, v in (
+            ("openmm", fake_mm),
+            ("openmm.app", fake_mm.app),
+            ("openmm.unit", fake_mm.unit),
+            ("scipy", fake_scipy),
+            ("scipy.spatial", fake_spatial),
+            ("prep", fake_prep),
+            ("prep.params", fake_params),
+            ("prep.reformat", fake_reformat),
+        ):
+            sys.modules[k] = v
+        sys.modules.pop("prep.solvate", None)
+        solvate_mod = importlib.import_module("prep.solvate")
+
+        assert solvate_mod._format_process_options() == [
+            "pH = 7.4",
+            "renumber = per-chain",
+            "padding = 1 nm",
+            "shell = 0.5 nm",
+        ]
+        solv_off = solvate_mod._format_process_options(solvate=False, structural_waters=False)
+        assert "solvation = off" in solv_off
+        assert not any(x.startswith(("padding", "shell")) for x in solv_off)
+
+        struct_opts = solvate_mod._format_process_options(
+            solvate=True,
+            structural_waters=True,
+            target_model=2,
+            water_chain_override="W",
+            strip_buffers=False,
+            strip_glycans=True,
+            strip_heterogens=True,
+            replace_nonstandard=False,
+            strip_waters=False,
+            add_h=False,
+            emit_params=False,
+            max_loop_length=5,
+            keep_het={"ATP", "MG"},
+            ionic_strength_molar=0.3,
+            seed=7,
+        )
+        assert "hydration = structural" in struct_opts
+        assert not any(x.startswith("shell =") for x in struct_opts)
+        for expected in (
+            "ionic strength = 0.3 M",
+            "model = 2",
+            "water chain = W",
+            "buffers = keep",
+            "glycans = exclude",
+            "heterogens = exclude",
+            "nonstandards = keep",
+            "input waters = keep",
+            "addh = off",
+            "params = off",
+            "max loop = 5",
+            "whitelist = ATP, MG",
+            "seed = 7",
+        ):
+            assert expected in struct_opts
+
+        assert solvate_mod._format_quench_label(-1) == "quench = off"
+        assert solvate_mod._format_quench_label(0) == "quench = converged"
+        assert solvate_mod._format_quench_label(1000) == "quench = 1000"
+    finally:
+        for k, orig in saved_mods.items():
+            if orig is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = orig

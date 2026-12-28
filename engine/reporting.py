@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import math
 import statistics
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from core.console import (
@@ -11,7 +13,19 @@ from core.console import (
     print_kv_block,
     print_section,
 )
-from core.constants import DDG_MIN_ABS_THRESHOLD
+from core.constants import (
+    CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
+    CONSTRAINED_MINIMIZER_TOLERANCE,
+    CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
+    COORDINATE_CONSTRAINT_SCALE,
+    COORDINATE_CONSTRAINT_TOLERANCE,
+    DDG_MIN_ABS_THRESHOLD,
+    INTERFACE_CONSTRAINT_SCALE,
+    INTERFACE_DISTANCE_TOLERANCE,
+    LIGAND_CONSTRAINT_SCALE,
+    POCKET_CONSTRAINT_SCALE,
+    POCKET_RESIDUE_DISTANCE_CUTOFF,
+)
 from engine.primitives import _residue_display_label
 
 if TYPE_CHECKING:
@@ -23,6 +37,228 @@ def _format_chain_label(chains: object) -> str:
     if isinstance(chains, (list, tuple)):
         return ",".join(str(c) for c in chains)
     return str(chains)
+
+
+def format_scorefunction_label(scorefxn_name: str, *, score_waters: bool = False) -> str:
+    """Format scorefunction display label without altering raw export metadata."""
+    return f"{scorefxn_name} (with waters)" if score_waters else scorefxn_name
+
+
+def format_jitter_line(translation: float, rotation: float, scale: float = 1.0) -> str:
+    """Format rigid-body jitter amplitude (or `jitter = off` when zeroed)."""
+    eff_trans = float(translation) * float(scale)
+    eff_rot = float(rotation) * float(scale)
+    if eff_trans == 0.0 and eff_rot == 0.0:
+        return "jitter = off"
+    scale_tag = (
+        f" (scale = {float(scale):g})"
+        if not math.isclose(float(scale), 1.0, rel_tol=0.0, abs_tol=1e-9)
+        else ""
+    )
+    return f"jitter = {eff_trans:g} Å / {eff_rot:g}°{scale_tag}"
+
+
+def format_mobility_summary(
+    mobile_residues: Iterable[str] | str | None = None,
+    fixed_residues: Iterable[str] | str | None = None,
+    shell_cutoff: float | None = None,
+) -> str | None:
+    """Format non-default mobility selection (`mobile`, `fixed`, `shell`) into stacked lines."""
+    parts: list[str] = []
+    if mobile_residues:
+        mob = (
+            [mobile_residues]
+            if isinstance(mobile_residues, str)
+            else [str(x) for x in mobile_residues]
+        )
+        if mob:
+            parts.append(f"mobile = {', '.join(mob)}")
+    if fixed_residues:
+        fix = (
+            [fixed_residues]
+            if isinstance(fixed_residues, str)
+            else [str(x) for x in fixed_residues]
+        )
+        if fix:
+            parts.append(f"fixed = {', '.join(fix)}")
+    if shell_cutoff is not None:
+        parts.append(f"shell <= {float(shell_cutoff):g} Å")
+    return "\n".join(parts) if parts else None
+
+
+def _format_scale_override(scale: float | None, default_scale: float) -> str | None:
+    """Return `off`, `harmonic`, `<X:g>x`, or `None` when matching default_scale."""
+    if scale is None:
+        return "off"
+    val = float(scale)
+    if val == 0.0:
+        return "harmonic"
+    if not math.isclose(val, default_scale, rel_tol=0.0, abs_tol=1e-9):
+        return f"{val:g}x"
+    return None
+
+
+def format_restraint_overrides(constraint_config: object | None) -> str | None:
+    """Return newline-stacked restraint overrides, or None when all settings match defaults."""
+    if constraint_config is None:
+        return None
+
+    def _get(key: str, default: object) -> object:
+        if isinstance(constraint_config, dict):
+            return constraint_config.get(key, default)
+        return getattr(constraint_config, key, default)
+
+    parts: list[str] = []
+
+    add_coord = bool(_get("add_coordinate", True))
+    coord_scale = _get("coordinate_scale", COORDINATE_CONSTRAINT_SCALE)
+    coord_tol = _get("coord_tolerance", COORDINATE_CONSTRAINT_TOLERANCE)
+    if not add_coord or coord_scale is None:
+        parts.append("coordinate = off")
+    else:
+        scale_lbl = _format_scale_override(float(coord_scale), COORDINATE_CONSTRAINT_SCALE)
+        tol_diff = coord_tol is not None and not math.isclose(
+            float(coord_tol), COORDINATE_CONSTRAINT_TOLERANCE, rel_tol=0.0, abs_tol=1e-9
+        )
+        if scale_lbl is not None and tol_diff:
+            parts.append(f"coordinate = {scale_lbl} (tol = {float(coord_tol):g} Å)")
+        elif scale_lbl is not None:
+            parts.append(f"coordinate = {scale_lbl}")
+        elif tol_diff:
+            parts.append(f"coordinate = 1x (tol = {float(coord_tol):g} Å)")
+
+    add_iface = bool(_get("add_interface", True))
+    iface_scale = _get("interface_scale", INTERFACE_CONSTRAINT_SCALE)
+    iface_tol = _get("interface_tolerance", INTERFACE_DISTANCE_TOLERANCE)
+    if not add_iface or iface_scale is None:
+        parts.append("interface = off")
+    else:
+        scale_lbl = _format_scale_override(float(iface_scale), INTERFACE_CONSTRAINT_SCALE)
+        tol_diff = iface_tol is not None and not math.isclose(
+            float(iface_tol), INTERFACE_DISTANCE_TOLERANCE, rel_tol=0.0, abs_tol=1e-9
+        )
+        if scale_lbl is not None and tol_diff:
+            parts.append(f"interface = {scale_lbl} (tol = {float(iface_tol):g} Å)")
+        elif scale_lbl is not None:
+            parts.append(f"interface = {scale_lbl}")
+        elif tol_diff:
+            parts.append(f"interface = 1x (tol = {float(iface_tol):g} Å)")
+
+    pocket_lbl = _format_scale_override(
+        _get("scale_pocket", POCKET_CONSTRAINT_SCALE),  # type: ignore[arg-type]
+        POCKET_CONSTRAINT_SCALE,
+    )
+    if pocket_lbl is not None:
+        parts.append(f"pocket = {pocket_lbl}")
+
+    ligand_lbl = _format_scale_override(
+        _get("scale_ligand", LIGAND_CONSTRAINT_SCALE),  # type: ignore[arg-type]
+        LIGAND_CONSTRAINT_SCALE,
+    )
+    if ligand_lbl is not None:
+        parts.append(f"ligand = {ligand_lbl}")
+
+    if not bool(_get("add_metal", True)):
+        parts.append("metal = off")
+    if not bool(_get("add_basepair", True)):
+        parts.append("basepair = off")
+
+    return "\n".join(parts) if parts else None
+
+
+def format_relax_schedule_lines(
+    *,
+    leading_lines: Iterable[str] = (),
+    num_cycles: int | None = None,
+    relax_scale: int | None = None,
+    score_only: bool = False,
+    pack_only: bool = False,
+    min_only: bool = False,
+    torsion_only: bool = False,
+    cartesian_only: bool = False,
+    sidechain_only: bool = False,
+    backbone_only: bool = False,
+    reference: str | None = None,
+    smallshear: float = 0.0,
+    smallshear_constant: bool = False,
+    torsion_max_iter: int = CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
+    cartesian_max_iter: int = CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
+    tolerance: float = CONSTRAINED_MINIMIZER_TOLERANCE,
+    seed: int | None = None,
+    threads: int = 1,
+    use_pymol: bool = False,
+    extra_flags: str = "",
+    trailing_lines: Iterable[str | None] = (),
+) -> list[str]:
+    """Build flush-aligned Schedule KV lines, omitting defaults for zero clutter."""
+    lines = [str(ln) for ln in leading_lines if ln]
+
+    if score_only:
+        lines.append("score only")
+    else:
+        if num_cycles is not None:
+            if relax_scale is not None:
+                lines.append(f"{num_cycles} cycles (scale = {relax_scale})")
+            else:
+                lines.append(f"{num_cycles} cycles")
+
+        mode_label: str | None = None
+        if pack_only:
+            mode_label = "pack"
+        elif min_only:
+            mode_label = "minimize"
+        elif torsion_only:
+            mode_label = "torsion"
+        elif cartesian_only:
+            mode_label = "cartesian"
+        if mode_label is not None:
+            lines.append(f"mode = {mode_label}")
+
+        dof_label: str | None = None
+        if sidechain_only:
+            dof_label = "sidechain"
+        elif backbone_only:
+            dof_label = "backbone"
+        if dof_label is not None:
+            lines.append(f"dof = {dof_label}")
+
+        if reference in ("initial", "current"):
+            lines.append(f"reference = {reference}")
+
+        eff_ss = float(smallshear or 0.0)
+        if eff_ss > 0.0:
+            ss_suffix = ", constant" if smallshear_constant else ""
+            lines.append(f"smallshear (scale = {eff_ss:g}{ss_suffix})")
+
+        t_iter = int(torsion_max_iter)
+        c_iter = int(cartesian_max_iter)
+        tol = float(tolerance)
+        tol_diff = not math.isclose(
+            tol, CONSTRAINED_MINIMIZER_TOLERANCE, rel_tol=0.0, abs_tol=1e-12
+        )
+        if (
+            t_iter != CONSTRAINED_TORSION_MINIMIZER_ITERATIONS
+            or c_iter != CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS
+            or tol_diff
+        ):
+            tol_part = f", tol = {tol:g}" if tol_diff else ""
+            lines.append(f"minimizer = {t_iter}/{c_iter} iters{tol_part}")
+
+    for item in trailing_lines:
+        if item:
+            lines.append(str(item))
+
+    if seed is not None:
+        lines.append(f"seed = {int(seed)}")
+    if threads is not None and int(threads) > 1:
+        lines.append(f"threads = {int(threads)}")
+    if use_pymol:
+        lines.append("pymol = on")
+    eff_flags = str(extra_flags or "").strip()
+    if eff_flags:
+        lines.append(f"extra flags = {eff_flags}")
+
+    return lines
 
 
 def format_constraints_summary(counts: dict) -> str:
@@ -121,10 +357,16 @@ def format_prep_summary_lines(
     waters_mode = prep_summary.get("waters_mode")
     waters_kept = int(prep_summary.get("waters_kept", 0) or 0)
     waters_removed = int(prep_summary.get("waters_removed", 0) or 0)
-    if waters_mode == "excluded" and waters_removed:
-        prep_parts.append(f"kept 0 waters ({waters_removed} stripped)")
-    elif waters_mode == "all" and waters_kept:
-        prep_parts.append(f"kept {waters_kept} waters (all)")
+    if waters_mode == "excluded":
+        if waters_removed:
+            prep_parts.append(f"kept 0 waters ({waters_removed} stripped)")
+        else:
+            prep_parts.append("waters = none")
+    elif waters_mode == "all":
+        if waters_kept:
+            prep_parts.append(f"kept {waters_kept} waters (all)")
+        else:
+            prep_parts.append("waters = all")
     elif waters_kept or waters_removed:
         prep_parts.append(f"kept {waters_kept} waters ({waters_removed} pruned)")
 
@@ -143,6 +385,15 @@ def format_prep_summary_lines(
     params = prep_summary.get("params") or ()
     if params:
         prep_parts.append(f"parameters {', '.join(str(p) for p in params)}")
+
+    if prep_summary.get("deprotonate_coordinating") is False:
+        prep_parts.append("deprotonation = off")
+
+    pocket_cutoff = prep_summary.get("pocket_cutoff")
+    if pocket_cutoff is not None and not math.isclose(
+        float(pocket_cutoff), POCKET_RESIDUE_DISTANCE_CUTOFF, rel_tol=0.0, abs_tol=1e-9
+    ):
+        prep_parts.append(f"pocket cutoff = {float(pocket_cutoff):g} Å")
 
     prep_val = "\n".join(prep_parts)
 

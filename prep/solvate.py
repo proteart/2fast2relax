@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 import re
 import time
@@ -466,6 +467,82 @@ def _mapping_entries_to_chain_rows(
     return rows
 
 
+def _format_process_options(
+    *,
+    ph: float = 7.4,
+    renumber_mode: str = "per-chain",
+    solvate: bool = True,
+    padding_nm: float = 1.0,
+    shell_nm: float = 0.5,
+    structural_waters: bool = False,
+    target_model: int = 1,
+    water_chain_override: str | None = None,
+    strip_buffers: bool = True,
+    strip_glycans: bool = False,
+    strip_heterogens: bool = False,
+    replace_nonstandard: bool = True,
+    strip_waters: bool = True,
+    add_h: bool = True,
+    emit_params: bool = True,
+    max_loop_length: int = 0,
+    keep_het: set[str] | None = None,
+    ionic_strength_molar: float = 0.15,
+    seed: int | None = None,
+) -> list[str]:
+    """Build flush-aligned Options KV lines for `2fast2relax-process`, omitting default toggles."""
+    opts: list[str] = [
+        f"pH = {ph:g}",
+        f"renumber = {renumber_mode}",
+    ]
+    if not solvate:
+        opts.append("solvation = off")
+        if structural_waters:
+            opts.append("hydration = structural")
+    else:
+        opts.append(f"padding = {padding_nm:g} nm")
+        if structural_waters:
+            opts.append("hydration = structural")
+        else:
+            opts.append(f"shell = {shell_nm:g} nm")
+        if not math.isclose(float(ionic_strength_molar), 0.15, rel_tol=0.0, abs_tol=1e-9):
+            opts.append(f"ionic strength = {float(ionic_strength_molar):g} M")
+    if int(target_model) != 1:
+        opts.append(f"model = {int(target_model)}")
+    if water_chain_override:
+        opts.append(f"water chain = {water_chain_override}")
+    if not strip_buffers:
+        opts.append("buffers = keep")
+    if strip_glycans:
+        opts.append("glycans = exclude")
+    if strip_heterogens:
+        opts.append("heterogens = exclude")
+    if not replace_nonstandard:
+        opts.append("nonstandards = keep")
+    if not strip_waters:
+        opts.append("input waters = keep")
+    if not add_h:
+        opts.append("addh = off")
+    if not emit_params:
+        opts.append("params = off")
+    if int(max_loop_length) > 0:
+        opts.append(f"max loop = {int(max_loop_length)}")
+    if keep_het:
+        opts.append(f"whitelist = {', '.join(sorted(str(h) for h in keep_het))}")
+    if seed is not None:
+        opts.append(f"seed = {int(seed)}")
+    return opts
+
+
+def _format_quench_label(quench_iterations: int) -> str:
+    """Format post-MD quench iterations for the Dynamics summary row."""
+    q = int(quench_iterations)
+    if q < 0:
+        return "quench = off"
+    if q == 0:
+        return "quench = converged"
+    return f"quench = {q}"
+
+
 def solvate_fixed_pose(
     input_pdb: str,
     output_pdb: str | None = None,
@@ -546,13 +623,27 @@ def solvate_fixed_pose(
         )
 
     if verbose and not _in_batch:
-        opts = [
-            f"pH = {ph:g}",
-            f"renumber = {renumber_mode}",
-            "solvation = off" if not solvate else None,
-            f"padding = {padding_nm:g} nm" if solvate else None,
-            f"shell = {shell_nm:g} nm" if solvate else None,
-        ]
+        opts = _format_process_options(
+            ph=ph,
+            renumber_mode=renumber_mode,
+            solvate=solvate,
+            padding_nm=padding_nm,
+            shell_nm=shell_nm,
+            structural_waters=structural_waters,
+            target_model=target_model,
+            water_chain_override=water_chain_override,
+            strip_buffers=strip_buffers,
+            strip_glycans=strip_glycans,
+            strip_heterogens=strip_heterogens,
+            replace_nonstandard=replace_nonstandard,
+            strip_waters=strip_waters,
+            add_h=add_h,
+            emit_params=emit_params,
+            max_loop_length=max_loop_length,
+            keep_het=keep_het,
+            ionic_strength_molar=ionic_strength_molar,
+            seed=seed,
+        )
         print_protocol_banner("PROCESS")
         print_kv_block(
             [
@@ -797,9 +888,8 @@ def solvate_fixed_pose(
                 simulation.integrator.setTemperature(cool_temp * unit.kelvin)
                 simulation.step(500)
 
-            quench_part = None
+            quench_part = _format_quench_label(quench_iterations)
             if quench_iterations >= 0:
-                quench_part = f"quench = {quench_iterations}"
                 simulation.minimizeEnergy(
                     tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
                     maxIterations=quench_iterations,

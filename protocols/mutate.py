@@ -101,6 +101,12 @@ from engine.prepare import (
     PreparedPose,
     prepare_pose,
 )
+from engine.reporting import (
+    format_mobility_summary,
+    format_relax_schedule_lines,
+    format_restraint_overrides,
+    format_scorefunction_label,
+)
 
 __all__ = [
     "define_protocol",
@@ -153,6 +159,7 @@ def define_protocol(
     top_n: int = 25,
     min_abs_ddg: float = DDG_MIN_ABS_THRESHOLD,
     force: bool = False,
+    dump: bool = True,
     seed: int | None = None,
     detailed: bool = False,
     verbose: bool = True,
@@ -391,6 +398,8 @@ def define_protocol(
     stream_mode = bool(verbose and not is_single and not detailed and not show_per_residue)
 
     if verbose:
+        ps = prepared.prep_summary or {}
+        eff_seed = seed if seed is not None else ps.get("seed")
         if full_relax:
             mode_label = "full relax"
         elif local_relax:
@@ -401,25 +410,84 @@ def define_protocol(
         var_part = (
             f"{n_var} {'variant' if n_var == 1 else 'variants'}{', saturation' if saturate else ''}"
         )
+        extra_schedule: list[str] = []
+        if saturate:
+            if not include_wt:
+                extra_schedule.append("wildtype = off")
+            if aa_list:
+                extra_schedule.append(f"aa = {aa_list}")
+            if exclude_aa:
+                extra_schedule.append(f"exclude aa = {exclude_aa}")
+        if force:
+            extra_schedule.append("force = on")
+        if not dump:
+            extra_schedule.append("dump = off")
+        if show_per_residue:
+            extra_schedule.append("per-residue = on")
+
         if use_relax:
             mode_part = f"{mode_label} (<= {shell_cutoff:g} Å)" if local_relax else mode_label
-            schedule_lines = [
-                var_part,
-                mode_part,
-                f"{num_cycles} cycles (scale = {relax_scale})",
-            ]
+            schedule_lines = format_relax_schedule_lines(
+                leading_lines=(var_part, mode_part),
+                num_cycles=num_cycles,
+                relax_scale=relax_scale,
+                pack_only=pack_only,
+                min_only=min_only,
+                torsion_only=torsion_only,
+                cartesian_only=cartesian_only,
+                sidechain_only=sidechain_only,
+                backbone_only=backbone_only,
+                reference=reference,
+                torsion_max_iter=torsion_max_iter,
+                cartesian_max_iter=cartesian_max_iter,
+                tolerance=tolerance,
+                seed=eff_seed,
+                threads=ps.get("threads", 1),
+                use_pymol=bool(ps.get("use_pymol", False)),
+                extra_flags=ps.get("extra_flags", ""),
+                trailing_lines=extra_schedule,
+            )
+            restraints_val = format_restraint_overrides(
+                {
+                    "scale_pocket": scale_pocket,
+                    "scale_ligand": scale_ligand,
+                    "add_coordinate": add_coordinate,
+                    "coordinate_scale": coordinate_scale,
+                    "coord_tolerance": coord_tolerance,
+                    "add_interface": add_interface,
+                    "interface_scale": interface_scale,
+                    "interface_tolerance": interface_tolerance,
+                    "add_metal": add_metal,
+                    "add_basepair": add_basepair,
+                }
+            )
         else:
-            schedule_lines = [var_part, "fixed-neighbor", "0 cycles"]
+            schedule_lines = format_relax_schedule_lines(
+                leading_lines=(var_part, "fixed-neighbor", "0 cycles"),
+                seed=eff_seed,
+                threads=ps.get("threads", 1),
+                use_pymol=bool(ps.get("use_pymol", False)),
+                extra_flags=ps.get("extra_flags", ""),
+                trailing_lines=extra_schedule,
+            )
+            restraints_val = None
+
+        mobility_val = format_mobility_summary(mobile_residues, fixed_residues, None)
+        sfxn_label = format_scorefunction_label(
+            eff_scorefxn_name, score_waters=bool(prepared.score_waters)
+        )
         setup_rows: list[tuple[str, str | list[str] | None]] = [
             ("Input", os.path.basename(prepared.input_pdb_path)),
-            *format_prep_summary_lines(prepared.prep_summary),
+            *format_prep_summary_lines(ps),
         ]
         if do_iface:
             setup_rows.append(("Interface", f"{''.join(resolved_a)} vs {''.join(resolved_b)}"))
         setup_rows.extend(
             [
-                ("Scorefunction", eff_scorefxn_name),
+                ("Scorefunction", sfxn_label),
                 ("Schedule", schedule_lines),
+                ("Mobility", mobility_val),
+                ("Restraints", restraints_val),
             ]
         )
         print_kv_block(setup_rows)
@@ -648,6 +716,7 @@ def run_protocol(
         prepared,
         group_a=group_a,
         group_b=group_b,
+        dump=dump,
         **proto_kw,
     )
 

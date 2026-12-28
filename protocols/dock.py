@@ -119,6 +119,13 @@ from engine.prepare import (
     build_interface_fold_tree,
     prepare_pose,
 )
+from engine.reporting import (
+    format_jitter_line,
+    format_mobility_summary,
+    format_relax_schedule_lines,
+    format_restraint_overrides,
+    format_scorefunction_label,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -227,6 +234,7 @@ def _build_tether_dock_runner(
         "tether": "\n".join(
             part
             for part in (
+                f"hotspots = {', '.join(tether_residues)}",
                 f"offset = {'auto' if tether_offset is None else f'{tether_offset:g} Å'}",
                 f"stddev = {eff_tether_stddev:g} Å",
                 "stage 2 mobile jump" if stage2_mobile_jump else None,
@@ -560,6 +568,7 @@ def define_protocol(
     reference: str | None = None,
     top_n: int = 50,
     seed: int | None = None,
+    dump_all: bool = False,
     detailed: bool = False,
     verbose: bool = True,
 ) -> dict:
@@ -747,6 +756,8 @@ def define_protocol(
         )
 
     if verbose:
+        ps = prepared.prep_summary or {}
+        eff_seed = seed if seed is not None else ps.get("seed")
         relax_label = "full relax" if full_relax else "local relax"
         num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
         iface_desc = (
@@ -755,25 +766,71 @@ def define_protocol(
             if n_iface is not None
             else f"{''.join(group_a)} vs {''.join(group_b)} (cutoff = {interface_cutoff:g} Å)"
         )
+        sfxn_label = format_scorefunction_label(
+            eff_scorefxn_name, score_waters=bool(prepared.score_waters)
+        )
         setup_rows: list[tuple[str, str | list[str] | None]] = [
             ("Input", os.path.basename(prepared.input_pdb_path)),
-            *format_prep_summary_lines(prepared.prep_summary),
+            *format_prep_summary_lines(ps),
             ("Interface", iface_desc),
-            ("Scorefunction", eff_scorefxn_name),
+            ("Scorefunction", sfxn_label),
             ("Mode", "tethered 2-stage" if is_tether_mode else "bilateral"),
         ]
         if tether_info is not None:
             setup_rows.append(("Patch", tether_info["patch"]))
             setup_rows.append(("Tether", tether_info["tether"]))
-        schedule_lines = [
-            f"{num_clones} clones",
-            relax_label,
-            f"{num_cycles} cycles (scale = {relax_scale})",
-            f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+        trailing_items: list[str | None] = [
+            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale)
+            if not score_only
+            else None,
+            "dump = all clones" if (dump_all and not score_only) else None,
         ]
-        if not score_only and float(smallshear) > 0.0:
-            schedule_lines.append(f"smallshear (scale = {float(smallshear):g})")
+        schedule_lines = format_relax_schedule_lines(
+            leading_lines=(f"{num_clones} clones",)
+            if score_only
+            else (f"{num_clones} clones", relax_label),
+            num_cycles=None if score_only else num_cycles,
+            relax_scale=None if score_only else relax_scale,
+            score_only=score_only,
+            pack_only=pack_only,
+            min_only=min_only,
+            torsion_only=torsion_only,
+            cartesian_only=cartesian_only,
+            sidechain_only=sidechain_only,
+            backbone_only=backbone_only,
+            reference=reference,
+            smallshear=smallshear,
+            torsion_max_iter=torsion_max_iter,
+            cartesian_max_iter=cartesian_max_iter,
+            tolerance=tolerance,
+            seed=eff_seed,
+            threads=ps.get("threads", 1),
+            use_pymol=bool(ps.get("use_pymol", False)),
+            extra_flags=ps.get("extra_flags", ""),
+            trailing_lines=trailing_items,
+        )
+        mobility_val = format_mobility_summary(mobile_residues, fixed_residues, shell_cutoff)
+        restraints_val = (
+            None
+            if score_only
+            else format_restraint_overrides(
+                {
+                    "scale_pocket": scale_pocket,
+                    "scale_ligand": scale_ligand,
+                    "add_coordinate": add_coordinate,
+                    "coordinate_scale": coordinate_scale,
+                    "coord_tolerance": coord_tolerance,
+                    "add_interface": add_interface,
+                    "interface_scale": interface_scale,
+                    "interface_tolerance": interface_tolerance,
+                    "add_metal": add_metal,
+                    "add_basepair": add_basepair,
+                }
+            )
+        )
         setup_rows.append(("Schedule", schedule_lines))
+        setup_rows.append(("Mobility", mobility_val))
+        setup_rows.append(("Restraints", restraints_val))
         print_kv_block(setup_rows)
 
     combined_chains = list(group_a) + list(group_b)
@@ -962,7 +1019,9 @@ def run_protocol(
     )
 
     score_only = bool(proto_kw.get("score_only", False))
-    dock_result = define_protocol(prepared, group_a=group_a, group_b=group_b, **proto_kw)
+    dock_result = define_protocol(
+        prepared, group_a=group_a, group_b=group_b, dump_all=dump_all, **proto_kw
+    )
 
     dumped_clones_msg: str | None = None
     if score_only:

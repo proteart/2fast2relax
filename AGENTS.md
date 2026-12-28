@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 96 pytest tests (72 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
+└── tests/                     # 99 pytest tests (75 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -79,7 +79,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `engine/structures.py` | PyRosetta | L0: `strip_virtual_root`, `.gz` reader, `REMARK 3` discovery/injection (`ROSETTA_PARAMS`, `FIXED_CHROMOPHORE`), Rosetta `.cif` invalid/zero `_cell`/`_symmetry`/`_space_group` sanitization (`_sanitize_rosetta_cif_lines`), `dump_final_pose`, `dump_prepared_pose`. |
 | `engine/constraints.py` | PyRosetta, NumPy | L1: Coordinate (DSSP/pocket/ligand/water/chromophore), interface, Watson-Crick base-pair (`ref_pose`-anchored), metal (3-tuple return), chromophore-link (3-tuple return), and tether constraints. |
 | `engine/operations.py` | PyRosetta, NumPy | L2: Residue/chain selectors, jump maps, rigid-body perturbation/separation, disulfide-safe subpose extraction (`_get_disulfide_pairs`, `_restore_disulfides`), SVD patch-normal frames, overlap-checked `resolve_interface_chains`, mobility resolution. |
-| `engine/reporting.py` | None | L3: `format_table` (via `core.console`), stacked `format_*_summary*` helpers (`kept X waters`), `print_rmsd_report` (via `print_kv_block`), and structured console tables for score/ddG, mutagenesis, interface, dissociation, and docking reports. |
+| `engine/reporting.py` | None | L3: `format_table` (via `core.console`), shared banner formatters (`format_scorefunction_label`, `format_relax_schedule_lines`, `format_mobility_summary`, `format_restraint_overrides`, `format_jitter_line`), stacked `format_*_summary*` helpers (`kept X waters`), `print_rmsd_report` (via `print_kv_block`), and structured console tables for score/ddG, mutagenesis, interface, dissociation, and docking reports. |
 | `engine/export.py` | NumPy | L3: `BatchExporter`, `emit_export`, newline-stacked `format_export_summary`, `_sanitize_for_json`, CSV/JSON writers, and `build_{score,mutate,sample_interface,dissociate,dock,relax}_export`. |
 | `engine/scoring.py` | PyRosetta, NumPy | L4: Torsion/Cartesian `ScoreFunction` factories, dry scoring, aligned Cα/heavy RMSD, disulfide-safe `InterfaceAnalyzerMover` metrics, per-residue energy & pose ΔΔG. |
 | `engine/prepare.py` | PyRosetta | L5: `PreparedPose`, silent `init_pyrosetta`/`init_batch_pyrosetta` (muting `core.init`, `basic.random.init_random_generator`, `core.conformation.Conformation`, `core.io.mmcif.cif_reader`, `core.pose.util`), colliding `.params` resolution, `load_pose`, `waters='structural'|'all'|'none'` pruning, star/interface `FoldTree`, metal deprotonation. |
@@ -197,12 +197,12 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 72 passed, 24 deselected, 0 skipped
+#    Expect: 75 passed, 24 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 72 passed, 24 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 95 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 75 passed, 24 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 98 passed, 1 skipped (opt-in --stresstest)
 #    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v
 

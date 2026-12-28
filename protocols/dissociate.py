@@ -102,6 +102,13 @@ from engine.prepare import (
     build_interface_fold_tree,
     prepare_pose,
 )
+from engine.reporting import (
+    format_jitter_line,
+    format_mobility_summary,
+    format_relax_schedule_lines,
+    format_restraint_overrides,
+    format_scorefunction_label,
+)
 
 DEFAULT_DISTANCES = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0]
 DEFAULT_DISTANCE_SCALE = 1.0
@@ -261,34 +268,82 @@ def define_protocol(
     )
 
     if verbose:
+        ps = prepared.prep_summary or {}
+        eff_seed = seed if seed is not None else ps.get("seed")
         relax_label = "full relax" if full_relax else "local relax"
         num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
-        schedule_lines = [
-            f"{num_clones} clones",
-            relax_label,
-            f"{num_cycles} cycles (scale = {relax_scale})",
-            f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+        dist_lines = [
+            f"{len(all_dists)} points (0..{all_dists[-1]:g} Å)",
+            f"reference = {ref_distance:g} Å ({pull_mode.upper()})",
         ]
-        if not score_only and float(smallshear) > 0.0:
-            schedule_lines.append(f"smallshear (scale = {float(smallshear):g})")
+        if abs(scale - 1.0) > 1e-9:
+            dist_lines.append(f"scale = {scale:g}")
+        trailing_items: list[str | None] = [
+            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale)
+            if not score_only
+            else None,
+            "dump = all clones" if (dump_all_dir is not None and not score_only) else None,
+        ]
+        schedule_lines = format_relax_schedule_lines(
+            leading_lines=(f"{num_clones} clones",)
+            if score_only
+            else (f"{num_clones} clones", relax_label),
+            num_cycles=None if score_only else num_cycles,
+            relax_scale=None if score_only else relax_scale,
+            score_only=score_only,
+            pack_only=pack_only,
+            min_only=min_only,
+            torsion_only=torsion_only,
+            cartesian_only=cartesian_only,
+            sidechain_only=sidechain_only,
+            backbone_only=backbone_only,
+            reference=reference,
+            smallshear=smallshear,
+            torsion_max_iter=torsion_max_iter,
+            cartesian_max_iter=cartesian_max_iter,
+            tolerance=tolerance,
+            seed=eff_seed,
+            threads=ps.get("threads", 1),
+            use_pymol=bool(ps.get("use_pymol", False)),
+            extra_flags=ps.get("extra_flags", ""),
+            trailing_lines=trailing_items,
+        )
+        mobility_val = format_mobility_summary(mobile_residues, fixed_residues, shell_cutoff)
+        restraints_val = (
+            None
+            if score_only
+            else format_restraint_overrides(
+                {
+                    "scale_pocket": scale_pocket,
+                    "scale_ligand": scale_ligand,
+                    "add_coordinate": add_coordinate,
+                    "coordinate_scale": coordinate_scale,
+                    "coord_tolerance": coord_tolerance,
+                    "add_interface": add_interface,
+                    "interface_scale": interface_scale,
+                    "interface_tolerance": interface_tolerance,
+                    "add_metal": add_metal,
+                    "add_basepair": add_basepair,
+                }
+            )
+        )
+        sfxn_label = format_scorefunction_label(
+            eff_scorefxn_name, score_waters=bool(prepared.score_waters)
+        )
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
-                *format_prep_summary_lines(prepared.prep_summary),
+                *format_prep_summary_lines(ps),
                 (
                     "Interface",
                     f"{''.join(group_a)} vs {''.join(group_b)} "
                     f"({len(interface_residues)} residues, cutoff = {interface_cutoff:g} Å)",
                 ),
-                (
-                    "Distances",
-                    [
-                        f"{len(all_dists)} points (0..{all_dists[-1]:g} Å)",
-                        f"reference = {ref_distance:g} Å ({pull_mode.upper()})",
-                    ],
-                ),
-                ("Scorefunction", eff_scorefxn_name),
+                ("Distances", dist_lines),
+                ("Scorefunction", sfxn_label),
                 ("Schedule", schedule_lines),
+                ("Mobility", mobility_val),
+                ("Restraints", restraints_val),
             ]
         )
 

@@ -597,6 +597,37 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     assert "FAILED" in capsys.readouterr().err
 
 
+def test_stresstest_opening_banner_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    local_in = tmp_path / "1ATP.cif"
+    local_in.write_text("data_1ATP\n", encoding="utf-8")
+    monkeypatch.setattr(st, "_run_streaming_step", lambda *_a, **_kw: (1, ""))
+
+    st.run_stresstest(
+        input_path=str(local_in),
+        platform="CPU",
+        keep_files=True,
+        quiet=False,
+    )
+    out_keep = capsys.readouterr().out
+    assert "(local)" in out_keep
+    assert "> Platform   : CPU\n" in out_keep
+    assert "> Keep files : on\n" in out_keep
+
+    st.run_stresstest(
+        output_dir=str(tmp_path / "out_default"),
+        input_path=str(local_in),
+        platform="auto",
+        keep_files=False,
+        quiet=False,
+    )
+    out_default = capsys.readouterr().out
+    assert "Keep files" not in out_default
+
+
 @pytest.mark.stresstest
 @pytest.mark.openmm
 @pytest.mark.pyrosetta

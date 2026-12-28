@@ -1219,6 +1219,12 @@ def prepare_pose(
         "params": [os.path.basename(p) for p in extra_params],
         "scorefxn_name": eff_scorefxn_name,
         "score_waters": score_waters,
+        "deprotonate_coordinating": bool(deprotonate_coordinating),
+        "pocket_cutoff": float(pocket_cutoff),
+        "seed": seed,
+        "threads": int(threads),
+        "use_pymol": bool(use_pymol),
+        "extra_flags": str(extra_flags or "").strip(),
     }
 
     return PreparedPose(

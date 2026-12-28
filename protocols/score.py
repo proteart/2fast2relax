@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 
@@ -55,6 +56,7 @@ from engine.prepare import (
     init_pyrosetta,
     prepare_pose,
 )
+from engine.reporting import format_scorefunction_label
 
 __all__ = [
     "define_protocol",
@@ -83,6 +85,7 @@ def define_protocol(
         raise ValueError(f"--shell-cutoff must be >= 0 (got {shell_cutoff}).")
     eff_scorefxn_name = scorefxn_name or prepared_wt.scorefxn_name or SCORE_DEFAULT_SCOREFXN
     include_waters = prepared_wt.score_waters
+    sfxn_label = format_scorefunction_label(eff_scorefxn_name, score_waters=bool(include_waters))
     do_iface = bool(compute_interface or group_a or group_b)
     resolved_a: list[str] = []
     resolved_b: list[str] = []
@@ -91,15 +94,33 @@ def define_protocol(
             prepared_wt.pose, prepared_wt.chain_ids, group_a, group_b
         )
 
+    ps_wt = prepared_wt.prep_summary or {}
+    opt_lines: list[str] = []
+    if show_per_residue:
+        top_lbl = "all" if int(top_n) == 0 else str(int(top_n))
+        opt_lines.append(f"per-residue (top = {top_lbl})")
+    if prepared_mut is not None:
+        if not math.isclose(float(shell_cutoff), DDG_LOCAL_SHELL_CUTOFF, rel_tol=0.0, abs_tol=1e-9):
+            opt_lines.append(f"shell <= {float(shell_cutoff):g} Å")
+        if not math.isclose(float(min_abs_ddg), DDG_MIN_ABS_THRESHOLD, rel_tol=0.0, abs_tol=1e-9):
+            opt_lines.append(f"min |ΔΔG| = {float(min_abs_ddg):g}")
+    if ps_wt.get("seed") is not None:
+        opt_lines.append(f"seed = {int(ps_wt['seed'])}")
+    if ps_wt.get("threads") is not None and int(ps_wt["threads"]) > 1:
+        opt_lines.append(f"threads = {int(ps_wt['threads'])}")
+    if str(ps_wt.get("extra_flags") or "").strip():
+        opt_lines.append(f"extra flags = {str(ps_wt['extra_flags']).strip()}")
+    iface_label = f"{''.join(resolved_a)} vs {''.join(resolved_b)}" if do_iface else None
+
     if prepared_mut is None:
         if verbose:
-            iface_label = f"{''.join(resolved_a)} vs {''.join(resolved_b)}" if do_iface else None
             print_kv_block(
                 [
                     ("Input", os.path.basename(prepared_wt.input_pdb_path)),
-                    *format_prep_summary_lines(prepared_wt.prep_summary),
-                    ("Scorefunction", eff_scorefxn_name),
+                    *format_prep_summary_lines(ps_wt),
+                    ("Scorefunction", sfxn_label),
                     ("Interface", iface_label),
+                    ("Options", opt_lines or None),
                 ]
             )
         total_score, dry_pose, sfxn_clean = score_pose_dry(
@@ -152,9 +173,11 @@ def define_protocol(
     if verbose:
         print_kv_block(
             [
-                *format_prep_summary_lines(prepared_wt.prep_summary, label_prefix="Wildtype"),
+                *format_prep_summary_lines(ps_wt, label_prefix="Wildtype"),
                 *format_prep_summary_lines(prepared_mut.prep_summary, label_prefix="Mutant"),
-                ("Scorefunction", eff_scorefxn_name),
+                ("Scorefunction", sfxn_label),
+                ("Interface", iface_label),
+                ("Options", opt_lines or None),
             ]
         )
     ddg_result = compute_pose_ddg(
