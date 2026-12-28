@@ -1441,8 +1441,6 @@ def standardize_solute_topology(
     renumber_mode: str = "per-chain",
     keep_het: set[str] | None = None,
     strip_heterogens: bool = False,
-    verbose: bool = True,
-    detailed: bool = False,
     log_out: dict | None = None,
 ) -> tuple[app.Modeller, int, int, list[tuple[str, str, str]]]:
     """
@@ -2032,6 +2030,8 @@ def prepare_cleaned_solute(
         log_out["cleaned_parts"] = cleaned_parts
         log_out["repaired_parts"] = repaired_parts
         log_out["warnings"] = warnings
+        log_out["buffer_residues_stripped"] = clean_stats["buffer_residues_stripped"]
+        log_out["glycans_stripped"] = clean_stats["glycans_stripped"]
 
     return standardize_solute_topology(
         modeller=modeller,
@@ -2039,7 +2039,5 @@ def prepare_cleaned_solute(
         renumber_mode=renumber_mode,
         keep_het=keep_het,
         strip_heterogens=strip_heterogens,
-        verbose=verbose,
-        detailed=detailed,
         log_out=log_out,
     )

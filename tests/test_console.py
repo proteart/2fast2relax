@@ -253,3 +253,66 @@ def test_stream_table() -> None:
 
     with pytest.raises(ValueError, match="alignments"):
         StreamTable(["A", "B"], widths=[2, 2], alignments=("<",))
+
+
+def test_pytest_conftest_terminal_formatting(tmp_path: pytest.TempPathFactory) -> None:
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    mini_test = Path(tmp_path) / "test_mini.py"
+    mini_test.write_text("def test_ok() -> None:\n    assert True\n", encoding="utf-8")
+
+    env = {**os.environ, "PYTHONPATH": str(repo_root)}
+    base_cmd = [sys.executable, "-m", "pytest", "-p", "tests.conftest", str(mini_test)]
+
+    # 1. Verbose run (-v): leading blank, blank after header, aligned wrapped executable, single trailing blank
+    proc_v = subprocess.run(
+        [*base_cmd, "-v"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc_v.returncode == 0, proc_v.stderr
+    out_v = proc_v.stdout
+    assert out_v.startswith("\n=")
+    lines = out_v.splitlines()
+    assert lines[0] == ""
+    assert "test session starts" in lines[1]
+    assert lines[2] == ""
+    plat_idx = next(i for i, ln in enumerate(lines) if ln.startswith("platform "))
+    plat_line = lines[plat_idx]
+    exe_line = lines[plat_idx + 1]
+    assert f" -- {sys.executable}" not in plat_line
+    assert exe_line.endswith(f" -- {sys.executable}")
+    assert "\t" not in exe_line
+    assert exe_line.find(" -- ") == plat_line.find(" -- ")
+    assert out_v.endswith("\n\n")
+    assert not out_v.endswith("\n\n\n")
+
+    # 2. Quiet run (-q): no extra leading or trailing blank lines
+    proc_q = subprocess.run(
+        [*base_cmd, "-q"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc_q.returncode == 0, proc_q.stderr
+    assert not proc_q.stdout.startswith("\n")
+    assert not proc_q.stdout.endswith("\n\n")
+
+    # 3. Collect-only quiet run (--collect-only -q): untouched
+    proc_c = subprocess.run(
+        [*base_cmd, "--collect-only", "-q"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc_c.returncode == 0, proc_c.stderr
+    assert not proc_c.stdout.startswith("\n")
+    assert not proc_c.stdout.endswith("\n\n")

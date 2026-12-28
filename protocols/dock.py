@@ -191,7 +191,7 @@ def _build_tether_dock_runner(
     _, waters_b = partition_interface_waters(pose, group_a, group_b)
     stage1_coord_exclude = res_b | set(waters_b)
 
-    hotspot_indices = pdb_labels_to_indices(pose, tether_residues)
+    hotspot_indices = pdb_labels_to_indices(pose, tether_residues, verbose=verbose)
     if not hotspot_indices:
         raise ValueError("No valid --tether hotspot residues resolved in pose.")
 
@@ -201,6 +201,7 @@ def _build_tether_dock_runner(
         fixed_labels=fixed_residues,
         relax_shell=shell_cutoff,
         default_seed_residues=set(hotspot_indices) | res_b,
+        verbose=verbose,
     )
     if resolved_mobile is not None:
         fixed_all_residues |= res_sets["all"] - resolved_mobile - res_sets["virtual"]
@@ -432,6 +433,7 @@ def _build_interface_dock_runner(
         fixed_labels=fixed_residues,
         relax_shell=shell_cutoff,
         default_seed_residues=interface_residues,
+        verbose=verbose,
     )
 
     expand_mobile_scope = bool(mobile_residues or shell_cutoff is not None)
@@ -489,6 +491,7 @@ def _build_interface_dock_runner(
             sidechain_only=sidechain_only,
             backbone_only=backbone_only,
             score_only=score_only,
+            verbose=verbose,
         )
         run_interface_relax(
             prepared,
@@ -613,6 +616,10 @@ def define_protocol(
             "(Stage 1 rigid-body docking requires Partner B jump motion)."
         )
 
+    if float(translation_jitter) < 0.0:
+        raise ValueError(f"translation_jitter must be >= 0 (got {translation_jitter}).")
+    if float(rotation_jitter) < 0.0:
+        raise ValueError(f"rotation_jitter must be >= 0 (got {rotation_jitter}).")
     eff_trans_jitter = float(translation_jitter) * j_scale
     eff_rot_jitter = float(rotation_jitter) * j_scale
     show_detail = bool(verbose and detailed)
@@ -1120,6 +1127,8 @@ def main() -> None:
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
     validate_relax_cli_args(args)
+    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
+        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)
@@ -1129,6 +1138,27 @@ def main() -> None:
     tether_residues = parse_residue_labels(args.tether)
     mobile_residues = parse_residue_labels(args.mobile_residues)
     fixed_residues = parse_residue_labels(args.fixed_residues)
+
+    if tether_residues:
+        if args.relax == "full":
+            raise ValueError(
+                "--relax full is only supported in default interface mode, not with --tether."
+            )
+        if relax_cfg.cartesian_only:
+            raise ValueError(
+                "--mode cartesian cannot be combined with --tether "
+                "(Stage 1 rigid-body jump translation requires torsion space)."
+            )
+        if relax_cfg.pack_only:
+            raise ValueError(
+                "--mode pack cannot be combined with --tether "
+                "(Stage 1 rigid-body docking requires torsion-space minimization)."
+            )
+        if relax_cfg.sidechain_only:
+            raise ValueError(
+                "--dof sidechain cannot be combined with --tether "
+                "(Stage 1 rigid-body docking requires Partner B jump motion)."
+            )
 
     protocol_kwargs = {
         **constraint_cfg.as_kwargs(),

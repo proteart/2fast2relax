@@ -142,7 +142,7 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--hydratation",
+        "--hydration",
         choices=("shell", "structural"),
         default="shell",
         help=(
@@ -227,7 +227,13 @@ def main() -> None:
         default="on",
         help="Write Rosetta .params files alongside the processed structure (default: on)",
     )
-    add_verbosity_flags(parser)
+    add_verbosity_flags(
+        parser,
+        verbose_help=(
+            "Enable detailed sanitization, ligand parameterization, "
+            "and water/protonation diagnostics"
+        ),
+    )
     args = parser.parse_args()
 
     input_files = resolve_input_files(
@@ -301,7 +307,7 @@ def main() -> None:
                 water_chain_override=args.water_chain,
                 max_loop_length=args.max_loop_length,
                 seed=args.seed,
-                structural_waters=args.hydratation == "structural",
+                structural_waters=args.hydration == "structural",
                 solvate=args.solvation == "on",
                 ph=args.ph,
                 output_format=args.output_format,
@@ -351,7 +357,7 @@ def main() -> None:
             water_chain_override=args.water_chain,
             max_loop_length=args.max_loop_length,
             seed=args.seed,
-            structural_waters=args.hydratation == "structural",
+            structural_waters=args.hydration == "structural",
             solvate=args.solvation == "on",
             ph=args.ph,
             output_format=args.output_format,

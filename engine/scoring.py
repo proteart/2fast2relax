@@ -10,7 +10,7 @@ from pyrosetta.rosetta.core.pose import Pose, append_pose_to_pose
 from pyrosetta.rosetta.core.scoring import ScoreFunction, ScoreFunctionFactory, score_type_from_name
 from pyrosetta.rosetta.protocols.analysis import InterfaceAnalyzerMover
 
-from core.console import format_table, print_section
+from core.console import format_table, print_section, print_warn
 from core.constants import (
     ANGLE,
     ATOM_PAIR,
@@ -536,6 +536,7 @@ def compute_interface_metrics(
     scorefxn: ScoreFunction,
     *,
     include_waters: bool = False,
+    verbose: bool = True,
 ) -> dict[str, dict]:
     """
     Compute ΔG, exact additive per-residue ΔG (bound - sep = pair + reorg),
@@ -605,9 +606,9 @@ def compute_interface_metrics(
         orig_set = set(orig_residues)
         full_to_sub = {full_idx: sub_i for sub_i, full_idx in enumerate(ord_comp, start=1)}
         missing = [f for f in orig_residues if f not in full_to_sub]
-        if missing:
-            print(
-                f"Warning: {len(missing)} residues could not be mapped into subpose "
+        if missing and verbose:
+            print_warn(
+                f"{len(missing)} residues could not be mapped into subpose "
                 f"for interface '{interface_name}': {sorted(missing)}"
             )
 

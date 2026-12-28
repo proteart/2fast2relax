@@ -188,6 +188,10 @@ def define_protocol(
     j_scale = float(jitter_scale)
     if j_scale < 0.0:
         raise ValueError(f"jitter_scale must be >= 0 (got {jitter_scale}).")
+    if float(translation_jitter) < 0.0:
+        raise ValueError(f"translation_jitter must be >= 0 (got {translation_jitter}).")
+    if float(rotation_jitter) < 0.0:
+        raise ValueError(f"rotation_jitter must be >= 0 (got {rotation_jitter}).")
     eff_trans_jitter = float(translation_jitter) * j_scale
     eff_rot_jitter = float(rotation_jitter) * j_scale
 
@@ -269,6 +273,7 @@ def define_protocol(
         fixed_labels=fixed_residues,
         relax_shell=shell_cutoff,
         default_seed_residues=interface_residues,
+        verbose=verbose,
     )
 
     expand_mobile_scope = bool(mobile_residues or shell_cutoff is not None)
@@ -413,6 +418,7 @@ def define_protocol(
             sidechain_only=sidechain_only,
             backbone_only=backbone_only,
             score_only=score_only,
+            verbose=verbose,
         )
 
         run_interface_relax(
@@ -473,6 +479,7 @@ def define_protocol(
             interface_residues_dict,
             scorefxn_clean,
             include_waters=prepared.score_waters,
+            verbose=verbose,
         )
         clone_metrics.append(interface_metrics)
 
@@ -677,6 +684,8 @@ def main() -> None:
         exclude_suffixes=exclude_structure_suffixes("_sampled"),
     )
     validate_relax_cli_args(args)
+    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
+        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

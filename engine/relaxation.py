@@ -474,6 +474,7 @@ def resolve_clone_interface_setup(
     sidechain_only: bool,
     backbone_only: bool,
     score_only: bool = False,
+    verbose: bool = True,
 ) -> dict:
     """
     Return `base_setup` or rebuild per-clone MoveMaps/repack sets when
@@ -488,6 +489,7 @@ def resolve_clone_interface_setup(
             fixed_labels=fixed_residues,
             relax_shell=shell_cutoff,
             default_seed_residues=clone_interface_residues,
+            verbose=verbose,
         )
         if (shell_cutoff is not None and not mobile_residues)
         else resolved_mobile
@@ -649,7 +651,7 @@ def run_constrained_relax(
             )
 
     if score_only:
-        if show_table:
+        if show_table and not record_history:
             print_kv_block([("Score", f"{init_score:.3f} REU ({eff_scorefxn_name})")])
         return pose
 
@@ -697,6 +699,7 @@ def run_constrained_relax(
             fixed_labels=fixed_residues,
             relax_shell=shell_cutoff,
             default_seed_residues=default_shell_seed,
+            verbose=verbose,
         )
 
     fixed_all_residues = set(chromophore_residues)

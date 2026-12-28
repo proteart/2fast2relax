@@ -604,6 +604,7 @@ def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
     out_dir = request.config.getoption("--stresstest-out")
     in_path = request.config.getoption("--stresstest-input")
     platform = request.config.getoption("--stresstest-platform")
+    print(flush=True)
     passed, results, _kept = st.run_stresstest(
         output_dir=out_dir,
         input_path=in_path,

@@ -364,6 +364,8 @@ def main() -> None:
     if len(input_files) > 1 and args.ddg is not None:
         raise ValueError("Cannot combine --ddg with multiple input files in --input-directory.")
     validate_relax_cli_args(args)
+    if args.shell_cutoff is not None and float(args.shell_cutoff) < 0.0:
+        raise ValueError(f"--shell-cutoff must be >= 0 (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     group_a = parse_chain_group(args.group_a)

@@ -586,8 +586,8 @@ def add_coordinate_constraints(
             tol *= float(scale_ligand)
         elif pocket_res_indices and i in pocket_res_indices and not is_water(res):
             if i in coordinating_res_indices:
-                scale *= 0.75
-                tol *= 0.75
+                scale *= COORDINATE_CONSTRAINT_SCALE_POCKET
+                tol *= COORDINATE_CONSTRAINT_SCALE_POCKET
             else:
                 if scale_pocket is None:
                     continue
@@ -632,17 +632,21 @@ def add_coordinate_constraints(
 
 def add_basepair_constraints(
     pose: Pose,
+    ref_pose: Pose | None = None,
     hbond_stddev: float = WATSON_CRICK_DISTANCE_STDDEV,
     coplanarity_stddev_deg: float = WATSON_CRICK_COPLANARITY_STDDEV,
     hbond_tolerance: float = WATSON_CRICK_DISTANCE_TOLERANCE,
     verbose: bool = True,
 ) -> tuple[int, int]:
     """Add Watson-Crick H-bond constraints and coplanarity constraints."""
+    if ref_pose is None:
+        ref_pose = pose
+
     pose.update_residue_neighbors()
     coplanarity_stddev_rad = math.radians(coplanarity_stddev_deg)
 
     protected_pairs = identify_watson_crick_pairs_by_criteria(
-        pose, distance_cutoff=WATSON_CRICK_DISTANCE_CUTOFF
+        ref_pose, distance_cutoff=WATSON_CRICK_DISTANCE_CUTOFF
     )
 
     def _base_atoms(res) -> tuple[str, str]:
@@ -654,6 +658,8 @@ def add_basepair_constraints(
     for res1_idx, res2_idx, pair_type, _, _ in protected_pairs:
         res1 = pose.residue(res1_idx)
         res2 = pose.residue(res2_idx)
+        ref_res1 = ref_pose.residue(res1_idx)
+        ref_res2 = ref_pose.residue(res2_idx)
 
         parts = pair_type.split("-") if pair_type else []
         if len(parts) != 2:
@@ -661,15 +667,20 @@ def add_basepair_constraints(
         pair_key = (parts[0], parts[1])
 
         for atom1_name, atom2_name in WATSON_CRICK_PATTERNS.get(pair_key, []):
-            if not (res1.has(atom1_name) and res2.has(atom2_name)):
+            if not (
+                res1.has(atom1_name)
+                and res2.has(atom2_name)
+                and ref_res1.has(atom1_name)
+                and ref_res2.has(atom2_name)
+            ):
                 continue
 
             atom1_id = AtomID(res1.atom_index(atom1_name), res1_idx)
             atom2_id = AtomID(res2.atom_index(atom2_name), res2_idx)
-            current_distance = (res1.xyz(atom1_name) - res2.xyz(atom2_name)).norm()
+            ref_distance = (ref_res1.xyz(atom1_name) - ref_res2.xyz(atom2_name)).norm()
 
-            if WATSON_CRICK_HBOND_MIN_VALID <= current_distance <= WATSON_CRICK_HBOND_MAX_VALID:
-                center = float(current_distance)
+            if WATSON_CRICK_HBOND_MIN_VALID <= ref_distance <= WATSON_CRICK_HBOND_MAX_VALID:
+                center = float(ref_distance)
             else:
                 center = WATSON_CRICK_HBOND_IDEAL_DISTANCE
 
@@ -679,20 +690,29 @@ def add_basepair_constraints(
 
         a1_i, a2_i = _base_atoms(res1)
         a1_j, a2_j = _base_atoms(res2)
-        if res1.has(a1_i) and res1.has(a2_i) and res2.has(a1_j) and res2.has(a2_j):
+        if (
+            res1.has(a1_i)
+            and res1.has(a2_i)
+            and res2.has(a1_j)
+            and res2.has(a2_j)
+            and ref_res1.has(a1_i)
+            and ref_res1.has(a2_i)
+            and ref_res2.has(a1_j)
+            and ref_res2.has(a2_j)
+        ):
             ids = [
                 AtomID(res1.atom_index(a1_i), res1_idx),
                 AtomID(res1.atom_index(a2_i), res1_idx),
                 AtomID(res2.atom_index(a1_j), res2_idx),
                 AtomID(res2.atom_index(a2_j), res2_idx),
             ]
-            current_dihedral = rosetta.numeric.dihedral_degrees(
-                res1.xyz(a1_i),
-                res1.xyz(a2_i),
-                res2.xyz(a1_j),
-                res2.xyz(a2_j),
+            ref_dihedral = rosetta.numeric.dihedral_degrees(
+                ref_res1.xyz(a1_i),
+                ref_res1.xyz(a2_i),
+                ref_res2.xyz(a1_j),
+                ref_res2.xyz(a2_j),
             )
-            target_angle = 0.0 if abs(current_dihedral) < 90.0 else 180.0
+            target_angle = 0.0 if abs(ref_dihedral) < 90.0 else 180.0
             func = CircularHarmonicFunc(math.radians(target_angle), coplanarity_stddev_rad)
             pose.add_constraint(DihedralConstraint(ids[0], ids[1], ids[2], ids[3], func))
             coplanarity_count += 1
@@ -1167,6 +1187,7 @@ def add_constraints(
     if add_basepair and has_nucleic:
         bp_counts = add_basepair_constraints(
             pose,
+            ref_pose=initial,
             hbond_stddev=WATSON_CRICK_DISTANCE_STDDEV,
             coplanarity_stddev_deg=WATSON_CRICK_COPLANARITY_STDDEV,
             verbose=child_verbose,

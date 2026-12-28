@@ -154,6 +154,8 @@ class TestStandardizedCliFlags:
 
     def test_pyrosetta_prep_flags(self) -> None:
         import argparse
+        import contextlib
+        import io
 
         from core.cli import add_pyrosetta_prep_flags, add_verbosity_flags, extract_prepare_kwargs
 
@@ -182,11 +184,17 @@ class TestStandardizedCliFlags:
             "--keep-waters",
             "--no-deprotonate-metals",
         ):
-            with pytest.raises(SystemExit):
+            with (
+                contextlib.redirect_stderr(io.StringIO()),
+                contextlib.redirect_stdout(io.StringIO()),
+                pytest.raises(SystemExit),
+            ):
                 parser.parse_args([legacy])
 
     def test_relax_scope_flag(self) -> None:
         import argparse
+        import contextlib
+        import io
 
         from core.cli import add_relax_scope_flag
 
@@ -194,7 +202,11 @@ class TestStandardizedCliFlags:
         add_relax_scope_flag(p1, choices=("local", "full"), default="local")
         assert p1.parse_args([]).relax == "local"
         assert p1.parse_args(["--relax", "full"]).relax == "full"
-        with pytest.raises(SystemExit):
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(io.StringIO()),
+            pytest.raises(SystemExit),
+        ):
             p1.parse_args(["--relax", "none"])
 
         p2 = argparse.ArgumentParser()
@@ -220,7 +232,7 @@ class TestStandardizedCliFlags:
         for flag in (
             "--solvation",
             "--waters",
-            "--hydratation",
+            "--hydration",
             "--addh",
             "--params",
             "--nonstandards",
@@ -231,6 +243,7 @@ class TestStandardizedCliFlags:
         ):
             assert flag in process_strs, f"Missing {flag} in protocols/process.py"
         for legacy in (
+            "--hydratation",
             "--no-solvation",
             "--keep-waters",
             "--structural-waters",
@@ -243,6 +256,24 @@ class TestStandardizedCliFlags:
             "--keep-heterogens",
         ):
             assert legacy not in process_strs, f"Legacy {legacy} still in protocols/process.py"
+
+        # Verify protocols/process.py passes a process-specific verbose_help (not PyRosetta default)
+        process_tree = ast.parse(Path("protocols/process.py").read_text(encoding="utf-8"))
+        verbosity_calls = [
+            node
+            for node in ast.walk(process_tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "add_verbosity_flags"
+        ]
+        assert len(verbosity_calls) == 1
+        verbose_help_kw = [kw for kw in verbosity_calls[0].keywords if kw.arg == "verbose_help"]
+        assert len(verbose_help_kw) == 1
+        assert isinstance(verbose_help_kw[0].value, ast.Constant)
+        help_text = str(verbose_help_kw[0].value.value)
+        assert "sanitization" in help_text.lower()
+        assert "score decomposition" not in help_text.lower()
+        assert "restraint" not in help_text.lower()
 
         mutate_strs = _string_constants("protocols/mutate.py")
         for flag in ("--dump", "--wildtype"):

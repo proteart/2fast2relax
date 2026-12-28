@@ -2473,8 +2473,6 @@ def _emit_params_file(
     emit_params_dir: str | None,
     params_prefix: str | None,
     emitted_params_paths: list[str],
-    verbose: bool = True,
-    detailed: bool = False,
     log_out: dict | None = None,
 ) -> None:
     """Emit or copy a PyRosetta-ready .params file for a non-standard residue."""
@@ -2786,8 +2784,6 @@ def register_unknown_ligands(
             emit_params_dir=emit_params_dir,
             params_prefix=params_prefix,
             emitted_params_paths=emitted_params_paths,
-            verbose=verbose,
-            detailed=detailed,
             log_out=log_out,
         )
 

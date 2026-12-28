@@ -80,6 +80,7 @@ __all__ = [
 def define_protocol(
     prepared: PreparedPose,
     *,
+    use_pymol: bool | None = None,
     relax_scale: int = RELAX_POSE_DEFAULT_SCALE,
     torsion_max_iter: int = CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
     cartesian_max_iter: int = CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
@@ -124,8 +125,10 @@ def define_protocol(
     detailed: bool = False,
     verbose: bool = True,
 ) -> Pose:
+    eff_use_pymol = (prepared.pmm is not None) if use_pymol is None else bool(use_pymol)
     return run_constrained_relax(
         prepared,
+        use_pymol=eff_use_pymol,
         relax_scale=relax_scale,
         torsion_max_iter=torsion_max_iter,
         cartesian_max_iter=cartesian_max_iter,
@@ -355,6 +358,8 @@ def main() -> None:
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
     validate_relax_cli_args(args)
+    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
+        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

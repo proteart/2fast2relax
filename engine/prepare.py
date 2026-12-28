@@ -1180,15 +1180,20 @@ def prepare_pose(
     virtual_root = pose.total_residue()
 
     if show_detail:
+        non_virtual_chains = [
+            (i, start, end)
+            for i, (start, end) in enumerate(zip(chain_starts, chain_ends, strict=True))
+            if not pose.residue(start).is_virtual_residue()
+        ]
         print()
-        print(f"Chains detected: {n_chains}")
+        print(f"Chains detected: {len(non_virtual_chains)}")
         print()
         print(f"Virtual root residue: {virtual_root}")
         print()
         pdb_info = pose.pdb_info()
-        for i in range(n_chains):
-            chain_id = pdb_info.chain(chain_starts[i]) if pdb_info is not None else str(i + 1)
-            print(f"Chain {chain_id}: {chain_starts[i]}-{chain_ends[i]}")
+        for i, start, end in non_virtual_chains:
+            chain_id = pdb_info.chain(start) if pdb_info is not None else str(i + 1)
+            print(f"Chain {chain_id}: {start}-{end}")
 
     build_fold_tree(pose, virtual_root)
     if show_detail:

@@ -214,6 +214,7 @@ def define_protocol(
         pose,
         mobile_labels=mobile_residues,
         fixed_labels=fixed_residues,
+        verbose=verbose,
     )
 
     res_sets = get_residue_sets(pose)
@@ -884,6 +885,10 @@ def main() -> None:
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
     validate_relax_cli_args(args)
+    if not (args.mutate or args.saturate):
+        raise ValueError("Specify at least one of --mutate or --saturate.")
+    if float(args.shell_cutoff) <= 0.0:
+        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)
@@ -892,6 +897,25 @@ def main() -> None:
     group_b = parse_chain_group(args.group_b)
     mobile_residues = parse_residue_labels(args.mobile_residues)
     fixed_residues = parse_residue_labels(args.fixed_residues)
+
+    use_relax = args.relax in ("local", "full")
+    if not use_relax and (
+        relax_cfg.min_only
+        or relax_cfg.torsion_only
+        or relax_cfg.cartesian_only
+        or relax_cfg.backbone_only
+    ):
+        raise ValueError(
+            "--mode minimize/torsion/cartesian and --dof backbone "
+            "require --relax local or --relax full in mutate mode."
+        )
+    if not use_relax and (mobile_residues or fixed_residues):
+        raise ValueError(
+            "--mobile-residues and --fixed-residues require --relax local or --relax full "
+            "in mutate mode (without relaxation, all non-mutated residues are already frozen)."
+        )
+    if not use_relax and args.reference is not None:
+        raise ValueError("--reference requires --relax local or --relax full in mutate mode.")
 
     protocol_kwargs = {
         **constraint_cfg.as_kwargs(),

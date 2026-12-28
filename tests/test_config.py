@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 
@@ -69,7 +71,11 @@ def test_extract_prepare_kwargs_verbosity() -> None:
     parsed_q = parser.parse_args(["--quiet"])
     assert parsed_q.quiet is True
     assert parsed_q.verbose is False
-    with pytest.raises(SystemExit):
+    with (
+        contextlib.redirect_stderr(io.StringIO()),
+        contextlib.redirect_stdout(io.StringIO()),
+        pytest.raises(SystemExit),
+    ):
         parser.parse_args(["--quiet", "--verbose"])
 
 
@@ -155,7 +161,7 @@ def test_relax_config_frozen_and_from_args() -> None:
 
 
 def test_validate_relax_cli_args() -> None:
-    # Valid namespace passes cleanly
+    # Valid namespace passes cleanly (including shell_cutoff=0.0 which score.py allows)
     valid = argparse.Namespace(
         interface_cutoff=5.0,
         relax_scale=2,
@@ -165,6 +171,14 @@ def test_validate_relax_cli_args() -> None:
         top=10,
         min_ddg=0.05,
         tether_stddev=5.0,
+        clones=5,
+        translation_jitter=0.0,
+        rotation_jitter=0.0,
+        jitter_scale=0.0,
+        separation=250.0,
+        distance_scale=1.0,
+        distances=[0.0, 2.0, 5.0],
+        shell_cutoff=0.0,
     )
     validate_relax_cli_args(valid)
 
@@ -187,6 +201,22 @@ def test_validate_relax_cli_args() -> None:
         validate_relax_cli_args(argparse.Namespace(min_ddg=-0.1))
     with pytest.raises(ValueError, match="--tether-stddev"):
         validate_relax_cli_args(argparse.Namespace(tether_stddev=0.0))
+    with pytest.raises(ValueError, match="--clones"):
+        validate_relax_cli_args(argparse.Namespace(clones=0))
+    with pytest.raises(ValueError, match="--translation-jitter"):
+        validate_relax_cli_args(argparse.Namespace(translation_jitter=-0.1))
+    with pytest.raises(ValueError, match="--rotation-jitter"):
+        validate_relax_cli_args(argparse.Namespace(rotation_jitter=-1.0))
+    with pytest.raises(ValueError, match="--jitter-scale"):
+        validate_relax_cli_args(argparse.Namespace(jitter_scale=-0.5))
+    with pytest.raises(ValueError, match="--separation"):
+        validate_relax_cli_args(argparse.Namespace(separation=0.0))
+    with pytest.raises(ValueError, match="--distance-scale"):
+        validate_relax_cli_args(argparse.Namespace(distance_scale=0.0))
+    with pytest.raises(ValueError, match="--distances"):
+        validate_relax_cli_args(argparse.Namespace(distances=[-1.0, 2.0]))
+    with pytest.raises(ValueError, match="positive separation distance"):
+        validate_relax_cli_args(argparse.Namespace(distances=[0.0, 0.0]))
 
 
 def test_run_batch_cli_padding_contract(

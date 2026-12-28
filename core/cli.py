@@ -999,6 +999,38 @@ def validate_relax_cli_args(args: argparse.Namespace) -> None:
     if tether_stddev is not None and float(tether_stddev) <= 0.0:
         raise ValueError(f"--tether-stddev must be > 0 (got {tether_stddev}).")
 
+    clones = getattr(args, "clones", None)
+    if clones is not None and int(clones) < 1:
+        raise ValueError(f"--clones must be >= 1 (got {clones}).")
+
+    translation_jitter = getattr(args, "translation_jitter", None)
+    if translation_jitter is not None and float(translation_jitter) < 0.0:
+        raise ValueError(f"--translation-jitter must be >= 0 (got {translation_jitter}).")
+
+    rotation_jitter = getattr(args, "rotation_jitter", None)
+    if rotation_jitter is not None and float(rotation_jitter) < 0.0:
+        raise ValueError(f"--rotation-jitter must be >= 0 (got {rotation_jitter}).")
+
+    jitter_scale = getattr(args, "jitter_scale", None)
+    if jitter_scale is not None and float(jitter_scale) < 0.0:
+        raise ValueError(f"--jitter-scale must be >= 0 (got {jitter_scale}).")
+
+    separation = getattr(args, "separation", None)
+    if separation is not None and float(separation) <= 0.0:
+        raise ValueError(f"--separation must be > 0 (got {separation}).")
+
+    distance_scale = getattr(args, "distance_scale", None)
+    if distance_scale is not None and float(distance_scale) <= 0.0:
+        raise ValueError(f"--distance-scale must be > 0 (got {distance_scale}).")
+
+    distances = getattr(args, "distances", None)
+    if distances is not None:
+        dist_vals = [float(d) for d in distances]
+        if any(d < 0.0 for d in dist_vals):
+            raise ValueError(f"--distances must be >= 0 (got {dist_vals}).")
+        if not any(d > 0.0 for d in dist_vals):
+            raise ValueError("Provide at least one positive separation distance in --distances.")
+
 
 def run_batch_cli(
     input_files: list[str],

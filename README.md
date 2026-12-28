@@ -90,13 +90,13 @@ input_pdb                                               Path to input structure 
 --renumber {per-chain,continuous,keep}                  Residue renumbering mode (default: per-chain)
 --water-chain CHAR                                      Explicit 1-char chain ID for retained waters (default: next sequential letter)
 --buffers {exclude,keep}                                Crystallization buffers/salts/cryoprotectants (SO4, GOL, EDO, PEG, etc.) (default: exclude)
---glycans {keep,exclude}                                 Carbohydrate/glycan residues (NAG, MAN, BMA, FUC, etc.) (default: keep)
+--glycans {keep,exclude}                                Carbohydrate/glycan residues (NAG, MAN, BMA, FUC, etc.) (default: keep)
 --whitelist RES[,RES...]                                Whitelist specific buffer/heterogen/ion 3-letter code(s) to keep
 --max-loop-length INT                                   Rebuild missing internal loops up to this length with PDBFixer (default: 0)
 --padding FLOAT                                         Periodic box solvent padding in nm (default: 1.0)
 --solvent-shell FLOAT                                   Retained hydration shell cutoff in nm (default: 0.5)
 --solvation {on,off}                                    Run OpenMM explicit solvation and equilibration ('off' cleans, parameterizes, protonates, and standardizes only) (default: on)
---hydratation {shell,structural}                        Retained water pruning mode: 'shell' (keep waters within --solvent-shell) or 'structural' (metal-coordinating <=2.8 Å and >=2-residue polar-bridging <=3.4 Å waters matching 2fast2relax-relax) (default: shell)
+--hydration {shell,structural}                          Retained water pruning mode: 'shell' (keep waters within --solvent-shell) or 'structural' (metal-coordinating <=2.8 Å and >=2-residue polar-bridging <=3.4 Å waters matching 2fast2relax-relax) (default: shell)
 --ionic-strength FLOAT                                  Bulk ionic strength during equilibration in M (default: 0.15)
 --steps INT                                             Equilibration steps (default: 15000 = 30 ps at 2 fs)
 --timestep-fs FLOAT                                     MD integration timestep in fs (default: 2.0)
@@ -112,7 +112,7 @@ input_pdb                                               Path to input structure 
 --ligand-params [RES=]PATH                              Existing Rosetta .params file for a ligand (repeatable)
 --params {on,off}                                       Write Rosetta .params files alongside the processed structure (default: on)
 --quiet                                                 Suppress terminal output
---verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
+--verbose                                               Enable detailed sanitization, ligand parameterization, and water/protonation diagnostics
 ```
 
 ### 2fast2relax-relax (protocols.relax)
@@ -174,7 +174,7 @@ input_pdb                                               Path to input structure 
 --seed INT                                              Constant random seed for reproducible relaxation (default: None)
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface energy, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --quiet                                                 Suppress terminal score/ΔΔG reports
 --verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
@@ -207,7 +207,7 @@ input_pdb                                               Path to input structure 
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface energy, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -272,7 +272,7 @@ input_pdb                                               Path to input structure 
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -326,7 +326,7 @@ input_pdb                                               Path to input structure 
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface ΔG, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)
@@ -383,7 +383,7 @@ input_pdb                                               Path to input structure 
 --extra-flags STR                                       Additional raw flags passed to pyrosetta.init()
 --pymol                                                 Stream relaxation frames to PyMOL via PyMOLMover (default: off)
 --waters {structural,all,none}                          Water handling during pose preparation: 'structural' (keep metal-coordinating and polar-bridging waters), 'all' (keep all input waters), or 'none' (strip all waters) (default: structural)
---score-waters                                          Include retained waters during scoring, interface energy, and ΔΔG evaluation
+--score-waters                                          Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --pocket-cutoff FLOAT                                   Distance cutoff (Å) around ligands/metals/chromophores for pocket detection (default: 4.0)
 --pocket-scale STR                                      Multiplier on pocket flat-bottom coordinate tolerance (0 = harmonic, 0.5 = half, 2 = 2x wider, 'off' = disabled; default: 1)

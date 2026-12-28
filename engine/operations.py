@@ -16,6 +16,7 @@ from pyrosetta.rosetta.utility import (
 )
 
 from core.cli import parse_chain_group
+from core.console import print_warn
 from core.constants import (
     INTERFACE_ANALYSIS_CUTOFF,
     INTERFACE_DISTANCE_CUTOFF,
@@ -707,6 +708,8 @@ def resolve_interface_chains(
     """Normalize, infer (for 2-chain poses), and validate partner chain groups."""
     parsed_a = parse_chain_group([group_a]) if isinstance(group_a, str) else list(group_a or [])
     parsed_b = parse_chain_group([group_b]) if isinstance(group_b, str) else list(group_b or [])
+    parsed_a = list(dict.fromkeys(parsed_a))
+    parsed_b = list(dict.fromkeys(parsed_b))
     solute_chains = get_solute_chains(pose, chain_ids)
 
     if not parsed_a and not parsed_b:
@@ -719,6 +722,10 @@ def resolve_interface_chains(
             )
     elif not parsed_a or not parsed_b:
         raise ValueError("Specify both --group-a and --group-b.")
+
+    overlap = sorted(set(parsed_a) & set(parsed_b))
+    if overlap:
+        raise ValueError(f"Chains cannot appear in both --group-a and --group-b: {overlap}.")
 
     missing = [c for c in (parsed_a + parsed_b) if c not in solute_chains]
     if missing:
@@ -736,6 +743,7 @@ def resolve_mobility_selection(
     fixed_labels: Iterable[str] | None = None,
     relax_shell: float | None = None,
     default_seed_residues: Iterable[int] | None = None,
+    verbose: bool = True,
 ) -> set[int] | None:
     """
     Resolve --mobile-residues, --fixed-residues, and optional --shell-cutoff
@@ -746,7 +754,7 @@ def resolve_mobility_selection(
 
     base_set: set[int] | None = None
     if mobile_labels:
-        resolved = pdb_labels_to_indices(pose, mobile_labels)
+        resolved = pdb_labels_to_indices(pose, mobile_labels, verbose=verbose)
         if not resolved:
             raise ValueError("No valid residues resolved from --mobile-residues.")
         base_set = set(resolved)
@@ -772,7 +780,7 @@ def resolve_mobility_selection(
     }
     fixed_set: set[int] = set()
     if fixed_labels:
-        resolved_fixed = pdb_labels_to_indices(pose, fixed_labels)
+        resolved_fixed = pdb_labels_to_indices(pose, fixed_labels, verbose=verbose)
         has_discrete = any(
             tok.strip().lower() not in class_tokens for tok in fixed_labels if tok.strip()
         )
@@ -810,7 +818,12 @@ def resolve_mobility_selection(
     return base_set
 
 
-def pdb_labels_to_indices(pose: Pose, labels: Iterable[str]) -> list[int]:
+def pdb_labels_to_indices(
+    pose: Pose,
+    labels: Iterable[str],
+    *,
+    verbose: bool = True,
+) -> list[int]:
     """
     Convert PDB residue labels or ranges (e.g. 'E166', 'E:166', 'E166A', 'A:10-25')
     to 1-based pose indices.
@@ -853,8 +866,8 @@ def pdb_labels_to_indices(pose: Pose, labels: Iterable[str]) -> list[int]:
             if idx not in seen:
                 seen.add(idx)
                 indices.append(idx)
-        else:
-            print(f"Warning: Could not find residue '{label_desc}' in pose")
+        elif verbose:
+            print_warn(f"Could not find residue '{label_desc}' in pose")
 
     for raw in labels:
         tok = raw.strip()
@@ -864,8 +877,8 @@ def pdb_labels_to_indices(pose: Pose, labels: Iterable[str]) -> list[int]:
         low_tok = tok.lower()
         if low_tok in class_aliases:
             matched = sorted(class_aliases[low_tok])
-            if not matched:
-                print(f"Warning: No '{tok}' residues found in pose")
+            if not matched and verbose:
+                print_warn(f"No '{tok}' residues found in pose")
             for r_idx in matched:
                 if r_idx not in seen:
                     seen.add(r_idx)
@@ -921,7 +934,8 @@ def pdb_labels_to_indices(pose: Pose, labels: Iterable[str]) -> list[int]:
 
         parsed = _parse_site_fields(tok)
         if parsed is None:
-            print(f"Warning: Could not parse residue label '{raw}'")
+            if verbose:
+                print_warn(f"Could not parse residue label '{raw}'")
             continue
 
         kind, groups = parsed
@@ -943,7 +957,8 @@ def pdb_labels_to_indices(pose: Pose, labels: Iterable[str]) -> list[int]:
                     wt_hint = chain
                     chain = solute_chains[0]
             else:
-                print(f"Warning: Could not parse residue label '{raw}'")
+                if verbose:
+                    print_warn(f"Could not parse residue label '{raw}'")
                 continue
 
         assert chain is not None and rnum_s is not None

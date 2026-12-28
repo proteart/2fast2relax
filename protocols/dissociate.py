@@ -194,6 +194,10 @@ def define_protocol(
     j_scale = float(jitter_scale)
     if j_scale < 0.0:
         raise ValueError(f"jitter_scale must be >= 0 (got {jitter_scale}).")
+    if float(translation_jitter) < 0.0:
+        raise ValueError(f"translation_jitter must be >= 0 (got {translation_jitter}).")
+    if float(rotation_jitter) < 0.0:
+        raise ValueError(f"rotation_jitter must be >= 0 (got {rotation_jitter}).")
     eff_trans_jitter = float(translation_jitter) * j_scale
     eff_rot_jitter = float(rotation_jitter) * j_scale
 
@@ -208,6 +212,11 @@ def define_protocol(
     all_dists = [0.0, *pull_dists]
     if not pull_dists:
         raise ValueError("Provide at least one positive separation distance.")
+    if float(ref_distance) <= max(pull_dists):
+        raise ValueError(
+            f"--separation ({ref_distance:g} Å) must be strictly greater than "
+            f"max scaled --distances ({max(pull_dists):g} Å)."
+        )
 
     interface_name = f"{''.join(group_a)}-{''.join(group_b)}"
     interface_config = {interface_name: {"group_a": list(group_a), "group_b": list(group_b)}}
@@ -289,6 +298,7 @@ def define_protocol(
         fixed_labels=fixed_residues,
         relax_shell=shell_cutoff,
         default_seed_residues=interface_residues,
+        verbose=verbose,
     )
 
     expand_mobile_scope = bool(mobile_residues or shell_cutoff is not None)
@@ -454,6 +464,7 @@ def define_protocol(
             sidechain_only=sidechain_only,
             backbone_only=backbone_only,
             score_only=score_only,
+            verbose=verbose,
         )
 
         run_interface_relax(
@@ -531,6 +542,7 @@ def define_protocol(
                     interface_residues_dict,
                     scorefxn_clean,
                     include_waters=prepared.score_waters,
+                    verbose=verbose,
                 )[interface_name]
                 ref_score = float(ref_metrics["separated_score"])
                 curve[0.0] = float(ref_metrics["interface_ΔG"])
@@ -771,6 +783,20 @@ def main() -> None:
         exclude_suffixes=exclude_structure_suffixes("_dissociated"),
     )
     validate_relax_cli_args(args)
+    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
+        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
+    scaled_pull_dists = [
+        d
+        for d in (round(float(x) * float(args.distance_scale), 6) for x in args.distances)
+        if d > 0.0
+    ]
+    if not scaled_pull_dists:
+        raise ValueError("Provide at least one positive separation distance.")
+    if float(args.separation) <= max(scaled_pull_dists):
+        raise ValueError(
+            f"--separation ({args.separation:g} Å) must be strictly greater than "
+            f"max scaled --distances ({max(scaled_pull_dists):g} Å)."
+        )
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

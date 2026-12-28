@@ -229,10 +229,7 @@ def wrap_waters_minimum_image(
 
 def _protonate_bare_waters(
     modeller: app.Modeller,
-    *,
-    verbose: bool = True,
-    detailed: bool = False,
-) -> app.Modeller:
+) -> tuple[app.Modeller, int]:
     """Add TIP3P hydrogens to any kept crystal water residue that lacks hydrogens."""
     bare_waters = {
         res.index
@@ -240,7 +237,7 @@ def _protonate_bare_waters(
         if res.name.strip().upper() in WATER_RESIDUES and len(list(res.atoms())) < 3
     }
     if not bare_waters:
-        return modeller
+        return modeller, 0
 
     old_top = modeller.topology
     old_pos_nm = [
@@ -289,7 +286,7 @@ def _protonate_bare_waters(
     quant_pos = [
         mm.Vec3(float(p[0]), float(p[1]), float(p[2])) for p in new_pos_nm
     ] * unit.nanometers
-    return app.Modeller(new_top, quant_pos)
+    return app.Modeller(new_top, quant_pos), len(bare_waters)
 
 
 def _sanitize_openmm_cif_lines(body_lines: list[str]) -> list[str]:
@@ -515,7 +512,7 @@ def solvate_fixed_pose(
         raise FileNotFoundError(f"Input structure not found: {input_pdb}")
     if not solvate and structural_waters and strip_waters:
         raise ValueError(
-            "--hydratation structural with --solvation off requires --waters keep "
+            "--hydration structural with --solvation off requires --waters keep "
             "(otherwise all input waters are already stripped)."
         )
     if solvate:
@@ -618,14 +615,27 @@ def solvate_fixed_pose(
             ligands_parts.append(f"PTM = {', '.join(param_log['native_ptms'])}")
         if param_log.get("added_atoms", 0) > 0:
             ligands_parts.append(f"+{param_log['added_atoms']} atoms")
-        print_section("SANITIZE & PARAMETERIZE")
-        print_kv_block(
-            [
-                ("Cleaned", clean_log.get("cleaned_parts") or "none"),
-                ("Repaired", clean_log.get("repaired_parts") or "none"),
-                ("Ligands", ligands_parts or None),
+        if detailed and param_log.get("added_bonds", 0) > 0:
+            ligands_parts.append(f"+{param_log['added_bonds']} bonds")
+        sanitize_rows: list[tuple[str, str | list[str | None] | None]] = [
+            ("Cleaned", clean_log.get("cleaned_parts") or "none"),
+            ("Repaired", clean_log.get("repaired_parts") or "none"),
+            ("Ligands", ligands_parts or None),
+        ]
+        if detailed:
+            if clean_log.get("buffer_residues_stripped"):
+                sanitize_rows.append(("Buffers", ", ".join(clean_log["buffer_residues_stripped"])))
+            if clean_log.get("glycans_stripped"):
+                sanitize_rows.append(("Glycans", ", ".join(clean_log["glycans_stripped"])))
+            diag_parts = [
+                f"GAFF2 = {len(param_log.get('gaff_registered', []))}",
+                f"Tier3 = {len(param_log.get('tier3_registered', []))}",
+                f"+{param_log.get('added_atoms', 0)} atoms",
+                f"+{param_log.get('added_bonds', 0)} bonds",
             ]
-        )
+            sanitize_rows.append(("Details", ", ".join(diag_parts)))
+        print_section("SANITIZE & PARAMETERIZE")
+        print_kv_block(sanitize_rows)
 
     if keep_het and verbose:
         norm_keep = {
@@ -645,17 +655,18 @@ def solvate_fixed_pose(
 
     # 6. Register disulfide bonds and add hydrogens at target pH with metal-aware variants
     modeller.topology.createDisulfideBonds(modeller.positions)
+    bare_waters_protonated = 0
     if add_h:
         variants = get_metal_aware_variants(modeller.topology, modeller.positions, verbose=verbose)
         modeller.addHydrogens(forcefield, pH=float(ph), variants=variants)
     elif not strip_waters:
-        modeller = _protonate_bare_waters(modeller, verbose=verbose, detailed=detailed)
+        modeller, bare_waters_protonated = _protonate_bare_waters(modeller)
 
     num_fixed_atoms = modeller.topology.getNumAtoms()
     if num_fixed_atoms == 0:
         raise ValueError("No solute atoms remain after cleanup/filtering; cannot solvate.")
 
-    dynamics_summary: str
+    dynamics_summary: str | list[str | None]
     if solvate:
         nonbonded_cutoff_nm = 1.0
         pos_arr = np.array(
@@ -790,7 +801,7 @@ def solvate_fixed_pose(
                     maxIterations=quench_iterations,
                 )
             eff_dt_fs = min(timestep_fs, 1.0) if retried_safe else timestep_fs
-            dynamics_summary: str | list[str | None] = [
+            dynamics_summary = [
                 f"{platform.getName()}",
                 f"{num_fixed_atoms} fixed atoms",
                 f"equilibration = {sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
@@ -908,13 +919,14 @@ def solvate_fixed_pose(
         )
 
     if verbose:
+        solv_rows: list[tuple[str, str | list[str | None] | None]] = [
+            ("Dynamics", dynamics_summary),
+            ("Waters", waters_summary),
+        ]
+        if detailed and bare_waters_protonated > 0:
+            solv_rows.append(("Protonated", f"{bare_waters_protonated} bare crystal waters"))
         print_section("SOLVATION & STANDARDIZATION")
-        print_kv_block(
-            [
-                ("Dynamics", dynamics_summary),
-                ("Waters", waters_summary),
-            ]
-        )
+        print_kv_block(solv_rows)
         chain_rows = _mapping_entries_to_chain_rows(mapping_entries)
         if chain_rows:
             print()
