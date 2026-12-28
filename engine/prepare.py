@@ -40,7 +40,6 @@ from core.constants import (
     WATER_POLAR_ELEMENTS,
 )
 from engine.constraints import (
-    detect_residue_types,
     is_chromophore,
     is_ligand,
     is_metal,
@@ -282,13 +281,10 @@ def init_pyrosetta(
     Initialize PyRosetta with multithreading, water retention, rotamer flags,
     and muted log channels.
     """
-    show_detail = bool(verbose and detailed)
+    del verbose, detailed
     if pyrosetta.rosetta.basic.was_init_called():
         if seed is not None:
             pyrosetta.rosetta.numeric.random.rg().set_seed(int(seed))
-        if show_detail:
-            print()
-            print("PyRosetta already initialized; skipping re-initialization")
         return
 
     raw_input = list(extra_params or [])
@@ -311,14 +307,6 @@ def init_pyrosetta(
         tail_parts.append(extra_flags.strip())
     extra_tail = (" " + " ".join(tail_parts)) if tail_parts else ""
 
-    if show_detail:
-        print()
-        print("Initializing PyRosetta...")
-        if extra_params:
-            print()
-            print(f"Auto-loading Rosetta params: {', '.join(extra_params)}")
-        print()
-
     mute_flags = " ".join(PYROSETTA_MUTE_CHANNELS)
     init(
         f"-multithreading:total_threads {threads} "
@@ -331,10 +319,6 @@ def init_pyrosetta(
     )
     _LOADED_INIT_PARAMS.update(os.path.abspath(p) for p in raw_params)
 
-    if show_detail:
-        print()
-        print("PyRosetta initialized")
-
 
 def init_pymol_mover(
     keep_history: bool = True,
@@ -343,11 +327,9 @@ def init_pymol_mover(
     detailed: bool = False,
 ) -> PyMOLMover:
     """Create and configure a PyMOLMover."""
+    del verbose, detailed
     pmm = PyMOLMover()
     pmm.keep_history(keep_history)
-    if verbose and detailed:
-        print()
-        print("PyMOL Mover initialized")
     return pmm
 
 
@@ -415,9 +397,7 @@ def load_pose(
     if pose.total_residue() == 0:
         raise ValueError(f"Loaded empty pose (0 residues) from {input_pdb_path}.")
 
-    if verbose and detailed:
-        print()
-        print(f"Input structure: {input_pdb_path}")
+    del verbose, detailed
     return pose
 
 
@@ -440,6 +420,7 @@ def strip_non_interacting_waters(
          `min_polar_residues` distinct non-water residues (protein, DNA/RNA, or ligands).
     Singly-bound surface waters and isolated bulk waters are stripped.
     """
+    del verbose, detailed
     pose.update_residue_neighbors()
     polar_set = {el.upper() for el in polar_elements}
 
@@ -513,9 +494,6 @@ def strip_non_interacting_waters(
     kept = len(water_indices) - len(waters_to_delete)
     if counts_out is not None:
         counts_out[:] = [kept, len(waters_to_delete)]
-    if verbose and detailed:
-        print()
-        print(f"Kept {kept} structural waters, removed {len(waters_to_delete)} surface/bulk waters")
     return pose
 
 
@@ -836,16 +814,13 @@ def deprotonate_all_coordinating_residues(
     Backbone carbonyl/amide coordination, waters, ligands, and neutral hydroxyls
     (SER/THR/TYR unless opted in) are left untouched.
     """
-    show_detail = bool(verbose and detailed)
+    del detailed
     metal_indices = [
         i
         for i in range(1, pose.total_residue() + 1)
         if not pose.residue(i).is_virtual_residue() and is_metal(pose.residue(i))
     ]
     if not metal_indices:
-        if show_detail:
-            print("No metal ions detected - skipping coordinating residue deprotonation")
-            print()
         return pose
 
     donor_set = {el.upper() for el in donor_elements}
@@ -887,9 +862,6 @@ def deprotonate_all_coordinating_residues(
             coordinating_res_ids.add(r_idx)
 
     if not coordinating_res_ids:
-        if show_detail:
-            print("No eligible sidechain-coordinating residues detected")
-            print()
         return pose
 
     rts = pose.residue_type_set_for_pose()
@@ -1009,18 +981,6 @@ def deprotonate_all_coordinating_residues(
         swaps_out.extend(swapped)
 
     pose.update_residue_neighbors()
-    if show_detail:
-        colon = ":" if swapped else ""
-        print(
-            f"Swapped {len(swapped)} sidechain-coordinating residues to unprotonated states{colon}"
-        )
-        if swapped:
-            print()
-            idx_w = max(len(str(idx)) for idx, _, _ in swapped)
-            old_w = max(len(old_n) for _, old_n, _ in swapped)
-            for idx, old_n, new_n in swapped:
-                print(f"Residue {idx:>{idx_w}}: {old_n:<{old_w}} -> {new_n}")
-        print()
     return pose
 
 
@@ -1106,7 +1066,6 @@ def prepare_pose(
         raise ValueError(f"Invalid waters={waters!r}; expected 'structural', 'all', or 'none'.")
     if eff_waters == "none" and score_waters:
         raise ValueError("Cannot specify waters='none' with score_waters=True.")
-    show_detail = bool(verbose and detailed)
     input_pdb_path = windows_to_wsl_path(input_pdb)
     extra_params = discover_rosetta_params(input_pdb_path)
 
@@ -1138,9 +1097,6 @@ def prepare_pose(
             waters_removed = len(wat_indices)
             delete_residues_fast(pose, wat_indices)
             pose.update_residue_neighbors()
-            if show_detail:
-                print()
-                print(f"Stripped all {len(wat_indices)} waters (--waters none)")
     elif eff_waters == "structural":
         waters_mode = "structural"
         wat_counts: list[int] = [0, 0]
@@ -1160,9 +1116,6 @@ def prepare_pose(
         waters_kept = sum(
             1 for i in range(1, pose.total_residue() + 1) if is_water(pose.residue(i))
         )
-        if show_detail and waters_kept:
-            print()
-            print(f"Kept all {waters_kept} input waters (--waters all)")
 
     addVirtualResAsRoot(pose)
     anchor_res = pose.total_residue()
@@ -1181,27 +1134,7 @@ def prepare_pose(
     chain_ends = [pose.chain_end(i + 1) for i in range(n_chains)]
     virtual_root = pose.total_residue()
 
-    if show_detail:
-        non_virtual_chains = [
-            (i, start, end)
-            for i, (start, end) in enumerate(zip(chain_starts, chain_ends, strict=True))
-            if not pose.residue(start).is_virtual_residue()
-        ]
-        print()
-        print(f"Chains detected: {len(non_virtual_chains)}")
-        print()
-        print(f"Virtual root residue: {virtual_root}")
-        print()
-        pdb_info = pose.pdb_info()
-        for i, start, end in non_virtual_chains:
-            chain_id = pdb_info.chain(start) if pdb_info is not None else str(i + 1)
-            print(f"Chain {chain_id}: {start}-{end}")
-
     build_fold_tree(pose, virtual_root)
-    if show_detail:
-        print()
-        print("=== INPUT POSE ===")
-        print()
 
     metal_swaps_raw: list[tuple[int, str, str]] = []
     if deprotonate_coordinating:
@@ -1220,14 +1153,6 @@ def prepare_pose(
         pdb_info.chain(pose.chain_begin(i)) if pdb_info is not None else str(i)
         for i in range(1, n_chains + 1)
     ]
-    if show_detail:
-        non_virtual_chain_ids = [
-            cid
-            for i, cid in enumerate(chain_ids, start=1)
-            if not pose.residue(pose.chain_begin(i)).is_virtual_residue()
-        ]
-        print("Detected chain IDs:", non_virtual_chain_ids)
-        print()
 
     metal_swap_labels: list[str] = []
     for idx, old_name, new_name in metal_swaps_raw:
@@ -1259,52 +1184,17 @@ def prepare_pose(
             )
         else:
             chromophore_labels.append(f"{rname} {idx}")
-    if show_detail and chromophore_res_indices:
-        detail_labels = [
-            f"{idx} ({lbl})"
-            for idx, lbl in zip(sorted(chromophore_res_indices), chromophore_labels, strict=True)
-        ]
-        print(f"Fixed chromophore residue(s): {', '.join(detail_labels)}")
-        print()
 
     ptm_res_indices = [i for i in range(1, pose.total_residue() + 1) if is_ptm(pose.residue(i))]
     ptm_labels: list[str] = []
-    ptm_detail_labels: list[str] = []
     for idx in ptm_res_indices:
         res_name3 = pose.residue(idx).name3().strip()
-        full_name = pose.residue(idx).type().name()
         if pdb_info is not None:
             cid = pdb_info.chain(idx).strip()
             rnum = pdb_info.number(idx)
             ptm_labels.append(f"{res_name3} {cid}:{rnum}")
-            ptm_detail_labels.append(f"{idx} ({full_name} {cid}:{rnum})")
         else:
             ptm_labels.append(f"{res_name3} {idx}")
-            ptm_detail_labels.append(f"{idx} ({full_name})")
-    if show_detail and ptm_res_indices:
-        print(f"Relaxable PTM residue(s): {', '.join(ptm_detail_labels)}")
-        print()
-
-    if show_detail:
-        (
-            has_protein,
-            _has_nucleic,
-            has_dna,
-            has_rna,
-            has_water,
-            has_metal,
-            has_ligand,
-        ) = detect_residue_types(pose)
-        print("Detected residue types:")
-        print()
-        print(f"Protein = {has_protein}")
-        print(f"DNA = {has_dna}")
-        print(f"RNA = {has_rna}")
-        print(f"Water = {has_water}")
-        print(f"Metal = {has_metal}")
-        print(f"Ligand = {has_ligand}")
-        print(f"Chromophore = {bool(chromophore_res_indices)}")
-        print()
 
     coordinating_res_indices = get_coordinating_residues(initial, distance_cutoff=metal_cutoff)
     pocket_res_indices = get_pocket_residues(

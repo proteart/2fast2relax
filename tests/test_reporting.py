@@ -710,3 +710,69 @@ def test_pdb_labels_and_interface_metrics_warning_gating(
     out = capsys.readouterr().out
     assert out.startswith("> [WARN] : 1 residues could not be mapped into subpose")
     assert "Warning:" not in out
+
+
+def test_relax_schedule_banner_smallshear(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
+) -> None:
+    relax_proto = import_with_pyrosetta_stub("protocols.relax")
+
+    def _make_prepared():
+        return SimpleNamespace(
+            pose=SimpleNamespace(),
+            initial=SimpleNamespace(),
+            input_pdb_path="input.pdb",
+            scorefxn_name="ref2015_cart",
+            score_waters=False,
+            pmm=None,
+            prep_summary={"n_residues": 10, "chains": ["A (10 protein)"]},
+            relax_history=[],
+        )
+
+    monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: _make_prepared())
+    monkeypatch.setattr(relax_proto, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_proto, "dump_prepared_pose", lambda _p, out_p, **_kw: out_p)
+
+    # 1. smallshear = 0 omits smallshear from > Schedule :
+    relax_proto.run_protocol(
+        "input.pdb",
+        protocol_kwargs={"verbose": True, "smallshear": 0.0},
+    )
+    out_off = capsys.readouterr().out
+    assert "> Schedule      : full relax\n" in out_off
+    assert "                  10 cycles (scale = 2)\n" in out_off
+    assert "smallshear" not in out_off
+
+    # 2. smallshear = 1.0 emits smallshear (scale = 1) flush-aligned under > Schedule :
+    relax_proto.run_protocol(
+        "input.pdb",
+        protocol_kwargs={"verbose": True, "smallshear": 1.0},
+    )
+    out_on = capsys.readouterr().out
+    assert (
+        "> Schedule      : full relax\n"
+        "                  10 cycles (scale = 2)\n"
+        "                  smallshear (scale = 1)\n"
+    ) in out_on
+
+    # 3. smallshear = 0.5, smallshear_constant = True emits smallshear (scale = 0.5, constant)
+    relax_proto.run_protocol(
+        "input.pdb",
+        protocol_kwargs={"verbose": True, "smallshear": 0.5, "smallshear_constant": True},
+    )
+    out_const = capsys.readouterr().out
+    assert (
+        "> Schedule      : full relax\n"
+        "                  10 cycles (scale = 2)\n"
+        "                  smallshear (scale = 0.5, constant)\n"
+    ) in out_const
+
+    # 4. score_only = True omits smallshear even if smallshear > 0
+    relax_proto.run_protocol(
+        "input.pdb",
+        protocol_kwargs={"verbose": True, "score_only": True, "smallshear": 1.0},
+    )
+    out_score = capsys.readouterr().out
+    assert "smallshear" not in out_score

@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 94 pytest tests (70 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
+└── tests/                     # 96 pytest tests (72 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -76,7 +76,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `engine/__init__.py` | None (lazy) | PEP 562 lazy converger (`_SYMBOL_MAP`, `__all__`) across `engine` submodules and `core.cli.format_elapsed`. |
 | `engine/config.py` | None | L0: Frozen `ConstraintConfig` and `RelaxConfig` dataclasses (`from_args`, `as_kwargs`). |
 | `engine/primitives.py` | NumPy | L0: `is_water`/`is_metal`/`is_ligand`/`is_chromophore`, `sinusoidal_ramp`, `resolve_relax_schedule`, site/mutation parsers, `rank_dock_poses`, `compute_dissociation_metrics`. |
-| `engine/structures.py` | PyRosetta | L0: `strip_virtual_root`, `.gz` reader, `REMARK 3` discovery/injection (`ROSETTA_PARAMS`, `FIXED_CHROMOPHORE`), `dump_final_pose`, `dump_prepared_pose`. |
+| `engine/structures.py` | PyRosetta | L0: `strip_virtual_root`, `.gz` reader, `REMARK 3` discovery/injection (`ROSETTA_PARAMS`, `FIXED_CHROMOPHORE`), Rosetta `.cif` invalid/zero `_cell`/`_symmetry`/`_space_group` sanitization (`_sanitize_rosetta_cif_lines`), `dump_final_pose`, `dump_prepared_pose`. |
 | `engine/constraints.py` | PyRosetta, NumPy | L1: Coordinate (DSSP/pocket/ligand/water/chromophore), interface, Watson-Crick base-pair (`ref_pose`-anchored), metal (3-tuple return), chromophore-link (3-tuple return), and tether constraints. |
 | `engine/operations.py` | PyRosetta, NumPy | L2: Residue/chain selectors, jump maps, rigid-body perturbation/separation, disulfide-safe subpose extraction (`_get_disulfide_pairs`, `_restore_disulfides`), SVD patch-normal frames, overlap-checked `resolve_interface_chains`, mobility resolution. |
 | `engine/reporting.py` | None | L3: `format_table` (via `core.console`), stacked `format_*_summary*` helpers (`kept X waters`), `print_rmsd_report` (via `print_kv_block`), and structured console tables for score/ddG, mutagenesis, interface, dissociation, and docking reports. |
@@ -101,7 +101,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `tests/test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, `extract_prepare_kwargs`, universal CLI padding contracts (`run_batch_cli`, `process.main`), and `run_batch_cli` lifecycle. |
 | `tests/test_console.py` | None | Pure-Python unit tests for `core/console.py` helpers (`section`, `protocol_banner`, multi-line `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`) and `tests/conftest.py` pytest terminal formatting. |
 | `tests/test_primitives.py` | NumPy | Pure-Python tests for `engine/primitives.py` math/parsers and all `engine/export.py` `build_*_export` schemas (including `--ddg`). |
-| `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, `resolve_interface_chains` overlap rejection, `add_basepair_constraints` `ref_pose` anchoring, CLI/API fail-fast validation, and disulfide-safe subpose/quiet-score regression. |
+| `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, `resolve_interface_chains` overlap rejection, `add_basepair_constraints` `ref_pose` anchoring, `_sanitize_rosetta_cif_lines`, CLI/API fail-fast validation, and disulfide-safe subpose/quiet-score regression. |
 | `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, standardized report printers, `format_export_summary`, `BatchExporter`, silent `init_pyrosetta`, `relax` `use_pymol`/`--mode score` contracts, warning gating, and protocol `OUTPUT`/`StreamTable` contracts. |
 | `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py` & `protocols/cyzpatch.py` (RCSB fetch, log contracts, physics bounds, merged streaming banners, dependency skipping) plus opt-in `@pytest.mark.stresstest` live `1ATP` test. |
 | `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ). |
@@ -176,7 +176,7 @@ All commands can also be invoked via `python -m protocols.<module>` (e.g., `pyth
 - **Interface Chain Deduplication & Non-Overlap**: `engine/operations.py:resolve_interface_chains` deduplicates `parsed_a`/`parsed_b` in order and raises `ValueError` if `set(parsed_a) & set(parsed_b)` is non-empty, preventing invalid `"A_A"` strings from reaching `InterfaceAnalyzerMover`.
 - **Reference-Anchored Base-Pair Constraints**: `engine/constraints.py:add_basepair_constraints(..., ref_pose=initial)` detects Watson-Crick pairs and measures reference H-bond distances and coplanarity target angles on `ref_pose` (matching `add_metal_coordination_constraints` and `add_chromophore_link_constraints`) while adding constraints to `pose`, preventing constraint ratcheting across relaxation cycles.
 - **OpenMM mmCIF Sanitization & Zero-Occupancy Preservation**: `init_pyrosetta` passes `-ignore_zero_occupancy false`, and `prep/solvate.py:_sanitize_openmm_cif_lines` normalizes `0.0`/`0.00`/`?`/`.` occupancies to `1.00` and strips spurious intra-residue / inline-peptide `_struct_conn` rows so PyRosetta does not silently drop atoms on OpenMM-written `.cif` files.
-- **Virtual Root & `REMARK 3` Round-Trip**: `prepare_pose` appends a virtual root residue at `pose.total_residue()` and excludes the virtual-root chain from `--verbose` chain listings. Never call raw `pose.dump_pdb()` / `pose.dump_cif()` for user-facing outputs—always use `dump_prepared_pose` or `dump_final_pose` (`engine/structures.py`), which clone and strip the virtual root (`strip_virtual_root`) and preserve `REMARK   3 ROSETTA_PARAMS` and `REMARK   3 FIXED_CHROMOPHORE` lines (prefixed with `# ` immediately after `data_` in mmCIF).
+- **Virtual Root, Rosetta mmCIF Cell Sanitization & `REMARK 3` Round-Trip**: `prepare_pose` appends a virtual root residue at `pose.total_residue()` and emits no pre-banner `--verbose` noise (only `print_warn` warnings). Never call raw `pose.dump_pdb()` / `pose.dump_cif()` for user-facing outputs—always use `dump_prepared_pose` or `dump_final_pose` (`engine/structures.py`), which clone and strip the virtual root (`strip_virtual_root`), strip invalid/zero `_cell.*`/`_symmetry.*`/`_space_group.*` records emitted by Rosetta's `dump_cif()` via `_sanitize_rosetta_cif_lines` (preserving valid positive crystal cells), and preserve `REMARK   3 ROSETTA_PARAMS` and `REMARK   3 FIXED_CHROMOPHORE` lines (prefixed with `# ` immediately after `data_` in mmCIF).
 - **Dry Scoring Weight Reset**: Relaxation mutates active `ScoreFunction` weights (`fa_rep`, `coordinate_constraint`, `atom_pair_constraint`, `angle_constraint`, `dihedral_constraint`) across cycles. Final pose energies and ΔG/ΔΔG comparisons must evaluate via `score_pose_dry` / `score_and_report_dry` (or `reset_score_weights`), which remove constraints, strip waters (unless `include_waters=True`), and evaluate clean base weights.
 - **Metal Coordination, Bridging `HIS`, and `CYZ` `RamaPrePro`**: `deprotonate_all_coordinating_residues` (`engine/prepare.py`) never alters disulfide cysteines (`DISULFIDE`/`CYD`) or bridging histidines coordinating metals on both `ND1` and `NE2` (`<=2.8` Å). Whenever `CYZ` is present or swapped in, `_patch_cyz_rama_prepro` must set the `RamaPrePro` mainchain torsion table to `"CYS"` for **both** `pre_pro=False` and `pre_pro=True`.
 - **Batch `.params` Collisions**: Rosetta crashes if `-extra_res_fa` loads a `.params` whose `NAME` duplicates a built-in `fa_standard` type (e.g., `CRO`) or another batch ligand. `init_pyrosetta` rewrites colliding `NAME` headers to temporary `<NAME>_EXT` files via `_resolve_colliding_params` (preserving 3-letter `IO_STRING`), and defers batch `.params` sharing the same 3-letter `IO_STRING` to per-pose `PoseResidueTypeSet` registration in `load_pose`.
@@ -197,12 +197,12 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 70 passed, 24 deselected, 0 skipped
+#    Expect: 72 passed, 24 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 70 passed, 24 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 93 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 72 passed, 24 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 95 passed, 1 skipped (opt-in --stresstest)
 #    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v
 

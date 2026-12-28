@@ -203,7 +203,7 @@ def print_rmsd_report(
         print(flush=True)
     print("r.m.s.d. to input (Å):", flush=True)
     if rmsd_rows:
-        print_kv_block([(lbl, f"{val:.3f}") for lbl, val in rmsd_rows])
+        print_kv_block([(lbl, f"{val:.3f}") for lbl, val in rmsd_rows], leading_blank=True)
 
     return True
 

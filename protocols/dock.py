@@ -765,17 +765,15 @@ def define_protocol(
         if tether_info is not None:
             setup_rows.append(("Patch", tether_info["patch"]))
             setup_rows.append(("Tether", tether_info["tether"]))
-        setup_rows.append(
-            (
-                "Schedule",
-                [
-                    f"{num_clones} clones",
-                    relax_label,
-                    f"{num_cycles} cycles (scale = {relax_scale})",
-                    f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
-                ],
-            )
-        )
+        schedule_lines = [
+            f"{num_clones} clones",
+            relax_label,
+            f"{num_cycles} cycles (scale = {relax_scale})",
+            f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+        ]
+        if not score_only and float(smallshear) > 0.0:
+            schedule_lines.append(f"smallshear (scale = {float(smallshear):g})")
+        setup_rows.append(("Schedule", schedule_lines))
         print_kv_block(setup_rows)
 
     combined_chains = list(group_a) + list(group_b)

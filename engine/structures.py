@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import math
 import os
 import time
 from collections.abc import Iterable
@@ -122,6 +123,195 @@ def _build_remark3_lines(
     return remark_lines
 
 
+_REQUIRED_CELL_KEYS = (
+    "_cell.length_a",
+    "_cell.length_b",
+    "_cell.length_c",
+    "_cell.angle_alpha",
+    "_cell.angle_beta",
+    "_cell.angle_gamma",
+)
+_CELL_RELATED_PREFIXES = ("_cell.", "_symmetry.", "_space_group.")
+
+
+def _tokenize_cif_line(line: str) -> list[str]:
+    """Tokenize a single mmCIF line, respecting whitespace-delimited quoted strings."""
+    tokens: list[str] = []
+    n = len(line)
+    i = 0
+    while i < n:
+        while i < n and line[i].isspace():
+            i += 1
+        if i >= n or line[i] == "#":
+            break
+        if line[i] in ("'", '"'):
+            quote = line[i]
+            i += 1
+            start = i
+            while i < n:
+                if line[i] == quote and (i + 1 == n or line[i + 1].isspace()):
+                    break
+                i += 1
+            tokens.append(line[start:i])
+            if i < n and line[i] == quote:
+                i += 1
+        else:
+            start = i
+            while i < n and not line[i].isspace():
+                i += 1
+            tokens.append(line[start:i])
+    return tokens
+
+
+def _is_cif_block_boundary(stripped_line: str) -> bool:
+    """Return True if a stripped line ends an active mmCIF loop_ data block."""
+    if not stripped_line:
+        return True
+    low = stripped_line.lower()
+    if low.startswith(("_", "#")):
+        return True
+    first = low.split(None, 1)[0]
+    return first == "loop_" or first.startswith(("data_", "save_", "stop_", "global_"))
+
+
+def _is_positive_finite_cif_float(token: str) -> bool:
+    """Return True iff `token` parses as a finite float strictly greater than 0."""
+    if token in ("", "?", "."):
+        return False
+    try:
+        val = float(token)
+    except ValueError:
+        return False
+    return math.isfinite(val) and val > 0.0
+
+
+def _skip_cif_loop_data(lines: list[str], start: int) -> tuple[int, list[str]]:
+    """Advance past a `loop_` data block and return `(end_index, tokens)`."""
+    tokens: list[str] = []
+    i = start
+    n = len(lines)
+    while i < n:
+        raw = lines[i]
+        stripped = raw.strip()
+        if raw.startswith(";"):
+            val_lines = [raw[1:]]
+            i += 1
+            while i < n and not lines[i].startswith(";"):
+                val_lines.append(lines[i])
+                i += 1
+            if i < n:
+                i += 1
+            tokens.append("".join(val_lines).strip())
+            continue
+        if _is_cif_block_boundary(stripped):
+            break
+        tokens.extend(_tokenize_cif_line(stripped))
+        i += 1
+    return i, tokens
+
+
+def _sanitize_rosetta_cif_lines(lines: list[str]) -> list[str]:
+    """
+    Strip invalid/zero `_cell.*` (and paired `_symmetry.*`/`_space_group.*`) records
+    emitted by PyRosetta's `dump_cif()` when no crystal unit cell is present.
+
+    If `_cell.*` records exist and all 6 required parameters (`length_{a,b,c}`,
+    `angle_{alpha,beta,gamma}`) are finite and strictly positive, the input is
+    returned unchanged.
+    """
+    has_cell = False
+    cell_values: dict[str, list[str]] = {}
+    n = len(lines)
+    i = 0
+
+    # Pass 1: inspect _cell.* parameters across key-value and loop_ blocks.
+    while i < n:
+        stripped = lines[i].strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        if stripped.lower() == "loop_":
+            j = i + 1
+            headers: list[str] = []
+            while j < n and lines[j].strip().startswith("_"):
+                headers.append(lines[j].strip().split(None, 1)[0].lower())
+                j += 1
+            end_idx, data_tokens = _skip_cif_loop_data(lines, j)
+            if any(h.startswith("_cell.") for h in headers):
+                has_cell = True
+                ncols = len(headers)
+                if ncols > 0:
+                    for row_start in range(0, len(data_tokens), ncols):
+                        row = data_tokens[row_start : row_start + ncols]
+                        for col, val in zip(headers, row, strict=False):
+                            if col in _REQUIRED_CELL_KEYS:
+                                cell_values.setdefault(col, []).append(val)
+            i = end_idx
+            continue
+        if stripped.startswith("_"):
+            parts = _tokenize_cif_line(stripped)
+            tag = parts[0].lower() if parts else ""
+            if tag.startswith("_cell."):
+                has_cell = True
+                val = ""
+                if len(parts) >= 2:
+                    val = parts[1]
+                elif i + 1 < n and not _is_cif_block_boundary(lines[i + 1].strip()):
+                    next_parts = _tokenize_cif_line(lines[i + 1].strip())
+                    val = next_parts[0] if next_parts else ""
+                if tag in _REQUIRED_CELL_KEYS:
+                    cell_values.setdefault(tag, []).append(val)
+        i += 1
+
+    if not has_cell:
+        return list(lines)
+
+    cell_valid = all(
+        bool(cell_values.get(key))
+        and all(_is_positive_finite_cif_float(v) for v in cell_values[key])
+        for key in _REQUIRED_CELL_KEYS
+    )
+    if cell_valid:
+        return list(lines)
+
+    # Pass 2: strip all _cell.*, _symmetry.*, and _space_group.* records/loops.
+    out: list[str] = []
+    i = 0
+    while i < n:
+        stripped = lines[i].strip()
+        if stripped.lower() == "loop_":
+            j = i + 1
+            headers = []
+            while j < n and lines[j].strip().startswith("_"):
+                headers.append(lines[j].strip().split(None, 1)[0].lower())
+                j += 1
+            end_idx, _ = _skip_cif_loop_data(lines, j)
+            if headers and all(h.startswith(_CELL_RELATED_PREFIXES) for h in headers):
+                i = end_idx
+                continue
+            out.extend(lines[i:end_idx])
+            i = end_idx
+            continue
+        if stripped.startswith("_"):
+            parts = _tokenize_cif_line(stripped)
+            tag = parts[0].lower() if parts else ""
+            if tag.startswith(_CELL_RELATED_PREFIXES):
+                i += 1
+                if len(parts) == 1 and i < n:
+                    if lines[i].startswith(";"):
+                        i += 1
+                        while i < n and not lines[i].startswith(";"):
+                            i += 1
+                        if i < n:
+                            i += 1
+                    elif not _is_cif_block_boundary(lines[i].strip()):
+                        i += 1
+                continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
 def dump_final_pose(
     pose: Pose,
     output_pdb_path: str,
@@ -151,13 +341,18 @@ def dump_final_pose(
 
     if is_cif_path(output_pdb_path):
         out_pose.dump_cif(output_pdb_path)
+        with open(output_pdb_path, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        sanitized = _sanitize_rosetta_cif_lines(lines)
+        modified = sanitized != lines
         if remark_lines:
-            with open(output_pdb_path, encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()
             comment_lines = [f"# {r}" for r in remark_lines]
-            insert_at = next((i + 1 for i, ln in enumerate(lines) if ln.startswith("data_")), 0)
+            insert_at = next((i + 1 for i, ln in enumerate(sanitized) if ln.startswith("data_")), 0)
+            sanitized = sanitized[:insert_at] + comment_lines + sanitized[insert_at:]
+            modified = True
+        if modified:
             with open(output_pdb_path, "w", encoding="utf-8") as f:
-                f.writelines(lines[:insert_at] + comment_lines + lines[insert_at:])
+                f.writelines(sanitized)
     else:
         out_pose.dump_pdb(output_pdb_path)
         if remark_lines:

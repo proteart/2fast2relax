@@ -263,6 +263,14 @@ def define_protocol(
     if verbose:
         relax_label = "full relax" if full_relax else "local relax"
         num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
+        schedule_lines = [
+            f"{num_clones} clones",
+            relax_label,
+            f"{num_cycles} cycles (scale = {relax_scale})",
+            f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
+        ]
+        if not score_only and float(smallshear) > 0.0:
+            schedule_lines.append(f"smallshear (scale = {float(smallshear):g})")
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
@@ -280,15 +288,7 @@ def define_protocol(
                     ],
                 ),
                 ("Scorefunction", eff_scorefxn_name),
-                (
-                    "Schedule",
-                    [
-                        f"{num_clones} clones",
-                        relax_label,
-                        f"{num_cycles} cycles (scale = {relax_scale})",
-                        f"jitter = {eff_trans_jitter:g} Å / {eff_rot_jitter:g}°",
-                    ],
-                ),
+                ("Schedule", schedule_lines),
             ]
         )
 

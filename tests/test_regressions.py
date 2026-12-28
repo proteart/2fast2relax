@@ -147,8 +147,7 @@ def test_print_rmsd_report_precomputed(capsys: pytest.CaptureFixture[str]) -> No
     shown = print_rmsd_report({"ca_rmsd": 0.25, "overall_heavy_rmsd": 0.42})
     assert shown is True
     out = capsys.readouterr().out
-    assert "r.m.s.d. to input (Å):" in out
-    assert "> Protein Cα (aligned)" in out
+    assert out.startswith("r.m.s.d. to input (Å):\n\n> Protein Cα (aligned)")
     assert ": 0.250" in out
     assert "> Overall complex heavy : 0.420" in out
 
@@ -608,3 +607,117 @@ def test_negative_jitter_rejected_in_python_apis(
             )
         with pytest.raises(ValueError, match="rotation_jitter must be >= 0"):
             mod.define_protocol(fake_prepared, group_a=["A"], group_b=["B"], rotation_jitter=-1.0)
+
+
+def test_sanitize_rosetta_cif_lines(tmp_path: Path, import_with_pyrosetta_stub) -> None:
+    struct_mod = import_with_pyrosetta_stub("engine.structures")
+    sanitize = struct_mod._sanitize_rosetta_cif_lines
+
+    # 1. Key-value zeroed _cell.* + _symmetry.* + _space_group.* -> stripped, preserving comments & _atom_site
+    kv_zero_cif = [
+        "data_8AF0\n",
+        "# Keep this comment\n",
+        "_cell.entry_id 8AF0\n",
+        "_cell.length_a 0.000\n",
+        "_cell.length_b 0.000\n",
+        "_cell.length_c 0.000\n",
+        "_cell.angle_alpha 0.000\n",
+        "_cell.angle_beta 0.000\n",
+        "_cell.angle_gamma 0.000\n",
+        "#\n",
+        "_symmetry.entry_id 8AF0\n",
+        "_symmetry.space_group_name_H-M 'P 1'\n",
+        "_space_group.name_H-M_alt 'P 1'\n",
+        "#\n",
+        "loop_\n",
+        "_atom_site.group_PDB\n",
+        "_atom_site.label_atom_id\n",
+        "ATOM O5'\n",
+    ]
+    cleaned_kv = sanitize(kv_zero_cif)
+    joined_kv = "".join(cleaned_kv)
+    assert "_cell." not in joined_kv
+    assert "_symmetry." not in joined_kv
+    assert "_space_group." not in joined_kv
+    assert "# Keep this comment\n" in cleaned_kv
+    assert "ATOM O5'\n" in cleaned_kv
+
+    # 2. Tabular loop_ negative/missing _cell.* + _symmetry.* -> stripped, preserving _atom_site
+    loop_bad_cif = [
+        "data_8AF0\n",
+        "loop_\n",
+        "_cell.entry_id\n",
+        "_cell.length_a\n",
+        "_cell.length_b\n",
+        "_cell.length_c\n",
+        "_cell.angle_alpha\n",
+        "_cell.angle_beta\n",
+        "_cell.angle_gamma\n",
+        "8AF0 50.0 -1.0 60.0 90.0 90.0 90.0\n",
+        "#\n",
+        "loop_\n",
+        "_symmetry.entry_id\n",
+        "_symmetry.space_group_name_H-M\n",
+        "8AF0 'P 1'\n",
+        "#\n",
+        "loop_\n",
+        "_atom_site.group_PDB\n",
+        "ATOM\n",
+    ]
+    cleaned_loop = sanitize(loop_bad_cif)
+    joined_loop = "".join(cleaned_loop)
+    assert "_cell." not in joined_loop
+    assert "_symmetry." not in joined_loop
+    assert "_atom_site.group_PDB\n" in cleaned_loop
+    assert "ATOM\n" in cleaned_loop
+
+    # 3. Valid positive _cell.* + _symmetry.* -> preserved unchanged (both key-value and loop_)
+    valid_kv_cif = [
+        "data_1ATP\n",
+        "_cell.length_a 55.100\n",
+        "_cell.length_b 65.200\n",
+        "_cell.length_c 75.300\n",
+        "_cell.angle_alpha 90.000\n",
+        "_cell.angle_beta 90.000\n",
+        "_cell.angle_gamma 90.000\n",
+        "_symmetry.space_group_name_H-M 'P 21 21 21'\n",
+        "loop_\n",
+        "_atom_site.group_PDB\n",
+        "ATOM\n",
+    ]
+    assert sanitize(valid_kv_cif) == valid_kv_cif
+
+    valid_loop_cif = [
+        "data_1ATP\n",
+        "loop_\n",
+        "_cell.length_a\n",
+        "_cell.length_b\n",
+        "_cell.length_c\n",
+        "_cell.angle_alpha\n",
+        "_cell.angle_beta\n",
+        "_cell.angle_gamma\n",
+        "55.1 65.2 75.3 90.0 90.0 90.0\n",
+        "loop_\n",
+        "_symmetry.space_group_name_H-M\n",
+        "'P 21 21 21'\n",
+    ]
+    assert sanitize(valid_loop_cif) == valid_loop_cif
+
+    # 4. dump_final_pose always sanitizes Rosetta-written .cif even without REMARK 3 lines
+    out_cif = tmp_path / "out.cif"
+
+    class _FakePose:
+        def clone(self):
+            return self
+
+        def total_residue(self) -> int:
+            return 0
+
+        def dump_cif(self, path: str) -> None:
+            Path(path).write_text("".join(kv_zero_cif), encoding="utf-8")
+
+    struct_mod.dump_final_pose(_FakePose(), str(out_cif), verbose=False)
+    dumped_text = out_cif.read_text(encoding="utf-8")
+    assert "_cell." not in dumped_text
+    assert "_symmetry." not in dumped_text
+    assert "ATOM O5'\n" in dumped_text

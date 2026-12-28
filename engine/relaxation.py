@@ -211,6 +211,7 @@ def apply_smallshear_moves(
     *,
     report_mult: float | None = None,
     constant: bool = False,
+    leading_blank: bool = True,
     trailing_blank: bool = False,
     verbose: bool = True,
 ) -> None:
@@ -237,6 +238,8 @@ def apply_smallshear_moves(
 
     pose.update_residue_neighbors()
     if verbose:
+        if leading_blank:
+            print()
         mult_lbl = scale if report_mult is None else report_mult
         mode_tag = ", constant" if constant else ""
         print(

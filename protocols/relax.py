@@ -230,15 +230,17 @@ def run_protocol(
     relax_label = "local relax" if is_local else "full relax"
     eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
     if verbose:
+        schedule_lines = [relax_label, f"{num_cycles} cycles (scale = {r_scale})"]
+        eff_smallshear = float(proto_kw.get("smallshear", 0.0) or 0.0)
+        if not score_only and eff_smallshear > 0.0:
+            ss_suffix = ", constant" if proto_kw.get("smallshear_constant", False) else ""
+            schedule_lines.append(f"smallshear (scale = {eff_smallshear:g}{ss_suffix})")
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
                 *format_prep_summary_lines(prepared.prep_summary),
                 ("Scorefunction", eff_sfxn),
-                (
-                    "Schedule",
-                    [relax_label, f"{num_cycles} cycles (scale = {r_scale})"],
-                ),
+                ("Schedule", schedule_lines),
             ]
         )
 
