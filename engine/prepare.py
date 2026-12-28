@@ -83,6 +83,8 @@ PYROSETTA_MUTE_CHANNELS = (
     "core.scoring.ScoreFunctionFactory",
     "core.scoring.sc.MolecularSurfaceCalculator",
     "core.conformation.Conformation",
+    "core.io.mmcif.cif_reader",
+    "core.pose.util",
     "core.init",
     "basic.random.init_random_generator",
 )

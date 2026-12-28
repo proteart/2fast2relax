@@ -519,9 +519,13 @@ def test_init_pyrosetta_is_silent_and_mutes_init_tracers(
     flags = args[0]
     assert "-mute " in flags
     assert "core.conformation.Conformation" in flags
+    assert "core.io.mmcif.cif_reader" in flags
+    assert "core.pose.util" in flags
     assert "core.init" in flags
     assert "basic.random.init_random_generator" in flags
     assert "core.conformation.Conformation" in prepare_mod.PYROSETTA_MUTE_CHANNELS
+    assert "core.io.mmcif.cif_reader" in prepare_mod.PYROSETTA_MUTE_CHANNELS
+    assert "core.pose.util" in prepare_mod.PYROSETTA_MUTE_CHANNELS
     assert "core.init" in prepare_mod.PYROSETTA_MUTE_CHANNELS
     assert "basic.random.init_random_generator" in prepare_mod.PYROSETTA_MUTE_CHANNELS
 
