@@ -567,221 +567,142 @@ def test_protocol_output_section_and_stream_table_contracts() -> None:
     assert '"Rank"' in reporting_src and '"Sidechain"' in reporting_src
 
 
-def _import_with_pyrosetta_stub(monkeypatch: pytest.MonkeyPatch, *mod_names: str):
-    """Import engine/protocol modules, stubbing pyrosetta when unavailable."""
-    import importlib
-    import sys
-    import types
-
-    try:
-        importlib.import_module("pyrosetta")
-        return tuple(importlib.import_module(m) for m in mod_names), None
-    except ImportError:
-        pass
-
-    saved_mods = {name for name in sys.modules if name.startswith(("engine.", "protocols."))}
-    engine_pkg = sys.modules.get("engine")
-    saved_engine_attrs = set(engine_pkg.__dict__) if engine_pkg is not None else set()
-    placeholder = type("_Placeholder", (), {})
-
-    class _StubModule(types.ModuleType):
-        def __getattr__(self, name: str):
-            if name.startswith("__") and name.endswith("__"):
-                raise AttributeError(name)
-            return placeholder
-
-    fake_pyrosetta = _StubModule("pyrosetta")
-    fake_rosetta = _StubModule("pyrosetta.rosetta")
-    fake_pyrosetta.rosetta = fake_rosetta  # type: ignore[attr-defined]
-    submodules = (
-        "pyrosetta.rosetta.core",
-        "pyrosetta.rosetta.core.chemical",
-        "pyrosetta.rosetta.core.conformation",
-        "pyrosetta.rosetta.core.id",
-        "pyrosetta.rosetta.core.kinematics",
-        "pyrosetta.rosetta.core.pack",
-        "pyrosetta.rosetta.core.pack.task",
-        "pyrosetta.rosetta.core.pack.task.operation",
-        "pyrosetta.rosetta.core.pose",
-        "pyrosetta.rosetta.core.scoring",
-        "pyrosetta.rosetta.core.scoring.constraints",
-        "pyrosetta.rosetta.core.scoring.func",
-        "pyrosetta.rosetta.protocols",
-        "pyrosetta.rosetta.protocols.analysis",
-        "pyrosetta.rosetta.protocols.minimization_packing",
-        "pyrosetta.rosetta.protocols.moves",
-        "pyrosetta.rosetta.protocols.rigid",
-        "pyrosetta.rosetta.protocols.simple_moves",
-        "pyrosetta.rosetta.utility",
-        "pyrosetta.rosetta.numeric",
-    )
-    stub_names = ("pyrosetta", "pyrosetta.rosetta", *submodules)
-    ctx = monkeypatch.context()
-    mp = ctx.__enter__()
-    mp.setitem(sys.modules, "pyrosetta", fake_pyrosetta)
-    mp.setitem(sys.modules, "pyrosetta.rosetta", fake_rosetta)
-    for sub in submodules:
-        mp.setitem(sys.modules, sub, _StubModule(sub))
-
-    def _cleanup() -> None:
-        ctx.__exit__(None, None, None)
-        for name in stub_names:
-            sys.modules.pop(name, None)
-        for name in list(sys.modules):
-            if name.startswith(("engine.", "protocols.")) and name not in saved_mods:
-                sys.modules.pop(name, None)
-        if engine_pkg is not None:
-            for attr in list(engine_pkg.__dict__):
-                if attr not in saved_engine_attrs:
-                    engine_pkg.__dict__.pop(attr, None)
-
-    return tuple(importlib.import_module(m) for m in mod_names), _cleanup
-
-
 def test_relax_use_pymol_forwarding_and_score_only_no_duplicate(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
 ) -> None:
-    mods, cleanup = _import_with_pyrosetta_stub(monkeypatch, "engine.relaxation", "protocols.relax")
-    try:
-        relax_eng, relax_proto = mods
+    relax_eng = import_with_pyrosetta_stub("engine.relaxation")
+    relax_proto = import_with_pyrosetta_stub("protocols.relax")
 
-        # 1. define_protocol forwards use_pymol, defaulting to prepared.pmm is not None
-        captured: list[bool] = []
+    # 1. define_protocol forwards use_pymol, defaulting to prepared.pmm is not None
+    captured: list[bool] = []
 
-        def _capture_relax(prepared, **kwargs):
-            captured.append(kwargs["use_pymol"])
-            return prepared.pose
+    def _capture_relax(prepared, **kwargs):
+        captured.append(kwargs["use_pymol"])
+        return prepared.pose
 
-        with monkeypatch.context() as mp:
-            mp.setattr(relax_proto, "run_constrained_relax", _capture_relax)
-            relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=object()))
-            relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=None))
-            relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=object()), use_pymol=False)
-            relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=None), use_pymol=True)
-        assert captured == [True, False, False, True]
+    with monkeypatch.context() as mp:
+        mp.setattr(relax_proto, "run_constrained_relax", _capture_relax)
+        relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=object()))
+        relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=None))
+        relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=object()), use_pymol=False)
+        relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=None), use_pymol=True)
+    assert captured == [True, False, False, True]
 
-        # 2. run_protocol(--mode score) prints Score once in CONSTRAINED RELAXATION SUMMARY
-        fake_sfxn = SimpleNamespace(get_weight=lambda _st: 0.55)
-        monkeypatch.setattr(relax_eng, "score_type_from_name", lambda name: name)
-        monkeypatch.setattr(
-            relax_eng,
-            "resolve_base_scorefunctions",
-            lambda _prep, _name=None: ("ref2015_cart", fake_sfxn, fake_sfxn),
+    # 2. run_protocol(--mode score) prints Score once in CONSTRAINED RELAXATION SUMMARY
+    fake_sfxn = SimpleNamespace(get_weight=lambda _st: 0.55)
+    monkeypatch.setattr(relax_eng, "score_type_from_name", lambda name: name)
+    monkeypatch.setattr(
+        relax_eng,
+        "resolve_base_scorefunctions",
+        lambda _prep, _name=None: ("ref2015_cart", fake_sfxn, fake_sfxn),
+    )
+    monkeypatch.setattr(
+        relax_eng,
+        "score_and_report_dry",
+        lambda *a, **kw: (-123.456, [], {}, {}),
+    )
+
+    def _make_prepared():
+        return SimpleNamespace(
+            pose=SimpleNamespace(),
+            initial=SimpleNamespace(),
+            input_pdb_path="input.pdb",
+            scorefxn_name="ref2015_cart",
+            score_waters=False,
+            pmm=None,
+            prep_summary={"n_residues": 10, "chains": ["A (10 protein)"]},
+            relax_history=[],
         )
-        monkeypatch.setattr(
-            relax_eng,
-            "score_and_report_dry",
-            lambda *a, **kw: (-123.456, [], {}, {}),
-        )
 
-        def _make_prepared():
-            return SimpleNamespace(
-                pose=SimpleNamespace(),
-                initial=SimpleNamespace(),
-                input_pdb_path="input.pdb",
-                scorefxn_name="ref2015_cart",
-                score_waters=False,
-                pmm=None,
-                prep_summary={"n_residues": 10, "chains": ["A (10 protein)"]},
-                relax_history=[],
-            )
+    monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: _make_prepared())
 
-        monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: _make_prepared())
+    relax_proto.run_protocol(
+        "input.pdb",
+        protocol_kwargs={"score_only": True, "verbose": True},
+    )
+    out = capsys.readouterr().out
+    assert "=== CONSTRAINED RELAXATION SUMMARY ===" in out
+    assert "=== OUTPUT ===" in out
+    assert out.count("> Score ") == 1
+    assert "-123.456 REU" in out
 
-        relax_proto.run_protocol(
-            "input.pdb",
-            protocol_kwargs={"score_only": True, "verbose": True},
-        )
-        out = capsys.readouterr().out
-        assert "=== CONSTRAINED RELAXATION SUMMARY ===" in out
-        assert "=== OUTPUT ===" in out
-        assert out.count("> Score ") == 1
-        assert "-123.456 REU" in out
+    # 3. Standalone run_constrained_relax(score_only=True, record_history=False) prints once
+    relax_eng.run_constrained_relax(
+        _make_prepared(),
+        score_only=True,
+        record_history=False,
+        verbose=True,
+    )
+    standalone_out = capsys.readouterr().out
+    assert standalone_out.strip() == "> Score : -123.456 REU (ref2015_cart)"
 
-        # 3. Standalone run_constrained_relax(score_only=True, record_history=False) prints once
-        relax_eng.run_constrained_relax(
-            _make_prepared(),
-            score_only=True,
-            record_history=False,
-            verbose=True,
-        )
-        standalone_out = capsys.readouterr().out
-        assert standalone_out.strip() == "> Score : -123.456 REU (ref2015_cart)"
-
-        # 4. Quiet mode emits 0 stdout bytes
-        relax_proto.run_protocol(
-            "input.pdb",
-            protocol_kwargs={"score_only": True, "verbose": False},
-        )
-        assert capsys.readouterr().out == ""
-    finally:
-        if cleanup is not None:
-            cleanup()
+    # 4. Quiet mode emits 0 stdout bytes
+    relax_proto.run_protocol(
+        "input.pdb",
+        protocol_kwargs={"score_only": True, "verbose": False},
+    )
+    assert capsys.readouterr().out == ""
 
 
 def test_pdb_labels_and_interface_metrics_warning_gating(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
 ) -> None:
-    mods, cleanup = _import_with_pyrosetta_stub(monkeypatch, "engine.operations", "engine.scoring")
-    try:
-        ops_mod, scoring_mod = mods
+    ops_mod = import_with_pyrosetta_stub("engine.operations")
+    scoring_mod = import_with_pyrosetta_stub("engine.scoring")
 
-        # 1. pdb_labels_to_indices: silent under verbose=False, > [WARN] : under verbose=True
-        pose = _make_fake_pose()
-        pose.total_residue = lambda: 2
-        pose.pdb_info().pdb2pose = lambda _c, _n, _ic=" ": 0
+    # 1. pdb_labels_to_indices: silent under verbose=False, > [WARN] : under verbose=True
+    pose = _make_fake_pose()
+    pose.total_residue = lambda: 2
+    pose.pdb_info().pdb2pose = lambda _c, _n, _ic=" ": 0
 
-        assert ops_mod.pdb_labels_to_indices(pose, ["A999", "metals", "???"], verbose=False) == []
-        assert capsys.readouterr().out == ""
+    assert ops_mod.pdb_labels_to_indices(pose, ["A999", "metals", "???"], verbose=False) == []
+    assert capsys.readouterr().out == ""
 
-        assert ops_mod.pdb_labels_to_indices(pose, ["A999", "metals", "???"], verbose=True) == []
-        warn_lines = capsys.readouterr().out.splitlines()
-        assert len(warn_lines) == 3
-        assert all(line.startswith("> [WARN] : ") for line in warn_lines)
-        assert all("Warning:" not in line for line in warn_lines)
+    assert ops_mod.pdb_labels_to_indices(pose, ["A999", "metals", "???"], verbose=True) == []
+    warn_lines = capsys.readouterr().out.splitlines()
+    assert len(warn_lines) == 3
+    assert all(line.startswith("> [WARN] : ") for line in warn_lines)
+    assert all("Warning:" not in line for line in warn_lines)
 
-        # 2. compute_interface_metrics: silent under verbose=False, > [WARN] : under verbose=True
-        fake_energies = SimpleNamespace(
-            residue_total_energy=lambda _i: -1.0,
-            energy_graph=lambda: SimpleNamespace(find_energy_edge=lambda _a, _b: None),
-        )
-        fake_subpose = SimpleNamespace(energies=lambda: fake_energies)
-        fake_sfxn = SimpleNamespace(
-            get_nonzero_weighted_scoretypes=lambda: [],
-            weights=lambda: {},
-        )
-        monkeypatch.setattr(
-            scoring_mod,
-            "get_residues_by_chain",
-            lambda _p, grp: {1} if grp == ["A"] else {2},
-        )
-        monkeypatch.setattr(
-            scoring_mod,
-            "_score_subpose_with_map",
-            lambda _p, idxs, _s: (-2.0, fake_subpose, sorted(set(idxs))),
-        )
-        monkeypatch.setattr(
-            scoring_mod,
-            "residue_composition",
-            lambda _idxs, _sub: {"hydrophobic": 0, "polar": 0, "charged": 0},
-        )
+    # 2. compute_interface_metrics: silent under verbose=False, > [WARN] : under verbose=True
+    fake_energies = SimpleNamespace(
+        residue_total_energy=lambda _i: -1.0,
+        energy_graph=lambda: SimpleNamespace(find_energy_edge=lambda _a, _b: None),
+    )
+    fake_subpose = SimpleNamespace(energies=lambda: fake_energies)
+    fake_sfxn = SimpleNamespace(
+        get_nonzero_weighted_scoretypes=lambda: [],
+        weights=lambda: {},
+    )
+    monkeypatch.setattr(
+        scoring_mod,
+        "get_residues_by_chain",
+        lambda _p, grp: {1} if grp == ["A"] else {2},
+    )
+    monkeypatch.setattr(
+        scoring_mod,
+        "_score_subpose_with_map",
+        lambda _p, idxs, _s: (-2.0, fake_subpose, sorted(set(idxs))),
+    )
+    monkeypatch.setattr(
+        scoring_mod,
+        "residue_composition",
+        lambda _idxs, _sub: {"hydrophobic": 0, "polar": 0, "charged": 0},
+    )
 
-        iface_cfg = {"interface_A_B": {"group_a": ["A"], "group_b": ["B"]}}
-        iface_res = {"interface_A_B": {"residues": [1, 2, 99]}}
+    iface_cfg = {"interface_A_B": {"group_a": ["A"], "group_b": ["B"]}}
+    iface_res = {"interface_A_B": {"residues": [1, 2, 99]}}
 
-        scoring_mod.compute_interface_metrics(
-            pose, pose, iface_cfg, iface_res, fake_sfxn, verbose=False
-        )
-        assert capsys.readouterr().out == ""
+    scoring_mod.compute_interface_metrics(
+        pose, pose, iface_cfg, iface_res, fake_sfxn, verbose=False
+    )
+    assert capsys.readouterr().out == ""
 
-        scoring_mod.compute_interface_metrics(
-            pose, pose, iface_cfg, iface_res, fake_sfxn, verbose=True
-        )
-        out = capsys.readouterr().out
-        assert out.startswith("> [WARN] : 1 residues could not be mapped into subpose")
-        assert "Warning:" not in out
-    finally:
-        if cleanup is not None:
-            cleanup()
+    scoring_mod.compute_interface_metrics(pose, pose, iface_cfg, iface_res, fake_sfxn, verbose=True)
+    out = capsys.readouterr().out
+    assert out.startswith("> [WARN] : 1 residues could not be mapped into subpose")
+    assert "Warning:" not in out

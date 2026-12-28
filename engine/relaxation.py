@@ -567,7 +567,6 @@ def run_constrained_relax(
     verbose_constraints_once: bool = False,
     verbose: bool = True,
     detailed: bool = False,
-    constraint_counts_out: dict | None = None,
 ) -> Pose:
     """
     Centralized 4+1 constrained torsion + Cartesian relaxation engine
@@ -896,9 +895,6 @@ def run_constrained_relax(
             verbose=verb_cstr,
             detailed=detailed,
         )
-        if cycle == 0 and constraint_counts_out is not None:
-            constraint_counts_out.clear()
-            constraint_counts_out.update(c_counts)
 
         if show_table and cycle == 0:
             print_section("CONSTRAINED RELAXATION")
@@ -1112,7 +1108,6 @@ def run_local_relax(
     verbose_constraints_once: bool = False,
     verbose: bool = False,
     detailed: bool = False,
-    constraint_counts_out: dict | None = None,
 ) -> set[int] | None:
     """Run restricted 4+1 relaxation using explicit interface MoveMaps or a mutation shell."""
     eff_chrom = chromophore_res_indices
@@ -1156,7 +1151,6 @@ def run_local_relax(
             verbose_constraints_once=verbose_constraints_once,
             verbose=verbose,
             detailed=detailed,
-            constraint_counts_out=constraint_counts_out,
         )
         return None
 
@@ -1271,7 +1265,6 @@ def run_local_relax(
         verbose_constraints_once=verbose_constraints_once,
         verbose=verbose,
         detailed=detailed,
-        constraint_counts_out=constraint_counts_out,
     )
     return shell_residues
 
@@ -1317,7 +1310,6 @@ def run_full_relax(
     verbose_constraints_once: bool = False,
     verbose: bool = False,
     detailed: bool = False,
-    constraint_counts_out: dict | None = None,
 ) -> None:
     """Run full-pose 4+1 relaxation (with explicit full-pose MoveMaps or full-pose default)."""
     eff_chrom = chromophore_res_indices
@@ -1395,7 +1387,6 @@ def run_full_relax(
         verbose_constraints_once=verbose_constraints_once,
         verbose=verbose,
         detailed=detailed,
-        constraint_counts_out=constraint_counts_out,
     )
 
 
@@ -1409,7 +1400,6 @@ def run_interface_relax(
     score_only: bool = False,
     interface_residues_dict: dict[str, dict] | None = None,
     detailed: bool = False,
-    constraint_counts_out: dict | None = None,
     **relax_kwargs,
 ) -> None:
     """Dispatch bound or separated interface relaxation (local vs full) from a setup dict."""
@@ -1426,7 +1416,6 @@ def run_interface_relax(
             fixed_packer_residues=setup["fixed_packer_residues"],
             interface_residues_dict=interface_residues_dict,
             detailed=detailed,
-            constraint_counts_out=constraint_counts_out,
             **relax_kwargs,
         )
     else:
@@ -1439,6 +1428,5 @@ def run_interface_relax(
             fixed_packer_residues=setup["fixed_packer_residues"],
             interface_residues_dict=interface_residues_dict,
             detailed=detailed,
-            constraint_counts_out=constraint_counts_out,
             **relax_kwargs,
         )

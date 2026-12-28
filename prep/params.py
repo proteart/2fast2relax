@@ -2532,7 +2532,6 @@ def register_unknown_ligands(
     params_prefix: str | None = None,
     ph: float = 7.4,
     verbose: bool = True,
-    detailed: bool = False,
     log_out: dict | None = None,
 ) -> tuple[app.Modeller, list[str]]:
     """

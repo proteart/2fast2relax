@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import sys
+import types
+from collections.abc import Callable, Generator
 
 import pytest
 
@@ -88,3 +92,70 @@ def pytest_configure(config: pytest.Config) -> None:
             orig_write_line("")
 
         tr.summary_stats = _summary_stats
+
+
+@pytest.fixture
+def import_with_pyrosetta_stub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Generator[Callable[[str], types.ModuleType], None, None]:
+    """Import engine/protocol modules, installing minimal pyrosetta stubs when absent."""
+    if "pyrosetta" in sys.modules or importlib.util.find_spec("pyrosetta") is not None:
+        yield importlib.import_module
+        return
+
+    saved_mods = {name for name in sys.modules if name.startswith(("engine.", "protocols."))}
+    engine_pkg = sys.modules.get("engine")
+    saved_engine_attrs = set(engine_pkg.__dict__) if engine_pkg is not None else set()
+    placeholder = type("_Placeholder", (), {})
+
+    class _StubModule(types.ModuleType):
+        def __getattr__(self, name: str):
+            if name.startswith("__") and name.endswith("__"):
+                raise AttributeError(name)
+            return placeholder
+
+    fake_pyrosetta = _StubModule("pyrosetta")
+    fake_rosetta = _StubModule("pyrosetta.rosetta")
+    fake_pyrosetta.rosetta = fake_rosetta  # type: ignore[attr-defined]
+    submodules = (
+        "pyrosetta.rosetta.core",
+        "pyrosetta.rosetta.core.chemical",
+        "pyrosetta.rosetta.core.conformation",
+        "pyrosetta.rosetta.core.id",
+        "pyrosetta.rosetta.core.kinematics",
+        "pyrosetta.rosetta.core.pack",
+        "pyrosetta.rosetta.core.pack.task",
+        "pyrosetta.rosetta.core.pack.task.operation",
+        "pyrosetta.rosetta.core.pose",
+        "pyrosetta.rosetta.core.scoring",
+        "pyrosetta.rosetta.core.scoring.constraints",
+        "pyrosetta.rosetta.core.scoring.func",
+        "pyrosetta.rosetta.protocols",
+        "pyrosetta.rosetta.protocols.analysis",
+        "pyrosetta.rosetta.protocols.minimization_packing",
+        "pyrosetta.rosetta.protocols.moves",
+        "pyrosetta.rosetta.protocols.rigid",
+        "pyrosetta.rosetta.protocols.simple_moves",
+        "pyrosetta.rosetta.utility",
+        "pyrosetta.rosetta.numeric",
+    )
+    stub_names = ("pyrosetta", "pyrosetta.rosetta", *submodules)
+    monkeypatch.setitem(sys.modules, "pyrosetta", fake_pyrosetta)
+    monkeypatch.setitem(sys.modules, "pyrosetta.rosetta", fake_rosetta)
+    for sub in submodules:
+        monkeypatch.setitem(sys.modules, sub, _StubModule(sub))
+
+    try:
+        yield importlib.import_module
+    finally:
+        for name in stub_names:
+            sys.modules.pop(name, None)
+        for name in list(sys.modules):
+            if name.startswith(("engine.", "protocols.")) and name not in saved_mods:
+                sys.modules.pop(name, None)
+        if engine_pkg is not None:
+            for attr in list(engine_pkg.__dict__):
+                if attr not in saved_engine_attrs:
+                    engine_pkg.__dict__.pop(attr, None)
+        else:
+            sys.modules.pop("engine", None)

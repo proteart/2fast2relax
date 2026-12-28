@@ -320,219 +320,138 @@ def test_disulfide_subpose_and_quiet_score(tmp_path: Path) -> None:
     assert proc.stdout == "", f"Expected empty stdout under --quiet, got:\n{proc.stdout!r}"
 
 
-def _import_engine_module(monkeypatch: pytest.MonkeyPatch, mod_name: str):
-    """Import an engine/protocol module, installing minimal pyrosetta stubs when absent."""
-    import types
-
-    try:
-        importlib.import_module("pyrosetta")
-        return importlib.import_module(mod_name), None
-    except ImportError:
-        pass
-
-    saved_mods = {name for name in sys.modules if name.startswith(("engine.", "protocols."))}
-    engine_pkg = sys.modules.get("engine")
-    saved_engine_attrs = set(engine_pkg.__dict__) if engine_pkg is not None else set()
-    placeholder = type("_Placeholder", (), {})
-
-    class _StubModule(types.ModuleType):
-        def __getattr__(self, name: str):
-            if name.startswith("__") and name.endswith("__"):
-                raise AttributeError(name)
-            return placeholder
-
-    fake_pyrosetta = _StubModule("pyrosetta")
-    fake_rosetta = _StubModule("pyrosetta.rosetta")
-    fake_pyrosetta.rosetta = fake_rosetta  # type: ignore[attr-defined]
-    submodules = (
-        "pyrosetta.rosetta.core",
-        "pyrosetta.rosetta.core.chemical",
-        "pyrosetta.rosetta.core.conformation",
-        "pyrosetta.rosetta.core.id",
-        "pyrosetta.rosetta.core.kinematics",
-        "pyrosetta.rosetta.core.pack",
-        "pyrosetta.rosetta.core.pack.task",
-        "pyrosetta.rosetta.core.pack.task.operation",
-        "pyrosetta.rosetta.core.pose",
-        "pyrosetta.rosetta.core.scoring",
-        "pyrosetta.rosetta.core.scoring.constraints",
-        "pyrosetta.rosetta.core.scoring.func",
-        "pyrosetta.rosetta.protocols",
-        "pyrosetta.rosetta.protocols.analysis",
-        "pyrosetta.rosetta.protocols.minimization_packing",
-        "pyrosetta.rosetta.protocols.moves",
-        "pyrosetta.rosetta.protocols.rigid",
-        "pyrosetta.rosetta.protocols.simple_moves",
-        "pyrosetta.rosetta.utility",
-        "pyrosetta.rosetta.numeric",
-    )
-    stub_names = ("pyrosetta", "pyrosetta.rosetta", *submodules)
-    ctx = monkeypatch.context()
-    mp = ctx.__enter__()
-    mp.setitem(sys.modules, "pyrosetta", fake_pyrosetta)
-    mp.setitem(sys.modules, "pyrosetta.rosetta", fake_rosetta)
-    for sub in submodules:
-        mp.setitem(sys.modules, sub, _StubModule(sub))
-
-    def _cleanup() -> None:
-        ctx.__exit__(None, None, None)
-        for name in stub_names:
-            sys.modules.pop(name, None)
-        for name in list(sys.modules):
-            if name.startswith(("engine.", "protocols.")) and name not in saved_mods:
-                sys.modules.pop(name, None)
-        if engine_pkg is not None:
-            for attr in list(engine_pkg.__dict__):
-                if attr not in saved_engine_attrs:
-                    engine_pkg.__dict__.pop(attr, None)
-
-    return importlib.import_module(mod_name), _cleanup
-
-
 def test_resolve_interface_chains_rejects_overlap_and_deduplicates(
-    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
 ) -> None:
-    ops_mod, cleanup = _import_engine_module(monkeypatch, "engine.operations")
-    try:
-        chains = ["A", "B", "C"]
-        pose = SimpleNamespace(
-            chain_begin=lambda idx: idx,
-            residue=lambda _idx: SimpleNamespace(
-                is_virtual_residue=lambda: False,
-                is_water=lambda: False,
-                name3=lambda: "ALA",
-            ),
-        )
+    ops_mod = import_with_pyrosetta_stub("engine.operations")
+    chains = ["A", "B", "C"]
+    pose = SimpleNamespace(
+        chain_begin=lambda idx: idx,
+        residue=lambda _idx: SimpleNamespace(
+            is_virtual_residue=lambda: False,
+            is_water=lambda: False,
+            name3=lambda: "ALA",
+        ),
+    )
 
-        # Deduplicates while preserving order
-        assert ops_mod.resolve_interface_chains(pose, chains, ["B", "A", "B"], ["C", "C"]) == (
-            ["B", "A"],
-            ["C"],
-        )
+    # Deduplicates while preserving order
+    assert ops_mod.resolve_interface_chains(pose, chains, ["B", "A", "B"], ["C", "C"]) == (
+        ["B", "A"],
+        ["C"],
+    )
 
-        # Rejects identical or partially overlapping partner chains
-        with pytest.raises(ValueError, match="both --group-a and --group-b"):
-            ops_mod.resolve_interface_chains(pose, chains, ["A"], ["A"])
-        with pytest.raises(ValueError, match="both --group-a and --group-b"):
-            ops_mod.resolve_interface_chains(pose, chains, ["A", "B"], ["B", "C"])
-        with pytest.raises(ValueError, match="both --group-a and --group-b"):
-            ops_mod.resolve_interface_chains(pose, chains, "A", "A")
-    finally:
-        if cleanup is not None:
-            cleanup()
+    # Rejects identical or partially overlapping partner chains
+    with pytest.raises(ValueError, match="both --group-a and --group-b"):
+        ops_mod.resolve_interface_chains(pose, chains, ["A"], ["A"])
+    with pytest.raises(ValueError, match="both --group-a and --group-b"):
+        ops_mod.resolve_interface_chains(pose, chains, ["A", "B"], ["B", "C"])
+    with pytest.raises(ValueError, match="both --group-a and --group-b"):
+        ops_mod.resolve_interface_chains(pose, chains, "A", "A")
 
 
 def test_add_basepair_constraints_respects_ref_pose(
     monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
 ) -> None:
     import math
 
-    cstr_mod, cleanup = _import_engine_module(monkeypatch, "engine.constraints")
-    try:
+    cstr_mod = import_with_pyrosetta_stub("engine.constraints")
 
-        class _Vec3:
-            def __init__(self, x: float, y: float, z: float) -> None:
-                self.x = x
-                self.y = y
-                self.z = z
+    class _Vec3:
+        def __init__(self, x: float, y: float, z: float) -> None:
+            self.x = x
+            self.y = y
+            self.z = z
 
-            def __sub__(self, other: _Vec3) -> _Vec3:
-                return _Vec3(self.x - other.x, self.y - other.y, self.z - other.z)
+        def __sub__(self, other: _Vec3) -> _Vec3:
+            return _Vec3(self.x - other.x, self.y - other.y, self.z - other.z)
 
-            def norm(self) -> float:
-                return math.sqrt(self.x**2 + self.y**2 + self.z**2)
+        def norm(self) -> float:
+            return math.sqrt(self.x**2 + self.y**2 + self.z**2)
 
-        def _make_nuc_res(name3: str, is_purine: bool, coords: dict[str, _Vec3]) -> SimpleNamespace:
-            atom_names = list(coords)
-            return SimpleNamespace(
-                name3=lambda: name3,
-                is_DNA=lambda: True,
-                is_RNA=lambda: False,
-                is_purine=lambda: is_purine,
-                has=lambda a: a in coords,
-                atom_index=lambda a: atom_names.index(a) + 1,
-                xyz=lambda a: coords[a],
-            )
-
-        def _make_dna_pose(hbond_d1: float, hbond_d2: float, dihed_tag: float) -> SimpleNamespace:
-            res1 = _make_nuc_res(
-                "DA",
-                True,
-                {
-                    "N6": _Vec3(0.0, 0.0, 0.0),
-                    "N1": _Vec3(0.0, 2.0, 0.0),
-                    "N9": _Vec3(0.0, 0.0, dihed_tag),
-                    "C8": _Vec3(1.0, 0.0, 0.0),
-                },
-            )
-            res2 = _make_nuc_res(
-                "DT",
-                False,
-                {
-                    "O4": _Vec3(hbond_d1, 0.0, 0.0),
-                    "N3": _Vec3(hbond_d2, 2.0, 0.0),
-                    "N1": _Vec3(2.0, 0.0, 0.0),
-                    "C6": _Vec3(3.0, 0.0, 0.0),
-                },
-            )
-            residues = {1: res1, 2: res2}
-            pdb_info = SimpleNamespace(chain=lambda idx: "A" if idx == 1 else "B")
-            added: list[tuple] = []
-            return SimpleNamespace(
-                total_residue=lambda: 2,
-                residue=lambda idx: residues[idx],
-                pdb_info=lambda: pdb_info,
-                update_residue_neighbors=lambda: None,
-                add_constraint=added.append,
-                _added=added,
-            )
-
-        ref_pose = _make_dna_pose(2.90, 2.85, dihed_tag=10.0)
-        drifted_pose = _make_dna_pose(4.50, 4.60, dihed_tag=170.0)
-
-        monkeypatch.setattr(cstr_mod, "AtomID", lambda a, r: ("AtomID", a, r))
-        monkeypatch.setattr(
-            cstr_mod, "FlatHarmonicFunc", lambda center, sd, tol: ("FlatHarmonic", center, sd, tol)
-        )
-        monkeypatch.setattr(
-            cstr_mod, "AtomPairConstraint", lambda a1, a2, fn: ("AtomPair", a1, a2, fn)
-        )
-        monkeypatch.setattr(
-            cstr_mod, "CircularHarmonicFunc", lambda target, sd: ("CircularHarmonic", target, sd)
-        )
-        monkeypatch.setattr(
-            cstr_mod,
-            "DihedralConstraint",
-            lambda a1, a2, a3, a4, fn: ("Dihedral", a1, a2, a3, a4, fn),
-        )
-        monkeypatch.setattr(
-            cstr_mod,
-            "rosetta",
-            SimpleNamespace(
-                numeric=SimpleNamespace(dihedral_degrees=lambda p1, _p2, _p3, _p4: p1.z)
-            ),
+    def _make_nuc_res(name3: str, is_purine: bool, coords: dict[str, _Vec3]) -> SimpleNamespace:
+        atom_names = list(coords)
+        return SimpleNamespace(
+            name3=lambda: name3,
+            is_DNA=lambda: True,
+            is_RNA=lambda: False,
+            is_purine=lambda: is_purine,
+            has=lambda a: a in coords,
+            atom_index=lambda a: atom_names.index(a) + 1,
+            xyz=lambda a: coords[a],
         )
 
-        hb_n, cop_n = cstr_mod.add_basepair_constraints(
-            drifted_pose, ref_pose=ref_pose, verbose=False
+    def _make_dna_pose(hbond_d1: float, hbond_d2: float, dihed_tag: float) -> SimpleNamespace:
+        res1 = _make_nuc_res(
+            "DA",
+            True,
+            {
+                "N6": _Vec3(0.0, 0.0, 0.0),
+                "N1": _Vec3(0.0, 2.0, 0.0),
+                "N9": _Vec3(0.0, 0.0, dihed_tag),
+                "C8": _Vec3(1.0, 0.0, 0.0),
+            },
         )
-        assert (hb_n, cop_n) == (2, 1)
-        assert len(ref_pose._added) == 0
-        assert len(drifted_pose._added) == 3
+        res2 = _make_nuc_res(
+            "DT",
+            False,
+            {
+                "O4": _Vec3(hbond_d1, 0.0, 0.0),
+                "N3": _Vec3(hbond_d2, 2.0, 0.0),
+                "N1": _Vec3(2.0, 0.0, 0.0),
+                "C6": _Vec3(3.0, 0.0, 0.0),
+            },
+        )
+        residues = {1: res1, 2: res2}
+        pdb_info = SimpleNamespace(chain=lambda idx: "A" if idx == 1 else "B")
+        added: list[tuple] = []
+        return SimpleNamespace(
+            total_residue=lambda: 2,
+            residue=lambda idx: residues[idx],
+            pdb_info=lambda: pdb_info,
+            update_residue_neighbors=lambda: None,
+            add_constraint=added.append,
+            _added=added,
+        )
 
-        hbond_centers = [c[3][1] for c in drifted_pose._added if c[0] == "AtomPair"]
-        assert hbond_centers == pytest.approx([2.90, 2.85])
+    ref_pose = _make_dna_pose(2.90, 2.85, dihed_tag=10.0)
+    drifted_pose = _make_dna_pose(4.50, 4.60, dihed_tag=170.0)
 
-        dihed_targets = [c[5][1] for c in drifted_pose._added if c[0] == "Dihedral"]
-        assert dihed_targets == pytest.approx([0.0])
-    finally:
-        if cleanup is not None:
-            cleanup()
+    monkeypatch.setattr(cstr_mod, "AtomID", lambda a, r: ("AtomID", a, r))
+    monkeypatch.setattr(
+        cstr_mod, "FlatHarmonicFunc", lambda center, sd, tol: ("FlatHarmonic", center, sd, tol)
+    )
+    monkeypatch.setattr(cstr_mod, "AtomPairConstraint", lambda a1, a2, fn: ("AtomPair", a1, a2, fn))
+    monkeypatch.setattr(
+        cstr_mod, "CircularHarmonicFunc", lambda target, sd: ("CircularHarmonic", target, sd)
+    )
+    monkeypatch.setattr(
+        cstr_mod,
+        "DihedralConstraint",
+        lambda a1, a2, a3, a4, fn: ("Dihedral", a1, a2, a3, a4, fn),
+    )
+    monkeypatch.setattr(
+        cstr_mod,
+        "rosetta",
+        SimpleNamespace(numeric=SimpleNamespace(dihedral_degrees=lambda p1, _p2, _p3, _p4: p1.z)),
+    )
+
+    hb_n, cop_n = cstr_mod.add_basepair_constraints(drifted_pose, ref_pose=ref_pose, verbose=False)
+    assert (hb_n, cop_n) == (2, 1)
+    assert len(ref_pose._added) == 0
+    assert len(drifted_pose._added) == 3
+
+    hbond_centers = [c[3][1] for c in drifted_pose._added if c[0] == "AtomPair"]
+    assert hbond_centers == pytest.approx([2.90, 2.85])
+
+    dihed_targets = [c[5][1] for c in drifted_pose._added if c[0] == "Dihedral"]
+    assert dihed_targets == pytest.approx([0.0])
 
 
 def test_fail_fast_cli_mutate_dock_dissociate_before_pyrosetta_init(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    import_with_pyrosetta_stub,
 ) -> None:
     dummy_pdb = tmp_path / "in.pdb"
     dummy_pdb.write_text("END\n", encoding="utf-8")
@@ -541,166 +460,151 @@ def test_fail_fast_cli_mutate_dock_dissociate_before_pyrosetta_init(
         raise AssertionError("run_batch_cli should not be reached on invalid CLI flags")
 
     # 1. protocols.mutate fail-fast checks
-    mutate_mod, cleanup = _import_engine_module(monkeypatch, "protocols.mutate")
-    try:
-        monkeypatch.setattr(mutate_mod, "run_batch_cli", _boom)
-        cases_mutate = [
-            (["2fast2relax-mutate", str(dummy_pdb)], "at least one of --mutate or --saturate"),
-            (
-                ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--shell-cutoff", "0"],
-                "--shell-cutoff must be > 0",
-            ),
-            (
-                [
-                    "2fast2relax-mutate",
-                    str(dummy_pdb),
-                    "--mutate",
-                    "A10G",
-                    "--mobile-residues",
-                    "A10",
-                ],
-                "--mobile-residues and --fixed-residues require --relax",
-            ),
-            (
-                [
-                    "2fast2relax-mutate",
-                    str(dummy_pdb),
-                    "--mutate",
-                    "A10G",
-                    "--fixed-residues",
-                    "A10",
-                ],
-                "--mobile-residues and --fixed-residues require --relax",
-            ),
-            (
-                [
-                    "2fast2relax-mutate",
-                    str(dummy_pdb),
-                    "--mutate",
-                    "A10G",
-                    "--reference",
-                    "initial",
-                ],
-                "--reference requires --relax",
-            ),
-            (
-                ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--mode", "minimize"],
-                "require --relax local or --relax full",
-            ),
-            (
-                ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--mode", "torsion"],
-                "require --relax local or --relax full",
-            ),
-            (
-                ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--mode", "cartesian"],
-                "require --relax local or --relax full",
-            ),
-            (
-                ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--dof", "backbone"],
-                "require --relax local or --relax full",
-            ),
-        ]
-        for argv, pattern in cases_mutate:
-            monkeypatch.setattr(sys, "argv", argv)
-            with pytest.raises(ValueError, match=pattern):
-                mutate_mod.main()
-    finally:
-        if cleanup is not None:
-            cleanup()
+    mutate_mod = import_with_pyrosetta_stub("protocols.mutate")
+    monkeypatch.setattr(mutate_mod, "run_batch_cli", _boom)
+    cases_mutate = [
+        (["2fast2relax-mutate", str(dummy_pdb)], "at least one of --mutate or --saturate"),
+        (
+            ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--shell-cutoff", "0"],
+            "--shell-cutoff must be > 0",
+        ),
+        (
+            [
+                "2fast2relax-mutate",
+                str(dummy_pdb),
+                "--mutate",
+                "A10G",
+                "--mobile-residues",
+                "A10",
+            ],
+            "--mobile-residues and --fixed-residues require --relax",
+        ),
+        (
+            [
+                "2fast2relax-mutate",
+                str(dummy_pdb),
+                "--mutate",
+                "A10G",
+                "--fixed-residues",
+                "A10",
+            ],
+            "--mobile-residues and --fixed-residues require --relax",
+        ),
+        (
+            [
+                "2fast2relax-mutate",
+                str(dummy_pdb),
+                "--mutate",
+                "A10G",
+                "--reference",
+                "initial",
+            ],
+            "--reference requires --relax",
+        ),
+        (
+            ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--mode", "minimize"],
+            "require --relax local or --relax full",
+        ),
+        (
+            ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--mode", "torsion"],
+            "require --relax local or --relax full",
+        ),
+        (
+            ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--mode", "cartesian"],
+            "require --relax local or --relax full",
+        ),
+        (
+            ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--dof", "backbone"],
+            "require --relax local or --relax full",
+        ),
+    ]
+    for argv, pattern in cases_mutate:
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(ValueError, match=pattern):
+            mutate_mod.main()
 
     # 2. protocols.dock fail-fast checks
-    dock_mod, cleanup = _import_engine_module(monkeypatch, "protocols.dock")
-    try:
-        monkeypatch.setattr(dock_mod, "run_batch_cli", _boom)
-        cases_dock = [
-            (
-                ["2fast2relax-dock", str(dummy_pdb), "--shell-cutoff", "0"],
-                "--shell-cutoff must be > 0",
-            ),
-            (
-                ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--relax", "full"],
-                "--relax full is only supported",
-            ),
-            (
-                ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--mode", "cartesian"],
-                "--mode cartesian cannot be combined with --tether",
-            ),
-            (
-                ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--mode", "pack"],
-                "--mode pack cannot be combined with --tether",
-            ),
-            (
-                ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--dof", "sidechain"],
-                "--dof sidechain cannot be combined with --tether",
-            ),
-        ]
-        for argv, pattern in cases_dock:
-            monkeypatch.setattr(sys, "argv", argv)
-            with pytest.raises(ValueError, match=pattern):
-                dock_mod.main()
-    finally:
-        if cleanup is not None:
-            cleanup()
+    dock_mod = import_with_pyrosetta_stub("protocols.dock")
+    monkeypatch.setattr(dock_mod, "run_batch_cli", _boom)
+    cases_dock = [
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--shell-cutoff", "0"],
+            "--shell-cutoff must be > 0",
+        ),
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--relax", "full"],
+            "--relax full is only supported",
+        ),
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--mode", "cartesian"],
+            "--mode cartesian cannot be combined with --tether",
+        ),
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--mode", "pack"],
+            "--mode pack cannot be combined with --tether",
+        ),
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--dof", "sidechain"],
+            "--dof sidechain cannot be combined with --tether",
+        ),
+    ]
+    for argv, pattern in cases_dock:
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(ValueError, match=pattern):
+            dock_mod.main()
 
     # 3. protocols.dissociate fail-fast checks (--separation vs scaled --distances, --shell-cutoff)
-    diss_mod, cleanup = _import_engine_module(monkeypatch, "protocols.dissociate")
-    try:
-        monkeypatch.setattr(diss_mod, "run_batch_cli", _boom)
-        cases_diss = [
-            (
-                ["2fast2relax-dissociate", str(dummy_pdb), "--shell-cutoff", "0"],
-                "--shell-cutoff must be > 0",
-            ),
-            (
-                [
-                    "2fast2relax-dissociate",
-                    str(dummy_pdb),
-                    "--distances",
-                    "5",
-                    "10",
-                    "--distance-scale",
-                    "2",
-                    "--separation",
-                    "20",
-                ],
-                "--separation .* must be strictly greater than max scaled --distances",
-            ),
-            (
-                [
-                    "2fast2relax-dissociate",
-                    str(dummy_pdb),
-                    "--distances",
-                    "5",
-                    "15",
-                    "--separation",
-                    "10",
-                ],
-                "--separation .* must be strictly greater than max scaled --distances",
-            ),
-        ]
-        for argv, pattern in cases_diss:
-            monkeypatch.setattr(sys, "argv", argv)
-            with pytest.raises(ValueError, match=pattern):
-                diss_mod.main()
-    finally:
-        if cleanup is not None:
-            cleanup()
+    diss_mod = import_with_pyrosetta_stub("protocols.dissociate")
+    monkeypatch.setattr(diss_mod, "run_batch_cli", _boom)
+    cases_diss = [
+        (
+            ["2fast2relax-dissociate", str(dummy_pdb), "--shell-cutoff", "0"],
+            "--shell-cutoff must be > 0",
+        ),
+        (
+            [
+                "2fast2relax-dissociate",
+                str(dummy_pdb),
+                "--distances",
+                "5",
+                "10",
+                "--distance-scale",
+                "2",
+                "--separation",
+                "20",
+            ],
+            "--separation .* must be strictly greater than max scaled --distances",
+        ),
+        (
+            [
+                "2fast2relax-dissociate",
+                str(dummy_pdb),
+                "--distances",
+                "5",
+                "15",
+                "--separation",
+                "10",
+            ],
+            "--separation .* must be strictly greater than max scaled --distances",
+        ),
+    ]
+    for argv, pattern in cases_diss:
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(ValueError, match=pattern):
+            diss_mod.main()
 
 
-def test_negative_jitter_rejected_in_python_apis(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_negative_jitter_rejected_in_python_apis(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
     fake_prepared = SimpleNamespace(pose=SimpleNamespace(), chain_ids=["A", "B"])
     for mod_name in ("protocols.sample", "protocols.dissociate", "protocols.dock"):
-        mod, cleanup = _import_engine_module(monkeypatch, mod_name)
-        try:
-            monkeypatch.setattr(mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
-            with pytest.raises(ValueError, match="translation_jitter must be >= 0"):
-                mod.define_protocol(
-                    fake_prepared, group_a=["A"], group_b=["B"], translation_jitter=-0.5
-                )
-            with pytest.raises(ValueError, match="rotation_jitter must be >= 0"):
-                mod.define_protocol(
-                    fake_prepared, group_a=["A"], group_b=["B"], rotation_jitter=-1.0
-                )
-        finally:
-            if cleanup is not None:
-                cleanup()
+        mod = import_with_pyrosetta_stub(mod_name)
+        monkeypatch.setattr(mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+        with pytest.raises(ValueError, match="translation_jitter must be >= 0"):
+            mod.define_protocol(
+                fake_prepared, group_a=["A"], group_b=["B"], translation_jitter=-0.5
+            )
+        with pytest.raises(ValueError, match="rotation_jitter must be >= 0"):
+            mod.define_protocol(fake_prepared, group_a=["A"], group_b=["B"], rotation_jitter=-1.0)

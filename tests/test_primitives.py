@@ -238,6 +238,12 @@ def test_build_exports() -> None:
     )
     assert len(dk_rows) == 1
     assert dk_rows[0]["rank"] == 1
+    assert dk_rows[0]["interface_energy"] == -15.0
+    assert dk_rows[0]["sc"] == 0.72
+    assert dk_rows[0]["hbond_bb"] == -2.0
+    assert "i_e" not in dk_rows[0]
+    assert "s_c" not in dk_rows[0]
+    assert "hb_bb" not in dk_rows[0]
     assert dk_json["best_clone"] == 1
 
     # 6. build_relax_export

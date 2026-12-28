@@ -1796,7 +1796,6 @@ def prepare_cleaned_solute(
     renumber_mode: str = "per-chain",
     ph: float = 7.4,
     verbose: bool = True,
-    detailed: bool = False,
     log_out: dict | None = None,
 ) -> tuple[app.Modeller, int, int, list[tuple[str, str, str]]]:
     """

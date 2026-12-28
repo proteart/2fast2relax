@@ -78,6 +78,7 @@ def define_protocol(
     verbose: bool = True,
 ) -> dict:
     """Score a single dry/hydrated pose, or compute whole-pose and per-residue ΔΔG (Mut - WT)."""
+    del detailed
     if float(shell_cutoff) < 0.0:
         raise ValueError(f"--shell-cutoff must be >= 0 (got {shell_cutoff}).")
     eff_scorefxn_name = scorefxn_name or prepared_wt.scorefxn_name or SCORE_DEFAULT_SCOREFXN

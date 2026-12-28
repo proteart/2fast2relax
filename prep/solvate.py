@@ -4,6 +4,7 @@ import io
 import os
 import re
 import time
+from collections.abc import Sequence
 
 import numpy as np
 import openmm as mm
@@ -577,7 +578,6 @@ def solvate_fixed_pose(
         renumber_mode=renumber_mode,
         ph=ph,
         verbose=verbose,
-        detailed=detailed,
         log_out=clean_log,
     )
 
@@ -597,7 +597,6 @@ def solvate_fixed_pose(
         params_prefix=params_prefix,
         ph=ph,
         verbose=verbose,
-        detailed=detailed,
         log_out=param_log,
     )
 
@@ -613,11 +612,9 @@ def solvate_fixed_pose(
             ligands_parts.append(f"parameters = {', '.join(param_log['emitted_params'])}")
         if param_log.get("native_ptms"):
             ligands_parts.append(f"PTM = {', '.join(param_log['native_ptms'])}")
-        if param_log.get("added_atoms", 0) > 0:
+        if not detailed and param_log.get("added_atoms", 0) > 0:
             ligands_parts.append(f"+{param_log['added_atoms']} atoms")
-        if detailed and param_log.get("added_bonds", 0) > 0:
-            ligands_parts.append(f"+{param_log['added_bonds']} bonds")
-        sanitize_rows: list[tuple[str, str | list[str | None] | None]] = [
+        sanitize_rows: list[tuple[str, str | Sequence[str | None] | None]] = [
             ("Cleaned", clean_log.get("cleaned_parts") or "none"),
             ("Repaired", clean_log.get("repaired_parts") or "none"),
             ("Ligands", ligands_parts or None),
@@ -627,13 +624,20 @@ def solvate_fixed_pose(
                 sanitize_rows.append(("Buffers", ", ".join(clean_log["buffer_residues_stripped"])))
             if clean_log.get("glycans_stripped"):
                 sanitize_rows.append(("Glycans", ", ".join(clean_log["glycans_stripped"])))
-            diag_parts = [
-                f"GAFF2 = {len(param_log.get('gaff_registered', []))}",
-                f"Tier3 = {len(param_log.get('tier3_registered', []))}",
-                f"+{param_log.get('added_atoms', 0)} atoms",
-                f"+{param_log.get('added_bonds', 0)} bonds",
-            ]
-            sanitize_rows.append(("Details", ", ".join(diag_parts)))
+            has_param_diag = bool(
+                param_log.get("gaff_registered")
+                or param_log.get("tier3_registered")
+                or param_log.get("added_atoms", 0) > 0
+                or param_log.get("added_bonds", 0) > 0
+            )
+            if has_param_diag:
+                diag_parts = [
+                    f"GAFF2 = {len(param_log.get('gaff_registered', []))}",
+                    f"Tier3 = {len(param_log.get('tier3_registered', []))}",
+                    f"+{param_log.get('added_atoms', 0)} atoms",
+                    f"+{param_log.get('added_bonds', 0)} bonds",
+                ]
+                sanitize_rows.append(("Details", ", ".join(diag_parts)))
         print_section("SANITIZE & PARAMETERIZE")
         print_kv_block(sanitize_rows)
 
@@ -919,7 +923,7 @@ def solvate_fixed_pose(
         )
 
     if verbose:
-        solv_rows: list[tuple[str, str | list[str | None] | None]] = [
+        solv_rows: list[tuple[str, str | Sequence[str | None] | None]] = [
             ("Dynamics", dynamics_summary),
             ("Waters", waters_summary),
         ]

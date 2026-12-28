@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import pytest
 
@@ -255,14 +256,13 @@ def test_stream_table() -> None:
         StreamTable(["A", "B"], widths=[2, 2], alignments=("<",))
 
 
-def test_pytest_conftest_terminal_formatting(tmp_path: pytest.TempPathFactory) -> None:
+def test_pytest_conftest_terminal_formatting(tmp_path: Path) -> None:
     import os
     import subprocess
     import sys
-    from pathlib import Path
 
     repo_root = Path(__file__).resolve().parent.parent
-    mini_test = Path(tmp_path) / "test_mini.py"
+    mini_test = tmp_path / "test_mini.py"
     mini_test.write_text("def test_ok() -> None:\n    assert True\n", encoding="utf-8")
 
     env = {**os.environ, "PYTHONPATH": str(repo_root)}

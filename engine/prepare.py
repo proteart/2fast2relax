@@ -1219,7 +1219,12 @@ def prepare_pose(
         for i in range(1, n_chains + 1)
     ]
     if show_detail:
-        print("Detected chain IDs:", chain_ids)
+        non_virtual_chain_ids = [
+            cid
+            for i, cid in enumerate(chain_ids, start=1)
+            if not pose.residue(pose.chain_begin(i)).is_virtual_residue()
+        ]
+        print("Detected chain IDs:", non_virtual_chain_ids)
         print()
 
     metal_swap_labels: list[str] = []
