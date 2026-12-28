@@ -171,7 +171,6 @@ def format_relax_schedule_lines(
     leading_lines: Iterable[str] = (),
     num_cycles: int | None = None,
     relax_scale: int | None = None,
-    score_only: bool = False,
     pack_only: bool = False,
     min_only: bool = False,
     torsion_only: bool = False,
@@ -193,56 +192,51 @@ def format_relax_schedule_lines(
     """Build flush-aligned Schedule KV lines, omitting defaults for zero clutter."""
     lines = [str(ln) for ln in leading_lines if ln]
 
-    if score_only:
-        lines.append("score only")
-    else:
-        if num_cycles is not None:
-            if relax_scale is not None:
-                lines.append(f"{num_cycles} cycles (scale = {relax_scale})")
-            else:
-                lines.append(f"{num_cycles} cycles")
+    if num_cycles is not None:
+        if relax_scale is not None:
+            lines.append(f"{num_cycles} cycles (scale = {relax_scale})")
+        else:
+            lines.append(f"{num_cycles} cycles")
 
-        mode_label: str | None = None
-        if pack_only:
-            mode_label = "pack"
-        elif min_only:
-            mode_label = "minimize"
-        elif torsion_only:
-            mode_label = "torsion"
-        elif cartesian_only:
-            mode_label = "cartesian"
-        if mode_label is not None:
-            lines.append(f"mode = {mode_label}")
+    mode_label: str | None = None
+    if pack_only:
+        mode_label = "pack"
+    elif min_only:
+        mode_label = "minimize"
+    elif torsion_only:
+        mode_label = "torsion"
+    elif cartesian_only:
+        mode_label = "cartesian"
+    if mode_label is not None:
+        lines.append(f"mode = {mode_label}")
 
-        dof_label: str | None = None
-        if sidechain_only:
-            dof_label = "sidechain"
-        elif backbone_only:
-            dof_label = "backbone"
-        if dof_label is not None:
-            lines.append(f"dof = {dof_label}")
+    dof_label: str | None = None
+    if sidechain_only:
+        dof_label = "sidechain"
+    elif backbone_only:
+        dof_label = "backbone"
+    if dof_label is not None:
+        lines.append(f"dof = {dof_label}")
 
-        if reference in ("initial", "current"):
-            lines.append(f"reference = {reference}")
+    if reference in ("initial", "current"):
+        lines.append(f"reference = {reference}")
 
-        eff_ss = float(smallshear or 0.0)
-        if eff_ss > 0.0:
-            ss_suffix = ", constant" if smallshear_constant else ""
-            lines.append(f"smallshear (scale = {eff_ss:g}{ss_suffix})")
+    eff_ss = float(smallshear or 0.0)
+    if eff_ss > 0.0:
+        ss_suffix = ", constant" if smallshear_constant else ""
+        lines.append(f"smallshear (scale = {eff_ss:g}{ss_suffix})")
 
-        t_iter = int(torsion_max_iter)
-        c_iter = int(cartesian_max_iter)
-        tol = float(tolerance)
-        tol_diff = not math.isclose(
-            tol, CONSTRAINED_MINIMIZER_TOLERANCE, rel_tol=0.0, abs_tol=1e-12
-        )
-        if (
-            t_iter != CONSTRAINED_TORSION_MINIMIZER_ITERATIONS
-            or c_iter != CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS
-            or tol_diff
-        ):
-            tol_part = f", tol = {tol:g}" if tol_diff else ""
-            lines.append(f"minimizer = {t_iter}/{c_iter} iters{tol_part}")
+    t_iter = int(torsion_max_iter)
+    c_iter = int(cartesian_max_iter)
+    tol = float(tolerance)
+    tol_diff = not math.isclose(tol, CONSTRAINED_MINIMIZER_TOLERANCE, rel_tol=0.0, abs_tol=1e-12)
+    if (
+        t_iter != CONSTRAINED_TORSION_MINIMIZER_ITERATIONS
+        or c_iter != CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS
+        or tol_diff
+    ):
+        tol_part = f", tol = {tol:g}" if tol_diff else ""
+        lines.append(f"minimizer = {t_iter}/{c_iter} iters{tol_part}")
 
     for item in trailing_lines:
         if item:

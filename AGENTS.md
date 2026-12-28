@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 99 pytest tests (75 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
+└── tests/                     # 100 pytest tests (76 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -102,7 +102,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `tests/test_console.py` | None | Pure-Python unit tests for `core/console.py` helpers (`section`, `protocol_banner`, multi-line `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`) and `tests/conftest.py` pytest terminal formatting. |
 | `tests/test_primitives.py` | NumPy | Pure-Python tests for `engine/primitives.py` math/parsers and all `engine/export.py` `build_*_export` schemas (including `--ddg`). |
 | `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, `resolve_interface_chains` overlap rejection, `add_basepair_constraints` `ref_pose` anchoring, `_sanitize_rosetta_cif_lines`, CLI/API fail-fast validation, and disulfide-safe subpose/quiet-score regression. |
-| `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, standardized report printers, `format_export_summary`, `BatchExporter`, silent `init_pyrosetta`, `relax` `use_pymol`/`--mode score` contracts, warning gating, and protocol `OUTPUT`/`StreamTable` contracts. |
+| `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, shared banner formatters, standardized report printers, `format_export_summary`, `BatchExporter`, silent `init_pyrosetta`, `relax` `use_pymol` contracts, warning gating, and protocol `OUTPUT`/`StreamTable` contracts. |
 | `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py` & `protocols/cyzpatch.py` (RCSB fetch, log contracts, physics bounds, merged streaming banners, dependency skipping) plus opt-in `@pytest.mark.stresstest` live `1ATP` test. |
 | `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ). |
 | `tests/test_params.py` | `openmm` marker | Tests `prep.params` dihedral/ICOOR roundtrip math and `parse_rosetta_params`. |
@@ -197,12 +197,12 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 75 passed, 24 deselected, 0 skipped
+#    Expect: 76 passed, 24 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 75 passed, 24 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 98 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 76 passed, 24 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 99 passed, 1 skipped (opt-in --stresstest)
 #    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v
 

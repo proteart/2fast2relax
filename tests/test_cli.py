@@ -75,7 +75,6 @@ class TestResolveExecutionFlags:
         assert resolve_execution_flags() == (True, True, True)
 
     def test_modes(self) -> None:
-        assert resolve_execution_flags(score_only=True) == (False, False, False)
         assert resolve_execution_flags(pack_only=True) == (True, False, False)
         assert resolve_execution_flags(min_only=True) == (False, True, True)
         assert resolve_execution_flags(torsion_only=True) == (True, True, False)
@@ -85,8 +84,6 @@ class TestResolveExecutionFlags:
     def test_invalid_combinations(self) -> None:
         with pytest.raises(ValueError, match="sidechain"):
             resolve_execution_flags(sidechain_only=True, backbone_only=True)
-        with pytest.raises(ValueError, match="score"):
-            resolve_execution_flags(score_only=True, pack_only=True)
         with pytest.raises(ValueError, match="pack"):
             resolve_execution_flags(pack_only=True, min_only=True)
         with pytest.raises(ValueError, match="pack"):
@@ -216,6 +213,34 @@ class TestStandardizedCliFlags:
         assert p2.parse_args([]).relax == "none"
         assert p2.parse_args(["--relax"]).relax == "local"
         assert p2.parse_args(["--relax", "full"]).relax == "full"
+
+    def test_execution_mode_flag_rejects_score(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        import_with_pyrosetta_stub,
+    ) -> None:
+        import argparse
+        import contextlib
+        import io
+        import sys
+
+        from core.cli import add_execution_mode_flags
+
+        parser = argparse.ArgumentParser()
+        add_execution_mode_flags(parser)
+        for valid_mode in ("full", "pack", "minimize", "torsion", "cartesian"):
+            assert parser.parse_args(["--mode", valid_mode]).mode == valid_mode
+        with contextlib.redirect_stderr(io.StringIO()), pytest.raises(SystemExit):
+            parser.parse_args(["--mode", "score"])
+
+        for proto in ("relax", "mutate", "sample", "dissociate", "dock"):
+            mod = import_with_pyrosetta_stub(f"protocols.{proto}")
+            monkeypatch.setattr(sys, "argv", [f"2fast2relax-{proto}", "in.pdb", "--mode", "score"])
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), pytest.raises(SystemExit) as exc:
+                mod.main()
+            assert exc.value.code == 2
+            assert "invalid choice: 'score'" in err_buf.getvalue()
 
     def test_protocol_flag_names_via_ast(self) -> None:
         import ast

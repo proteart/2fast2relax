@@ -683,16 +683,8 @@ def add_scorefunction_flag(
     )
 
 
-def add_execution_mode_flags(
-    target: argparse._ActionsContainer,
-    *,
-    include_score_only: bool = True,
-) -> None:
-    choices = (
-        ("full", "score", "pack", "minimize", "torsion", "cartesian")
-        if include_score_only
-        else ("full", "pack", "minimize", "torsion", "cartesian")
-    )
+def add_execution_mode_flags(target: argparse._ActionsContainer) -> None:
+    choices = ("full", "pack", "minimize", "torsion", "cartesian")
     target.add_argument(
         "--mode",
         choices=choices,
@@ -863,7 +855,6 @@ def extract_constraint_kwargs(args: argparse.Namespace) -> dict:
 
 def resolve_execution_flags(
     *,
-    score_only: bool = False,
     pack_only: bool = False,
     min_only: bool = False,
     torsion_only: bool = False,
@@ -881,10 +872,6 @@ def resolve_execution_flags(
     """
     if sidechain_only and backbone_only:
         raise ValueError("Cannot specify both --dof sidechain and --dof backbone.")
-    if score_only and any((pack_only, min_only, torsion_only, cartesian_only)):
-        raise ValueError(
-            "--mode score cannot be combined with pack, minimize, torsion, or cartesian modes."
-        )
     if pack_only and min_only:
         raise ValueError("Cannot combine --mode pack with --mode minimize.")
     if pack_only and (torsion_only or cartesian_only):
@@ -895,25 +882,17 @@ def resolve_execution_flags(
         raise ValueError(f"--smallshear must be >= 0 (got {smallshear}).")
     if pack_only and float(smallshear) > 0.0:
         raise ValueError("Cannot combine --mode pack with --smallshear.")
-    if sidechain_only and not score_only and float(smallshear) > 0.0:
+    if sidechain_only and float(smallshear) > 0.0:
         raise ValueError("Cannot combine --dof sidechain with --smallshear.")
     if torsion_only and cartesian_only:
         raise ValueError("Cannot combine --mode torsion with --mode cartesian.")
 
-    eff_do_pack = (
-        (not score_only) and (not min_only) and (not backbone_only)
-        if do_pack is None
-        else bool(do_pack)
-    )
+    eff_do_pack = (not min_only) and (not backbone_only) if do_pack is None else bool(do_pack)
     eff_do_torsion = (
-        (not score_only) and (not pack_only) and (not cartesian_only)
-        if do_torsion is None
-        else bool(do_torsion)
+        (not pack_only) and (not cartesian_only) if do_torsion is None else bool(do_torsion)
     )
     eff_do_cartesian = (
-        (not score_only) and (not pack_only) and (not torsion_only)
-        if do_cartesian is None
-        else bool(do_cartesian)
+        (not pack_only) and (not torsion_only) if do_cartesian is None else bool(do_cartesian)
     )
     return eff_do_pack, eff_do_torsion, eff_do_cartesian
 
@@ -922,7 +901,6 @@ def extract_protocol_mode(args: argparse.Namespace) -> dict:
     mode = getattr(args, "mode", "full")
     dof = getattr(args, "dof", "all")
 
-    score_only = mode == "score"
     pack_only = mode == "pack"
     min_only = mode == "minimize"
     torsion_only = mode == "torsion"
@@ -932,7 +910,6 @@ def extract_protocol_mode(args: argparse.Namespace) -> dict:
     smallshear_val = float(getattr(args, "smallshear", 0.0) or 0.0)
 
     do_pack, do_torsion, do_cartesian = resolve_execution_flags(
-        score_only=score_only,
         pack_only=pack_only,
         min_only=min_only,
         torsion_only=torsion_only,
@@ -942,7 +919,6 @@ def extract_protocol_mode(args: argparse.Namespace) -> dict:
         smallshear=smallshear_val,
     )
     return {
-        "score_only": score_only,
         "pack_only": pack_only,
         "min_only": min_only,
         "torsion_only": torsion_only,

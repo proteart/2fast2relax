@@ -571,12 +571,11 @@ def test_protocol_output_section_and_stream_table_contracts() -> None:
     assert '"Rank"' in reporting_src and '"Sidechain"' in reporting_src
 
 
-def test_relax_use_pymol_forwarding_and_score_only_no_duplicate(
+def test_relax_use_pymol_forwarding_and_quiet_mode(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     import_with_pyrosetta_stub,
 ) -> None:
-    relax_eng = import_with_pyrosetta_stub("engine.relaxation")
     relax_proto = import_with_pyrosetta_stub("protocols.relax")
 
     # 1. define_protocol forwards use_pymol, defaulting to prepared.pmm is not None
@@ -594,20 +593,7 @@ def test_relax_use_pymol_forwarding_and_score_only_no_duplicate(
         relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=None), use_pymol=True)
     assert captured == [True, False, False, True]
 
-    # 2. run_protocol(--mode score) prints Score once in CONSTRAINED RELAXATION SUMMARY
-    fake_sfxn = SimpleNamespace(get_weight=lambda _st: 0.55)
-    monkeypatch.setattr(relax_eng, "score_type_from_name", lambda name: name)
-    monkeypatch.setattr(
-        relax_eng,
-        "resolve_base_scorefunctions",
-        lambda _prep, _name=None: ("ref2015_cart", fake_sfxn, fake_sfxn),
-    )
-    monkeypatch.setattr(
-        relax_eng,
-        "score_and_report_dry",
-        lambda *a, **kw: (-123.456, [], {}, {}),
-    )
-
+    # 2. Quiet mode emits 0 stdout bytes
     def _make_prepared():
         return SimpleNamespace(
             pose=SimpleNamespace(),
@@ -621,31 +607,12 @@ def test_relax_use_pymol_forwarding_and_score_only_no_duplicate(
         )
 
     monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: _make_prepared())
+    monkeypatch.setattr(relax_proto, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_proto, "dump_prepared_pose", lambda _p, out_p, **_kw: out_p)
 
     relax_proto.run_protocol(
         "input.pdb",
-        protocol_kwargs={"score_only": True, "verbose": True},
-    )
-    out = capsys.readouterr().out
-    assert "=== CONSTRAINED RELAXATION SUMMARY ===" in out
-    assert "=== OUTPUT ===" in out
-    assert out.count("> Score ") == 1
-    assert "-123.456 REU" in out
-
-    # 3. Standalone run_constrained_relax(score_only=True, record_history=False) prints once
-    relax_eng.run_constrained_relax(
-        _make_prepared(),
-        score_only=True,
-        record_history=False,
-        verbose=True,
-    )
-    standalone_out = capsys.readouterr().out
-    assert standalone_out.strip() == "> Score : -123.456 REU (ref2015_cart)"
-
-    # 4. Quiet mode emits 0 stdout bytes
-    relax_proto.run_protocol(
-        "input.pdb",
-        protocol_kwargs={"score_only": True, "verbose": False},
+        protocol_kwargs={"verbose": False},
     )
     assert capsys.readouterr().out == ""
 
@@ -769,14 +736,6 @@ def test_relax_schedule_banner_smallshear(
         "                  smallshear (scale = 0.5, constant)\n"
     ) in out_const
 
-    # 4. score_only = True omits smallshear even if smallshear > 0
-    relax_proto.run_protocol(
-        "input.pdb",
-        protocol_kwargs={"verbose": True, "score_only": True, "smallshear": 1.0},
-    )
-    out_score = capsys.readouterr().out
-    assert "smallshear" not in out_score
-
 
 def test_shared_banner_formatters() -> None:
     from engine.config import ConstraintConfig
@@ -832,22 +791,10 @@ def test_shared_banner_formatters() -> None:
     all_zero_ps = {"waters_mode": "all", "waters_kept": 0}
     assert dict(format_prep_summary_lines(all_zero_ps))["Preparation"] == "waters = all"
 
-    # 3. format_relax_schedule_lines defaults vs overrides vs score_only
+    # 3. format_relax_schedule_lines defaults vs overrides
     assert format_relax_schedule_lines(
         leading_lines=("full relax",), num_cycles=10, relax_scale=2
     ) == ["full relax", "10 cycles (scale = 2)"]
-
-    assert format_relax_schedule_lines(
-        score_only=True,
-        num_cycles=10,
-        relax_scale=2,
-        pack_only=True,
-        sidechain_only=True,
-        reference="initial",
-        smallshear=1.0,
-        torsion_max_iter=200,
-        seed=42,
-    ) == ["score only", "seed = 42"]
 
     full_overrides = format_relax_schedule_lines(
         leading_lines=("full relax",),
@@ -923,7 +870,7 @@ def test_protocol_banner_permutations(
 
     from engine.config import ConstraintConfig, RelaxConfig
 
-    # 1. relax: --mode score with score_waters vs overridden full relax
+    # 1. relax: overridden full relax with score_waters, mobility, restraints, and runtime flags
     relax_proto = import_with_pyrosetta_stub("protocols.relax")
     prep_relax = SimpleNamespace(
         pose=SimpleNamespace(),
@@ -949,17 +896,6 @@ def test_protocol_banner_permutations(
 
     relax_proto.run_protocol(
         "8AF0.cif",
-        protocol_kwargs={"score_only": True, "verbose": True},
-    )
-    out_r_score = capsys.readouterr().out
-    assert "> Scorefunction : ref2015_cart (with waters)\n" in out_r_score
-    assert "> Schedule      : score only\n" in out_r_score
-    assert "cycles" not in out_r_score
-    assert "deprotonation = off" in out_r_score
-    assert "pocket cutoff = 6 Å" in out_r_score
-
-    relax_proto.run_protocol(
-        "8AF0.cif",
         dump_all=True,
         protocol_kwargs={
             "verbose": True,
@@ -970,6 +906,9 @@ def test_protocol_banner_permutations(
         },
     )
     out_r_full = capsys.readouterr().out
+    assert "> Scorefunction : ref2015_cart (with waters)\n" in out_r_full
+    assert "deprotonation = off" in out_r_full
+    assert "pocket cutoff = 6 Å" in out_r_full
     assert "mode = torsion" in out_r_full
     assert "reference = initial" in out_r_full
     assert "dump = all cycles" in out_r_full

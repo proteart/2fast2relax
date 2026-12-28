@@ -70,7 +70,6 @@ class RelaxConfig:
     torsion_max_iter: int = CONSTRAINED_TORSION_MINIMIZER_ITERATIONS
     cartesian_max_iter: int = CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS
     tolerance: float = CONSTRAINED_MINIMIZER_TOLERANCE
-    score_only: bool = False
     pack_only: bool = False
     min_only: bool = False
     torsion_only: bool = False
@@ -95,7 +94,6 @@ class RelaxConfig:
                 getattr(args, "cartesian_iterations", CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS)
             ),
             tolerance=float(getattr(args, "tolerance", CONSTRAINED_MINIMIZER_TOLERANCE)),
-            score_only=mode_kw["score_only"],
             pack_only=mode_kw["pack_only"],
             min_only=mode_kw["min_only"],
             torsion_only=mode_kw["torsion_only"],
@@ -108,19 +106,14 @@ class RelaxConfig:
             reference=getattr(args, "reference", None),
         )
 
-    def as_kwargs(
-        self, *, include_score_only: bool = True, include_mode_flags: bool = True
-    ) -> dict[str, Any]:
+    def as_kwargs(self, *, include_mode_flags: bool = True) -> dict[str, Any]:
         kw = asdict(self)
         if not include_mode_flags:
             for key in (
-                "score_only",
                 "pack_only",
                 "min_only",
                 "torsion_only",
                 "cartesian_only",
             ):
                 kw.pop(key, None)
-        elif not include_score_only:
-            kw.pop("score_only", None)
         return kw

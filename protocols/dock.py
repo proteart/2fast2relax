@@ -169,7 +169,6 @@ def _build_tether_dock_runner(
     show_detail = bool(verbose and detailed)
     sidechain_only = relax_cfg.sidechain_only
     backbone_only = relax_cfg.backbone_only
-    score_only = relax_cfg.score_only
     eff_add_coordinate = bool(constraint_cfg.add_coordinate) and (
         constraint_cfg.coordinate_scale is not None
     )
@@ -294,7 +293,7 @@ def _build_tether_dock_runner(
         fixed_all_residues=fixed_all_residues,
     )
 
-    smallshear_mult = 0.0 if score_only else float(smallshear)
+    smallshear_mult = float(smallshear)
     smallshear_residues = (
         (mobile_b & res_sets["protein"]) - chromophore_residues - prepared.coordinating_res_indices
     )
@@ -429,7 +428,6 @@ def _build_interface_dock_runner(
     show_detail = bool(verbose and detailed)
     sidechain_only = relax_cfg.sidechain_only
     backbone_only = relax_cfg.backbone_only
-    score_only = relax_cfg.score_only
 
     _, interface_residues = collect_group_interface_residues(
         pose, prepared.chain_ids, group_a, group_b, cutoff=interface_cutoff, require_nonempty=True
@@ -454,7 +452,7 @@ def _build_interface_dock_runner(
         interface_cutoff=interface_cutoff,
         chromophore_res_indices=prepared.chromophore_res_indices,
         coordinating_res_indices=prepared.coordinating_res_indices,
-        smallshear=0.0 if score_only else smallshear,
+        smallshear=smallshear,
         mobile_residues=resolved_mobile,
         expand_mobile_scope=expand_mobile_scope,
         sidechain_only=sidechain_only,
@@ -498,7 +496,6 @@ def _build_interface_dock_runner(
             expand_mobile_scope=expand_mobile_scope,
             sidechain_only=sidechain_only,
             backbone_only=backbone_only,
-            score_only=score_only,
             verbose=verbose,
         )
         run_interface_relax(
@@ -507,7 +504,6 @@ def _build_interface_dock_runner(
             clone_setup,
             separated=False,
             full_relax=full_relax,
-            score_only=score_only,
             **shared_relax_kwargs,
         )
 
@@ -551,7 +547,6 @@ def define_protocol(
     sidechain_only: bool = False,
     backbone_only: bool = False,
     scorefxn_name: str | None = None,
-    score_only: bool = False,
     pack_only: bool = False,
     min_only: bool = False,
     torsion_only: bool = False,
@@ -579,7 +574,6 @@ def define_protocol(
         hotspot patch normal, Stage 2 Partner B backbone refinement), ranked & dumped.
     """
     eff_do_pack, eff_do_torsion, eff_do_cartesian = resolve_execution_flags(
-        score_only=score_only,
         pack_only=pack_only,
         min_only=min_only,
         torsion_only=torsion_only,
@@ -596,8 +590,6 @@ def define_protocol(
     if float(tether_stddev) <= 0.0:
         raise ValueError(f"--tether-stddev must be > 0 (got {tether_stddev}).")
     relax_scale = validate_relax_scale(relax_scale)
-    if score_only:
-        num_clones = 1
 
     pose = prepared.pose
     group_a, group_b = resolve_interface_chains(pose, prepared.chain_ids, group_a, group_b)
@@ -678,7 +670,6 @@ def define_protocol(
         torsion_max_iter=torsion_max_iter,
         cartesian_max_iter=cartesian_max_iter,
         tolerance=tolerance,
-        score_only=score_only,
         pack_only=pack_only,
         min_only=min_only,
         torsion_only=torsion_only,
@@ -759,7 +750,7 @@ def define_protocol(
         ps = prepared.prep_summary or {}
         eff_seed = seed if seed is not None else ps.get("seed")
         relax_label = "full relax" if full_relax else "local relax"
-        num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
+        num_cycles = resolve_relax_schedule(relax_scale)[0]
         iface_desc = (
             f"{''.join(group_a)} vs {''.join(group_b)} "
             f"({n_iface} residues, cutoff = {interface_cutoff:g} Å)"
@@ -780,18 +771,13 @@ def define_protocol(
             setup_rows.append(("Patch", tether_info["patch"]))
             setup_rows.append(("Tether", tether_info["tether"]))
         trailing_items: list[str | None] = [
-            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale)
-            if not score_only
-            else None,
-            "dump = all clones" if (dump_all and not score_only) else None,
+            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale),
+            "dump = all clones" if dump_all else None,
         ]
         schedule_lines = format_relax_schedule_lines(
-            leading_lines=(f"{num_clones} clones",)
-            if score_only
-            else (f"{num_clones} clones", relax_label),
-            num_cycles=None if score_only else num_cycles,
-            relax_scale=None if score_only else relax_scale,
-            score_only=score_only,
+            leading_lines=(f"{num_clones} clones", relax_label),
+            num_cycles=num_cycles,
+            relax_scale=relax_scale,
             pack_only=pack_only,
             min_only=min_only,
             torsion_only=torsion_only,
@@ -810,23 +796,19 @@ def define_protocol(
             trailing_lines=trailing_items,
         )
         mobility_val = format_mobility_summary(mobile_residues, fixed_residues, shell_cutoff)
-        restraints_val = (
-            None
-            if score_only
-            else format_restraint_overrides(
-                {
-                    "scale_pocket": scale_pocket,
-                    "scale_ligand": scale_ligand,
-                    "add_coordinate": add_coordinate,
-                    "coordinate_scale": coordinate_scale,
-                    "coord_tolerance": coord_tolerance,
-                    "add_interface": add_interface,
-                    "interface_scale": interface_scale,
-                    "interface_tolerance": interface_tolerance,
-                    "add_metal": add_metal,
-                    "add_basepair": add_basepair,
-                }
-            )
+        restraints_val = format_restraint_overrides(
+            {
+                "scale_pocket": scale_pocket,
+                "scale_ligand": scale_ligand,
+                "add_coordinate": add_coordinate,
+                "coordinate_scale": coordinate_scale,
+                "coord_tolerance": coord_tolerance,
+                "add_interface": add_interface,
+                "interface_scale": interface_scale,
+                "interface_tolerance": interface_tolerance,
+                "add_metal": add_metal,
+                "add_basepair": add_basepair,
+            }
         )
         setup_rows.append(("Schedule", schedule_lines))
         setup_rows.append(("Mobility", mobility_val))
@@ -872,26 +854,25 @@ def define_protocol(
         pose_dock.remove_constraints()
         pose_dock.update_residue_neighbors()
 
-        if not score_only:
-            if jump_b_mobile:
-                perturb_jump(
-                    pose_dock,
-                    jump_b_id,
-                    translation_amplitude=eff_trans_jitter,
-                    rotation_amplitude=eff_rot_jitter,
-                    n_iter=1,
-                )
-
-            apply_smallshear_moves(
+        if jump_b_mobile:
+            perturb_jump(
                 pose_dock,
-                movemap_smallshear,
-                smallshear_residues,
-                smallshear_mult,
-                trailing_blank=True,
-                verbose=show_detail,
+                jump_b_id,
+                translation_amplitude=eff_trans_jitter,
+                rotation_amplitude=eff_rot_jitter,
+                n_iter=1,
             )
 
-            run_dock_clone(pose_dock, clone)
+        apply_smallshear_moves(
+            pose_dock,
+            movemap_smallshear,
+            smallshear_residues,
+            smallshear_mult,
+            trailing_blank=True,
+            verbose=show_detail,
+        )
+
+        run_dock_clone(pose_dock, clone)
 
         if prepared.pmm is not None:
             prepared.pmm.apply(pose_dock)
@@ -1018,39 +999,35 @@ def run_protocol(
         output_format=output_format,
     )
 
-    score_only = bool(proto_kw.get("score_only", False))
     dock_result = define_protocol(
         prepared, group_a=group_a, group_b=group_b, dump_all=dump_all, **proto_kw
     )
 
     dumped_clones_msg: str | None = None
-    if score_only:
-        dumped_path = None
-    else:
-        dumped_path = dump_prepared_pose(
-            prepared,
-            output_pdb_path,
-            verbose=False,
-            start_time=None,
-        )
-        if dump_all:
-            dump_dir = os.path.dirname(os.path.abspath(output_pdb_path))
-            os.makedirs(dump_dir, exist_ok=True)
-            ranked = dock_result["ranked_poses"]
-            base_stem = input_stem(prepared.input_pdb_path)
-            if output_pdb is not None and output_format == "auto":
-                out_ext = ".cif" if is_cif_path(output_pdb_path) else ".pdb"
-            else:
-                out_ext = infer_output_ext(prepared.input_pdb_path, output_format)
-            r_w = max(2, len(str(len(ranked))))
-            c_w = max(2, len(str(max((p["clone"] for p in ranked), default=1))))
-            for rank, entry in enumerate(ranked, start=1):
-                clone_pdb = os.path.join(
-                    dump_dir,
-                    f"{base_stem}_rank{rank:0{r_w}d}_clone{entry['clone']:0{c_w}d}_docked{out_ext}",
-                )
-                dump_prepared_pose(prepared, clone_pdb, pose=entry["pose"], verbose=False)
-            dumped_clones_msg = f"{len(ranked)} ranked clone pose(s) -> {dump_dir}"
+    dumped_path = dump_prepared_pose(
+        prepared,
+        output_pdb_path,
+        verbose=False,
+        start_time=None,
+    )
+    if dump_all:
+        dump_dir = os.path.dirname(os.path.abspath(output_pdb_path))
+        os.makedirs(dump_dir, exist_ok=True)
+        ranked = dock_result["ranked_poses"]
+        base_stem = input_stem(prepared.input_pdb_path)
+        if output_pdb is not None and output_format == "auto":
+            out_ext = ".cif" if is_cif_path(output_pdb_path) else ".pdb"
+        else:
+            out_ext = infer_output_ext(prepared.input_pdb_path, output_format)
+        r_w = max(2, len(str(len(ranked))))
+        c_w = max(2, len(str(max((p["clone"] for p in ranked), default=1))))
+        for rank, entry in enumerate(ranked, start=1):
+            clone_pdb = os.path.join(
+                dump_dir,
+                f"{base_stem}_rank{rank:0{r_w}d}_clone{entry['clone']:0{c_w}d}_docked{out_ext}",
+            )
+            dump_prepared_pose(prepared, clone_pdb, pose=entry["pose"], verbose=False)
+        dumped_clones_msg = f"{len(ranked)} ranked clone pose(s) -> {dump_dir}"
 
     export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:

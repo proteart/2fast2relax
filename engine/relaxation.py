@@ -476,14 +476,13 @@ def resolve_clone_interface_setup(
     expand_mobile_scope: bool,
     sidechain_only: bool,
     backbone_only: bool,
-    score_only: bool = False,
     verbose: bool = True,
 ) -> dict:
     """
     Return `base_setup` or rebuild per-clone MoveMaps/repack sets when
     post-jitter contacts expand.
     """
-    if score_only or clone_interface_set == base_interface_set:
+    if clone_interface_set == base_interface_set:
         return base_setup
     clone_interface_residues = sorted(clone_interface_set)
     clone_mobile = (
@@ -547,7 +546,6 @@ def run_constrained_relax(
     base_scorefxn_torsion: ScoreFunction | None = None,
     base_scorefxn_cartesian: ScoreFunction | None = None,
     chromophore_res_indices: Iterable[int] | None = None,
-    score_only: bool = False,
     pack_only: bool = False,
     min_only: bool = False,
     torsion_only: bool = False,
@@ -576,7 +574,6 @@ def run_constrained_relax(
     (standalone or sub-pose).
     """
     eff_do_pack, eff_do_torsion, eff_do_cartesian = resolve_execution_flags(
-        score_only=score_only,
         pack_only=pack_only,
         min_only=min_only,
         torsion_only=torsion_only,
@@ -615,7 +612,7 @@ def run_constrained_relax(
 
     show_detail = bool(verbose and detailed)
     show_table = bool(verbose and not detailed)
-    need_scores = bool(verbose or record_history or score_only)
+    need_scores = bool(verbose or record_history)
     terms = None
     init_score = 0.0
     prev_score = 0.0
@@ -651,11 +648,6 @@ def run_constrained_relax(
                     "terms": init_term_map,
                 }
             )
-
-    if score_only:
-        if show_table and not record_history:
-            print_kv_block([("Score", f"{init_score:.3f} REU ({eff_scorefxn_name})")])
-        return pose
 
     if reference not in (None, "initial", "current"):
         raise ValueError(
@@ -1400,14 +1392,11 @@ def run_interface_relax(
     *,
     separated: bool = False,
     full_relax: bool = False,
-    score_only: bool = False,
     interface_residues_dict: dict[str, dict] | None = None,
     detailed: bool = False,
     **relax_kwargs,
 ) -> None:
     """Dispatch bound or separated interface relaxation (local vs full) from a setup dict."""
-    if score_only:
-        return
     state = "sep" if separated else "complex"
     if full_relax:
         run_full_relax(

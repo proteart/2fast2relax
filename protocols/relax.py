@@ -108,7 +108,6 @@ def define_protocol(
     sidechain_only: bool = False,
     backbone_only: bool = False,
     scorefxn_name: str | None = None,
-    score_only: bool = False,
     pack_only: bool = False,
     min_only: bool = False,
     torsion_only: bool = False,
@@ -156,7 +155,6 @@ def define_protocol(
         sidechain_only=sidechain_only,
         backbone_only=backbone_only,
         scorefxn_name=scorefxn_name,
-        score_only=score_only,
         pack_only=pack_only,
         min_only=min_only,
         torsion_only=torsion_only,
@@ -220,9 +218,8 @@ def run_protocol(
         output_format=output_format,
     )
 
-    score_only = bool(proto_kw.get("score_only", False))
     dump_all_dir = None
-    if dump_all and not score_only:
+    if dump_all:
         dump_all_dir = proto_kw.setdefault(
             "dump_all_dir", os.path.dirname(os.path.abspath(output_pdb_path))
         )
@@ -235,8 +232,6 @@ def run_protocol(
         rc.relax_scale if rc is not None else proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
     )
     total_cycles, _, _ = resolve_relax_schedule(r_scale)
-    eff_score_only = bool(rc.score_only if rc is not None else score_only)
-    num_cycles = 0 if eff_score_only else total_cycles
     is_local = bool(proto_kw.get("shell_cutoff") is not None or proto_kw.get("mobile_residues"))
     relax_label = "local relax" if is_local else "full relax"
     eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
@@ -244,10 +239,9 @@ def run_protocol(
         ps = prepared.prep_summary or {}
         sfxn_label = format_scorefunction_label(eff_sfxn, score_waters=bool(prepared.score_waters))
         schedule_lines = format_relax_schedule_lines(
-            leading_lines=() if eff_score_only else (relax_label,),
-            num_cycles=None if eff_score_only else num_cycles,
-            relax_scale=None if eff_score_only else r_scale,
-            score_only=eff_score_only,
+            leading_lines=(relax_label,),
+            num_cycles=total_cycles,
+            relax_scale=r_scale,
             pack_only=bool(rc.pack_only if rc is not None else proto_kw.get("pack_only", False)),
             min_only=bool(rc.min_only if rc is not None else proto_kw.get("min_only", False)),
             torsion_only=bool(
@@ -288,18 +282,14 @@ def run_protocol(
                 else ps.get("use_pymol", prepared.pmm is not None)
             ),
             extra_flags=ps.get("extra_flags", prep_kw.get("extra_flags", "")),
-            trailing_lines=("dump = all cycles",) if (dump_all and not eff_score_only) else (),
+            trailing_lines=("dump = all cycles",) if dump_all else (),
         )
         mobility_val = format_mobility_summary(
             proto_kw.get("mobile_residues"),
             proto_kw.get("fixed_residues"),
             proto_kw.get("shell_cutoff"),
         )
-        restraints_val = (
-            None
-            if eff_score_only
-            else format_restraint_overrides(cc if cc is not None else proto_kw)
-        )
+        restraints_val = format_restraint_overrides(cc if cc is not None else proto_kw)
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),
@@ -313,15 +303,12 @@ def run_protocol(
 
     define_protocol(prepared, **proto_kw)
 
-    if score_only:
-        dumped_path = None
-    else:
-        dumped_path = dump_prepared_pose(
-            prepared,
-            output_pdb_path,
-            verbose=False,
-            start_time=None,
-        )
+    dumped_path = dump_prepared_pose(
+        prepared,
+        output_pdb_path,
+        verbose=False,
+        start_time=None,
+    )
 
     export_summary: str | None = None
     if output_csv is not None or output_json is not None or _exporter is not None:
@@ -361,7 +348,7 @@ def run_protocol(
 
         num_dumped_cycles = max(0, len(history) - 1) if len(history) >= 2 else total_cycles
         output_rows: list[tuple[str, str | None]] = [("Output", dumped_path)]
-        if dump_all_dir is not None and not score_only:
+        if dump_all_dir is not None:
             output_rows.append(("Dumped", f"{num_dumped_cycles} cycle poses -> {dump_all_dir}"))
         output_rows.append(("Export", export_summary))
         output_rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))

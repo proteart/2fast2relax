@@ -146,7 +146,6 @@ def define_protocol(
     sidechain_only: bool = False,
     backbone_only: bool = False,
     scorefxn_name: str | None = None,
-    score_only: bool = False,
     pack_only: bool = False,
     min_only: bool = False,
     torsion_only: bool = False,
@@ -166,7 +165,6 @@ def define_protocol(
 ) -> list[dict[str, dict]]:
     """Multi-clone rigid-body perturbation, interface relaxation, and bound/unbound ΔG analysis."""
     eff_do_pack, eff_do_torsion, eff_do_cartesian = resolve_execution_flags(
-        score_only=score_only,
         pack_only=pack_only,
         min_only=min_only,
         torsion_only=torsion_only,
@@ -181,8 +179,6 @@ def define_protocol(
     if num_clones < 1:
         raise ValueError(f"num_clones must be >= 1 (got {num_clones}).")
     relax_scale = validate_relax_scale(relax_scale)
-    if score_only:
-        num_clones = 1
 
     pose = prepared.pose
     group_a, group_b = resolve_interface_chains(pose, prepared.chain_ids, group_a, group_b)
@@ -252,22 +248,17 @@ def define_protocol(
         ps = prepared.prep_summary or {}
         eff_seed = seed if seed is not None else ps.get("seed")
         relax_label = "full relax" if full_relax else "local relax"
-        num_cycles = 0 if score_only else resolve_relax_schedule(relax_scale)[0]
+        num_cycles = resolve_relax_schedule(relax_scale)[0]
         trailing_items: list[str | None] = [
-            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale)
-            if not score_only
-            else None,
+            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale),
             f"separation = {separation_distance:g} Å ({pull_mode.upper()})",
             "per-residue = on" if show_per_residue else None,
-            "dump = all clones" if (dump_all_dir is not None and not score_only) else None,
+            "dump = all clones" if dump_all_dir is not None else None,
         ]
         schedule_lines = format_relax_schedule_lines(
-            leading_lines=(f"{num_clones} clones",)
-            if score_only
-            else (f"{num_clones} clones", relax_label),
-            num_cycles=None if score_only else num_cycles,
-            relax_scale=None if score_only else relax_scale,
-            score_only=score_only,
+            leading_lines=(f"{num_clones} clones", relax_label),
+            num_cycles=num_cycles,
+            relax_scale=relax_scale,
             pack_only=pack_only,
             min_only=min_only,
             torsion_only=torsion_only,
@@ -286,23 +277,19 @@ def define_protocol(
             trailing_lines=trailing_items,
         )
         mobility_val = format_mobility_summary(mobile_residues, fixed_residues, shell_cutoff)
-        restraints_val = (
-            None
-            if score_only
-            else format_restraint_overrides(
-                {
-                    "scale_pocket": scale_pocket,
-                    "scale_ligand": scale_ligand,
-                    "add_coordinate": add_coordinate,
-                    "coordinate_scale": coordinate_scale,
-                    "coord_tolerance": coord_tolerance,
-                    "add_interface": add_interface,
-                    "interface_scale": interface_scale,
-                    "interface_tolerance": interface_tolerance,
-                    "add_metal": add_metal,
-                    "add_basepair": add_basepair,
-                }
-            )
+        restraints_val = format_restraint_overrides(
+            {
+                "scale_pocket": scale_pocket,
+                "scale_ligand": scale_ligand,
+                "add_coordinate": add_coordinate,
+                "coordinate_scale": coordinate_scale,
+                "coord_tolerance": coord_tolerance,
+                "add_interface": add_interface,
+                "interface_scale": interface_scale,
+                "interface_tolerance": interface_tolerance,
+                "add_metal": add_metal,
+                "add_basepair": add_basepair,
+            }
         )
         sfxn_label = format_scorefunction_label(
             eff_scorefxn_name, score_waters=bool(prepared.score_waters)
@@ -342,7 +329,7 @@ def define_protocol(
         interface_cutoff=interface_cutoff,
         chromophore_res_indices=prepared.chromophore_res_indices,
         coordinating_res_indices=prepared.coordinating_res_indices,
-        smallshear=0.0 if score_only else smallshear,
+        smallshear=smallshear,
         mobile_residues=resolved_mobile,
         expand_mobile_scope=expand_mobile_scope,
         sidechain_only=sidechain_only,
@@ -394,7 +381,7 @@ def define_protocol(
     c_w = max(2, len(str(num_clones)))
     base_stem = input_stem(prepared.input_pdb_path)
     out_ext = infer_output_ext(prepared.input_pdb_path, output_format)
-    if dump_all_dir is not None and not score_only:
+    if dump_all_dir is not None:
         os.makedirs(dump_all_dir, exist_ok=True)
 
     stream_table: StreamTable | None = None
@@ -425,34 +412,32 @@ def define_protocol(
         pose_complexed.remove_constraints()
         pose_complexed.update_residue_neighbors()
 
-        if not score_only:
-            # 1. Apply rigid-body perturbation around Partner B Center of Mass
-            if jump_b_mobile:
-                perturb_jump(
-                    pose_complexed,
-                    jump_b_id,
-                    translation_amplitude=eff_trans_jitter,
-                    rotation_amplitude=eff_rot_jitter,
-                    n_iter=1,
-                )
-
-            # 2. Apply optional backbone Small/Shear moves
-            apply_smallshear_moves(
+        # 1. Apply rigid-body perturbation around Partner B Center of Mass
+        if jump_b_mobile:
+            perturb_jump(
                 pose_complexed,
-                movemap_smallshear,
-                smallshear_residues,
-                smallshear_mult,
-                trailing_blank=True,
-                verbose=show_detail,
+                jump_b_id,
+                translation_amplitude=eff_trans_jitter,
+                rotation_amplitude=eff_rot_jitter,
+                n_iter=1,
             )
+
+        # 2. Apply optional backbone Small/Shear moves
+        apply_smallshear_moves(
+            pose_complexed,
+            movemap_smallshear,
+            smallshear_residues,
+            smallshear_mult,
+            trailing_blank=True,
+            verbose=show_detail,
+        )
 
         # 3. Union post-jitter interface contacts into relaxation/packing shell
         clone_interface_set = set(base_interface_set)
-        if not score_only:
-            _, post_jitter_res = collect_group_interface_residues(
-                pose_complexed, prepared.chain_ids, group_a, group_b, cutoff=interface_cutoff
-            )
-            clone_interface_set.update(post_jitter_res)
+        _, post_jitter_res = collect_group_interface_residues(
+            pose_complexed, prepared.chain_ids, group_a, group_b, cutoff=interface_cutoff
+        )
+        clone_interface_set.update(post_jitter_res)
         clone_interface_residues = sorted(clone_interface_set)
 
         clone_setup = resolve_clone_interface_setup(
@@ -473,7 +458,6 @@ def define_protocol(
             expand_mobile_scope=expand_mobile_scope,
             sidechain_only=sidechain_only,
             backbone_only=backbone_only,
-            score_only=score_only,
             verbose=verbose,
         )
 
@@ -483,14 +467,13 @@ def define_protocol(
             clone_setup,
             separated=False,
             full_relax=full_relax,
-            score_only=score_only,
             **shared_relax_kwargs,
         )
 
         if prepared.pmm is not None:
             prepared.pmm.apply(pose_complexed)
 
-        if dump_all_dir is not None and not score_only:
+        if dump_all_dir is not None:
             clone_pdb = os.path.join(
                 dump_all_dir, f"{base_stem}_clone{clone + 1:0{c_w}d}_sampled{out_ext}"
             )
@@ -522,7 +505,6 @@ def define_protocol(
             clone_setup,
             separated=True,
             full_relax=full_relax,
-            score_only=score_only,
             interface_residues_dict=separated_interface_dict,
             **shared_relax_kwargs,
         )
@@ -599,9 +581,8 @@ def run_protocol(
         print_protocol_banner("SAMPLE", leading_blank=True)
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
-    score_only = bool(proto_kw.get("score_only", False))
     dump_all_dir = None
-    if dump_all and not score_only:
+    if dump_all:
         dump_all_dir = proto_kw.setdefault(
             "dump_all_dir",
             resolve_dump_all_dir(prepared.input_pdb_path, out_dir),
@@ -632,7 +613,7 @@ def run_protocol(
 
     if verbose:
         rows: list[tuple[str, str | None]] = []
-        if dump_all_dir is not None and not score_only:
+        if dump_all_dir is not None:
             rows.append(("Dumped", f"{len(metrics)} complexed clone pose(s) -> {dump_all_dir}"))
         rows.append(("Export", export_summary))
         rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))

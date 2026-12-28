@@ -123,7 +123,6 @@ def test_relax_config_frozen_and_from_args() -> None:
     assert cfg.torsion_max_iter == 40
     assert cfg.cartesian_max_iter == 25
     assert cfg.tolerance == 1e-3
-    assert cfg.score_only is False
     assert cfg.pack_only is False
     assert cfg.min_only is False
     assert cfg.torsion_only is True
@@ -138,15 +137,11 @@ def test_relax_config_frozen_and_from_args() -> None:
     kw = cfg.as_kwargs()
     assert kw["relax_scale"] == 3
     assert kw["do_cartesian"] is False
-    assert kw["score_only"] is False
+    assert "score_only" not in kw
     assert kw["torsion_only"] is True
 
-    kw_no_score = cfg.as_kwargs(include_score_only=False)
-    assert "score_only" not in kw_no_score
-    assert kw_no_score["torsion_only"] is True
-
     kw_no_modes = cfg.as_kwargs(include_mode_flags=False)
-    for mode_key in ("score_only", "pack_only", "min_only", "torsion_only", "cartesian_only"):
+    for mode_key in ("pack_only", "min_only", "torsion_only", "cartesian_only"):
         assert mode_key not in kw_no_modes
     assert kw_no_modes["do_pack"] is True
     assert kw_no_modes["do_torsion"] is True

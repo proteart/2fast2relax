@@ -895,7 +895,7 @@ def main() -> None:
     )
     add_reference_flag(relax)
     add_mobility_flags(relax, include_relax_shell=False)
-    add_execution_mode_flags(relax, include_score_only=False)
+    add_execution_mode_flags(relax)
     add_scorefunction_flag(
         relax,
         default_scorefxn=SCORE_DEFAULT_SCOREFXN,
@@ -988,7 +988,7 @@ def main() -> None:
 
     protocol_kwargs = {
         **constraint_cfg.as_kwargs(),
-        **relax_cfg.as_kwargs(include_score_only=False),
+        **relax_cfg.as_kwargs(),
         "mutate": args.mutate,
         "saturate": args.saturate,
         "aa_list": args.aa,

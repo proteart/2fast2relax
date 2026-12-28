@@ -156,7 +156,7 @@ input_pdb                                               Path to input structure 
 --shell-cutoff [Å]                                      Activate local-shell relaxation within cutoff (Å) of --mobile-residues / target sites (bare flag = 8 Å)
 --dof {all,sidechain,backbone}                          Degrees of freedom to optimize: 'all', 'sidechain', or 'backbone' (default: all)
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
---mode {full,score,pack,minimize,torsion,cartesian}     Execution mode: full, score, pack, minimize, torsion, cartesian (default: full)
+--mode {full,pack,minimize,torsion,cartesian}           Execution mode: full, pack, minimize, torsion, cartesian (default: full)
 --smallshear [SCALE]                                    Apply DSSP-scaled Shear/Small backbone moves during fa_rep ramping; pass optional multiplier (bare flag or 1 = 1x, e.g. --smallshear 0.5 or --smallshear 2; default: 0 = off)
 --smallshear-constant                                   Keep --smallshear move amplitudes constant across all cycles (works both with and without fa_rep ramping)
 ```
@@ -299,7 +299,7 @@ input_pdb                                               Path to input structure 
 --shell-cutoff [Å]                                      Activate local-shell relaxation within cutoff (Å) of --mobile-residues / target sites (bare flag = 8 Å)
 --dof {all,sidechain,backbone}                          Degrees of freedom to optimize: 'all', 'sidechain', or 'backbone' (default: all)
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
---mode {full,score,pack,minimize,torsion,cartesian}     Execution mode: full, score, pack, minimize, torsion, cartesian (default: full)
+--mode {full,pack,minimize,torsion,cartesian}           Execution mode: full, pack, minimize, torsion, cartesian (default: full)
 --smallshear [SCALE]                                    Apply DSSP-scaled Shear/Small backbone moves (bare flag or 1 = 1x; float multiplier e.g. 0.5 or 2; default: 0 = off)
 --relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) across both partners in bound and separated states) (default: local)
 ```
@@ -355,7 +355,7 @@ input_pdb                                               Path to input structure 
 --shell-cutoff [Å]                                      Activate local-shell relaxation within cutoff (Å) of --mobile-residues / target sites (bare flag = 8 Å)
 --dof {all,sidechain,backbone}                          Degrees of freedom to optimize: 'all', 'sidechain', or 'backbone' (default: all)
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
---mode {full,score,pack,minimize,torsion,cartesian}     Execution mode: full, score, pack, minimize, torsion, cartesian (default: full)
+--mode {full,pack,minimize,torsion,cartesian}           Execution mode: full, pack, minimize, torsion, cartesian (default: full)
 --smallshear [SCALE]                                    Apply DSSP-scaled Shear/Small backbone moves on bound clones (default: 0 = off)
 --relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) across both partners in bound, reference, and pull states) (default: local)
 ```
@@ -413,7 +413,7 @@ input_pdb                                               Path to input structure 
 --shell-cutoff [Å]                                      Activate local-shell relaxation within cutoff (Å) of --mobile-residues / target sites (bare flag = 8 Å)
 --dof {all,sidechain,backbone}                          Degrees of freedom to optimize: 'all', 'sidechain', or 'backbone' (default: all)
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
---mode {full,score,pack,minimize,torsion,cartesian}     Execution mode: full, score, pack, minimize, torsion, cartesian (default: full)
+--mode {full,pack,minimize,torsion,cartesian}           Execution mode: full, pack, minimize, torsion, cartesian (default: full)
 --smallshear [SCALE]                                    Apply DSSP-scaled Shear/Small backbone moves on interface / Partner B before relaxation (default: 0 = off)
 --relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) in default mode; not supported with --tether) (default: local)
 ```
