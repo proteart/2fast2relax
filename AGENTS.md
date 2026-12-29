@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 157 pytest tests (102 pure-Python CI + 55 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`/`--stresstest-mock`)
+└── tests/                     # 158 pytest tests (103 pure-Python CI + 55 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest-offline`/`--stresstest-online`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -69,7 +69,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `core/constants.py` | None | Physical cutoffs, restraint tolerances/stddevs, score weights, `CHAIN_ID_POOL`, residue sets, protocol defaults. |
 | `core/cli.py` | None | `argparse` flag builders (`add_verbosity_flags`, `add_relax_scope_flag`, standardized `--waters`/`--deprotonation`/`--pymol`), path/WSL normalizers, mode/DOF/scale validators, `run_batch_cli`. |
 | `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner`, `print_protocol_banner` (default `leading_blank=True`), flush multi-line `kv_block`, `warn`, `join_parts` (` ··· `), `pluralize`, `format_table` (right-trimmed rows), and live `StreamTable`. |
-| `core/grid_nodes.py` | None | Wheel-safe stdlib-only carved experimental RCSB motif nodes (`NODES`, `MOCK_STRESSTEST_NODES`) and `build_mock_pdb` assembler for offline grid tests and `2fast2relax-stresstest --mock`. |
+| `core/grid_nodes.py` | None | Wheel-safe stdlib-only carved experimental RCSB motif nodes (`NODES`, `MOCK_STRESSTEST_NODES`) and `build_mock_pdb` assembler for offline grid tests and `2fast2relax-stresstest --offline`. |
 | `prep/__init__.py` | OpenMM stack | Re-exports `generate_rosetta_params`, `parse_rosetta_params`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`. |
 | `prep/reformat.py` | OpenMM, PDBFixer | L0: Raw PDB/mmCIF sanitization, AltLoc/chain-break handling, PDBFixer heavy-atom/loop repair, chain/residue standardization. |
 | `prep/params.py` | OpenMM, RDKit, OpenFF | L1: 3-tier ligand/PTM/chromophore parameterization (user `.params`, GAFF2, Tier-3 frozen XML) and `.params` ICOOR generation. |
@@ -95,8 +95,8 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `protocols/dissociate.py` | PyRosetta | CLI & API (`2fast2relax-dissociate`) for SVD-normal or COM pull-profile ΔG(d), gradient, and AUC analysis (`--relax {local,full}`). |
 | `protocols/dock.py` | PyRosetta | CLI & API (`2fast2relax-dock`) for bilateral interface optimization (`--relax {local,full}`) and two-stage hotspot-tethered docking (`--tether`). |
 | `protocols/cyzpatch.py` | None (spec lookup; lazy PyRosetta fallback) | CLI utility (`2fast2relax-cyz-correction`) to check, apply, or revert the `CYZ.params` `N-CA-CB` angle patch (`102.76° -> 110.60°`) without initializing PyRosetta. |
-| `protocols/stresstest.py` | None (subprocesses) | CLI & API (`2fast2relax-stresstest`, `run_stresstest`, `MockScenario`, `build_mock_scenario`) running the live-RCSB `1ATP` or offline randomized `--mock` (`core.grid_nodes`) 9-step end-to-end stress test. |
-| `tests/conftest.py` | None | Registers `--stresstest`, `--stresstest-mock`, `--stresstest-seed`, `--stresstest-out`, `--stresstest-input`, `--stresstest-platform`, skips `@pytest.mark.stresstest` unless `--stresstest` or `--stresstest-mock` is passed, formats non-quiet pytest terminal spacing/aligned Python path via `pytest_configure`, and provides the shared `import_with_pyrosetta_stub` fixture. |
+| `protocols/stresstest.py` | None (subprocesses) | CLI & API (`2fast2relax-stresstest`, `run_stresstest(mode=...)`, `MockScenario`, `build_mock_scenario`) running the required `--offline` (`core.grid_nodes`) or `--online` (`1ATP`) 9-step end-to-end stress test. |
+| `tests/conftest.py` | None | Registers `--stresstest-offline`, `--stresstest-online`, `--stresstest-seed`, `--stresstest-out`, `--stresstest-input`, `--stresstest-platform`, skips `@pytest.mark.stresstest` unless `--stresstest-offline` or `--stresstest-online` is passed (errors if both), formats non-quiet pytest terminal spacing/aligned Python path via `pytest_configure`, and provides the shared `import_with_pyrosetta_stub` fixture. |
 | `tests/test_architecture.py` | Pure + markers | Enforces `engine` DAG, 4-package boundaries, lazy imports, `engine.__all__` parity, and `pyproject.toml`/`protocols` sync. |
 | `tests/test_cli.py` | None | Unit tests for `core/cli.py` parsers, output resolution, execution flags, relax scale, standardized flags (`--waters`, `--deprotonation`, `--pymol`, `--relax`, `--hydration`, `process`/`mutate` AST checks), and `--ligand-params` error paths. |
 | `tests/test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, `extract_prepare_kwargs`, universal CLI padding contracts (`run_batch_cli`, `process.main`), and `run_batch_cli` lifecycle. |
@@ -107,7 +107,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `tests/fixtures/__init__.py` | None | Package marker for static test fixtures. |
 | `tests/fixtures/grid_nodes.py` | None | Thin re-export of `core.grid_nodes` (`AtomTuple`, `MOCK_STRESSTEST_NODES`, `NODES`, `build_mock_pdb`). |
 | `tests/test_mockrun.py` | Pure + `openmm`/`pyrosetta` | Offline deterministic mock-grid test suite: pure-Python geometry/clearance check, single-node sanitization checks, `process` verbosity matrix, 6-protocol PyRosetta verbosity matrix, and DNA+chromophore restraint plumbing. |
-| `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py` & `protocols/cyzpatch.py` (RCSB fetch, log contracts, physics bounds, merged streaming banners, dependency skipping, `--mock` scenario randomizer & flag matrix) plus opt-in `@pytest.mark.stresstest` live `1ATP`/`--stresstest-mock` test. |
+| `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py` & `protocols/cyzpatch.py` (required `--offline`/`--online` validation, RCSB fetch, log contracts, physics bounds, merged streaming banners, dependency skipping, offline scenario randomizer & flag matrix) plus opt-in `@pytest.mark.stresstest` test. |
 | `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ). |
 | `tests/test_params.py` | `openmm` marker | Tests `prep.params` dihedral/ICOOR roundtrip math and `parse_rosetta_params`. |
 | `tests/test_cif.py` | `openmm` marker | Tests `prep.solvate._sanitize_openmm_cif_lines` occupancy normalization and `_struct_conn` filtering. |
@@ -126,7 +126,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `2fast2relax-dissociate` | `protocols/dissociate.py` | `run_protocol`, `define_protocol` | `--relax {local,full}`; samples `--distances` vs. `--separation 250.0` Å along `--pull-mode {svd,com}`; `--dump-all` writes `<stem>_cloneXX_dY.YY_dissociated.<ext>` | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_dissociate_export` |
 | `2fast2relax-dock` | `protocols/dock.py` | `run_protocol`, `define_protocol` | `--clones 25` default, `--relax {local,full}`; dumps top-ranked `<stem>_docked.<ext>` (plus ranked clones on `--dump-all`) | `PreparedPose`, `ConstraintConfig`, `RelaxConfig`, `build_dock_export` |
 | `2fast2relax-cyz-correction` | `protocols/cyzpatch.py` | `apply_cyz_patch`, `get_cyz_params_path` | Mutates PyRosetta database `CYZ.params` in place with `CYZ.params.bak` backup (`--check`, `--revert`) | Standalone utility (no `PreparedPose` or `BatchExporter`) |
-| `2fast2relax-stresstest` | `protocols/stresstest.py` | `run_stresstest`, `build_mock_scenario`, `MockScenario`, `fetch_1atp_cif`, `validate_log_contracts`, `validate_physics_bounds` | Temp dir or `--output-directory` with `logs/01_cyz_check.log`..`09_score_quiet.log`, structures, `mock_scenario.json` (in `--mock`), and `03_relax`..`08_dissociate` CSV/JSON exports (`--input`, `--mock`, `--seed`, `--platform`, `--keep-files`, `--quiet`) | Subprocess runner (stdlib + `core.{cli,console,constants,grid_nodes}` only) |
+| `2fast2relax-stresstest` | `protocols/stresstest.py` | `run_stresstest`, `build_mock_scenario`, `MockScenario`, `fetch_1atp_cif`, `validate_log_contracts`, `validate_physics_bounds` | Temp dir or `--output-directory` with `logs/01_cyz_check.log`..`09_score_quiet.log`, structures, `mock_scenario.json` (in `--offline`), and `03_relax`..`08_dissociate` CSV/JSON exports (required `--offline`/`--online`, `--input`, `--seed`, `--platform`, `--keep-files`, `--quiet`) | Subprocess runner (stdlib + `core.{cli,console,constants,grid_nodes}` only) |
 
 All commands can also be invoked via `python -m protocols.<module>` (e.g., `python -m protocols.relax --help`). Never invoke `python protocols/<module>.py` directly from an uninstalled checkout because `sys.path[0]` becomes `protocols/` and breaks `core`/`engine`/`prep` imports.
 
@@ -202,15 +202,15 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 102 passed, 55 deselected, 0 skipped
+#    Expect: 103 passed, 55 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 102 passed, 55 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 156 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 103 passed, 55 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 157 passed, 1 skipped (opt-in --stresstest-offline/--stresstest-online)
 #    - Offline deterministic mock-grid suite: pytest -v tests/test_mockrun.py
-#    - Offline randomized single-pass mock stress test: pytest --stresstest-mock --stresstest-seed 42 -v -s
-#    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
+#    - Offline randomized single-pass stress test: pytest --stresstest-offline --stresstest-seed 42 -v -s
+#    - Online live-RCSB 1ATP stress test: pytest --stresstest-online -v -s
 pytest -v
 
 # 4. Editable install (exposes 2fast2relax-* CLI commands without pulling PyPI deps over conda)

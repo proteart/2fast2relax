@@ -1,4 +1,4 @@
-"""Built-in live-RCSB 1ATP and offline --mock grid end-to-end stress test runner for 2Fast2Relax."""
+"""Built-in --offline (grid_nodes) and --online (1ATP) end-to-end stress test runner for 2Fast2Relax."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from core.cli import format_elapsed, windows_to_wsl_path
 from core.console import (
@@ -76,7 +77,7 @@ class StepResult:
 
 @dataclass(frozen=True)
 class MockScenario:
-    """Randomized, physically valid single-pass scenario for --mock stress tests."""
+    """Randomized, physically valid single-pass scenario for --offline stress tests."""
 
     seed: int
     out_ext: str
@@ -885,22 +886,25 @@ def _step_summary_detail(
 
 def run_stresstest(
     *,
+    mode: Literal["offline", "online"],
     output_dir: str | None = None,
     input_path: str | None = None,
     platform: str = "auto",
+    seed: int | None = None,
     keep_files: bool = False,
     quiet: bool = False,
-    mock: bool = False,
-    seed: int | None = None,
 ) -> tuple[bool, list[StepResult], str | None]:
-    """Run the 9-step 1ATP or offline --mock grid stress test and return (passed, results, kept_dir)."""
-    if mock and input_path is not None:
-        raise RuntimeError("Cannot combine --mock with --input.")
+    """Run the 9-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
+    if mode not in ("offline", "online"):
+        raise ValueError(f"Invalid mode {mode!r}; expected 'offline' or 'online'.")
+    is_offline = mode == "offline"
+    if is_offline and input_path is not None:
+        raise RuntimeError("Cannot combine --offline with --input.")
 
     eff_seed = (
         int(seed)
         if seed is not None
-        else (random.SystemRandom().randrange(1, 2**31 - 1) if mock else DEFAULT_SEED)
+        else (random.SystemRandom().randrange(1, 2**31 - 1) if is_offline else DEFAULT_SEED)
     )
 
     t_all = time.perf_counter()
@@ -919,7 +923,7 @@ def run_stresstest(
     kept_dir: str | None = None
 
     try:
-        if mock:
+        if is_offline:
             out_ext = random.Random(eff_seed).choice((".cif", ".pdb"))
             resolved_input = workdir / "mock_grid.pdb"
             resolved_input.write_text(build_mock_pdb(list(MOCK_STRESSTEST_NODES)), encoding="utf-8")
@@ -938,10 +942,10 @@ def run_stresstest(
 
         if not quiet:
             print_protocol_banner("STRESSTEST", leading_blank=True)
-            if mock:
+            if is_offline:
                 print_kv_block(
                     [
-                        ("Mode", "mock (grid_nodes)"),
+                        ("Mode", "offline (grid_nodes)"),
                         ("Input", input_source),
                         ("Directory", str(workdir)),
                         ("Platform", platform),
@@ -971,7 +975,7 @@ def run_stresstest(
                     ]
                 )
 
-        if mock:
+        if is_offline:
             processed_path = workdir / f"mock_grid_processed{out_ext}"
             relaxed_path = workdir / f"mock_grid_processed_relaxed{out_ext}"
             mutants_dir = workdir / "mock_grid_processed_relaxed_mutants"
@@ -1018,7 +1022,7 @@ def run_stresstest(
         # Step 2: process
         log2 = logs_dir / "02_process.log"
         t0 = time.perf_counter()
-        if mock:
+        if is_offline:
             process_cmd = _module_cmd(
                 "process",
                 str(resolved_input),
@@ -1061,7 +1065,7 @@ def run_stresstest(
         errs2.extend(validate_log_contracts("process", text2))
         if not processed_path.is_file():
             errs2.append(f"Missing processed structure: {processed_path.name}")
-        if mock:
+        if is_offline:
             if processed_path.is_file():
                 proc_text = processed_path.read_text(encoding="utf-8", errors="replace")
                 if not _REMARK3_CHROMOPHORE_RE.search(proc_text):
@@ -1112,7 +1116,7 @@ def run_stresstest(
             ):
                 _skip(idx, nm, "skipped (process failed)")
         else:
-            if mock:
+            if is_offline:
                 scenario = build_mock_scenario(processed_path, eff_seed)
                 (workdir / "mock_scenario.json").write_text(
                     json.dumps(asdict(scenario), indent=2) + "\n", encoding="utf-8"
@@ -1539,33 +1543,41 @@ def run_stresstest(
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Run the live-RCSB 1ATP or offline --mock grid 9-step end-to-end "
-            "stress test for 2Fast2Relax."
+            "Run the 9-step end-to-end stress test in required --offline (grid_nodes) "
+            "or --online (1ATP) mode."
         )
+    )
+    mode_group = parser.add_mutually_exclusive_group(required=True)
+    mode_group.add_argument(
+        "--offline",
+        action="store_true",
+        help="Run offline randomized single-pass plumbing check using core.grid_nodes",
+    )
+    mode_group.add_argument(
+        "--online",
+        action="store_true",
+        help=(
+            "Run live-RCSB 1ATP 9-step physics & contract stress test "
+            "(or pass --input for local 1ATP)"
+        ),
     )
     parser.add_argument(
         "--output-directory",
         default=None,
         help="Directory to store inputs, logs, structures, and CSV/JSON exports (default: temp dir)",
     )
-    source_group = parser.add_mutually_exclusive_group()
-    source_group.add_argument(
+    parser.add_argument(
         "--input",
         default=None,
-        help="Optional local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download (offline fallback)",
-    )
-    source_group.add_argument(
-        "--mock",
-        action="store_true",
-        help="Run a fast, 100% offline randomized single-pass stress test on core.grid_nodes",
+        help="Optional local 1ATP.cif or 1ATP.cif.gz path for --online mode (offline replay)",
     )
     parser.add_argument(
         "--seed",
         type=int,
         default=None,
         help=(
-            "Random seed (for --mock scenario selection or 1ATP steps; "
-            f"default: random for --mock, {DEFAULT_SEED} for 1ATP)"
+            "Random seed (for --offline scenario selection or --online 1ATP steps; "
+            f"default: random for --offline, {DEFAULT_SEED} for --online)"
         ),
     )
     parser.add_argument(
@@ -1588,13 +1600,13 @@ def main() -> None:
 
     try:
         passed, _results, _kept = run_stresstest(
+            mode="offline" if args.offline else "online",
             output_dir=args.output_directory,
             input_path=args.input,
             platform=args.platform,
+            seed=args.seed,
             keep_files=args.keep_files,
             quiet=args.quiet,
-            mock=args.mock,
-            seed=args.seed,
         )
     except RuntimeError as exc:
         print_warn(str(exc), stream=sys.stderr)

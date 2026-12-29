@@ -1,4 +1,4 @@
-"""Pytest CLI hooks for the opt-in live RCSB 1ATP stress test and console formatting."""
+"""Pytest CLI hooks for opt-in offline/online stress tests and console formatting."""
 
 from __future__ import annotations
 
@@ -12,12 +12,24 @@ import pytest
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("stresstest", "Live RCSB 1ATP end-to-end stress test options")
+    group = parser.getgroup("stresstest", "End-to-end 9-step stress test options")
     group.addoption(
-        "--stresstest",
+        "--stresstest-offline",
         action="store_true",
         default=False,
-        help="Run the opt-in live RCSB 1ATP 9-step end-to-end stress test.",
+        help="Run the 9-step stress test offline with randomized core.grid_nodes inputs.",
+    )
+    group.addoption(
+        "--stresstest-online",
+        action="store_true",
+        default=False,
+        help="Run the 9-step live-RCSB 1ATP stress test (or local file via --stresstest-input).",
+    )
+    group.addoption(
+        "--stresstest-seed",
+        type=int,
+        default=None,
+        help="Random seed for --stresstest-offline or --stresstest-online.",
     )
     group.addoption(
         "--stresstest-out",
@@ -30,18 +42,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download.",
     )
     group.addoption(
-        "--stresstest-mock",
-        action="store_true",
-        default=False,
-        help="Run the opt-in offline randomized --mock grid stress test.",
-    )
-    group.addoption(
-        "--stresstest-seed",
-        type=int,
-        default=None,
-        help="Random seed forwarded to run_stresstest (for --stresstest-mock or --stresstest).",
-    )
-    group.addoption(
         "--stresstest-platform",
         default="auto",
         choices=("auto", "CUDA", "OpenCL", "CPU", "Reference"),
@@ -50,9 +50,17 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if config.getoption("--stresstest") or config.getoption("--stresstest-mock"):
+    run_offline = bool(config.getoption("--stresstest-offline"))
+    run_online = bool(config.getoption("--stresstest-online"))
+    if run_offline and run_online:
+        raise pytest.UsageError(
+            "Specify either --stresstest-offline or --stresstest-online, not both."
+        )
+    if run_offline or run_online:
         return
-    skip_marker = pytest.mark.skip(reason="need --stresstest or --stresstest-mock option to run")
+    skip_marker = pytest.mark.skip(
+        reason="need --stresstest-offline or --stresstest-online option to run"
+    )
     for item in items:
         if "stresstest" in item.keywords:
             item.add_marker(skip_marker)

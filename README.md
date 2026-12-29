@@ -431,15 +431,16 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 
 ### 2fast2relax-stresstest (protocols.stresstest)
 
-Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline, or runs a fast 100% offline randomized single-pass grid test via `--mock`) and executes all 9 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, and `score --quiet`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
+Requires explicitly selecting either `--offline` (fast, 100% offline randomized single-pass plumbing check using `core.grid_nodes`) or `--online` (downloads `1ATP.cif.gz` from RCSB, or replays a local file via `--input PATH`). Executes all 9 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, and `score --quiet`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
 
 ```text
-2fast2relax-stresstest [options]
+2fast2relax-stresstest (--offline | --online) [options]
 
+--offline                                               Run offline randomized single-pass plumbing check using core.grid_nodes
+--online                                                Run live-RCSB 1ATP 9-step physics & contract stress test (or pass --input for local 1ATP)
 --output-directory DIR                                  Directory to store inputs, logs, structures, and CSV/JSON exports (default: temp dir)
---input PATH                                            Optional local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download (offline fallback)
---mock                                                  Run a fast, 100% offline randomized single-pass stress test on core.grid_nodes (mutually exclusive with --input)
---seed INT                                              Random seed for --mock scenario selection or 1ATP steps (default: random for --mock, 42 for 1ATP)
+--input PATH                                            Optional local 1ATP.cif or 1ATP.cif.gz path for --online mode (offline replay)
+--seed INT                                              Random seed for --offline scenario selection or --online 1ATP steps (default: random for --offline, 42 for --online)
 --platform {auto,CUDA,OpenCL,CPU,Reference}             OpenMM platform passed to protocols.process (default: auto)
 --keep-files                                            Keep the temporary working directory on exit and print its path under OUTPUT
 --quiet                                                 Suppress terminal output on pass (writes failure summary to stderr on failure)
@@ -472,6 +473,6 @@ Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline, or runs a fas
 ruff check .
 ruff format --check .
 pytest -v
-pytest --stresstest -v -s
-pytest --stresstest-mock --stresstest-seed 42 -v -s
+pytest --stresstest-offline --stresstest-seed 42 -v -s
+pytest --stresstest-online -v -s
 ```

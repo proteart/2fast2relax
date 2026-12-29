@@ -457,7 +457,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     monkeypatch.setattr(st, "_run_streaming_step", _fail_process)
     out1 = tmp_path / "run_fail_process"
     passed, results, _kept = st.run_stresstest(
-        output_dir=str(out1), input_path=str(local_in), quiet=True
+        mode="online", output_dir=str(out1), input_path=str(local_in), quiet=True
     )
     assert not passed
     assert seen_steps == [(1, "protocols.cyzpatch"), (2, "protocols.process")]
@@ -494,7 +494,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
 
     monkeypatch.setattr(st, "_run_streaming_step", _fail_relax)
     passed2, results2, _kept2 = st.run_stresstest(
-        output_dir=str(out2), input_path=str(local_in), quiet=True
+        mode="online", output_dir=str(out2), input_path=str(local_in), quiet=True
     )
     assert not passed2
     assert seen_steps == [
@@ -563,7 +563,14 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["2fast2relax-stresstest", "--input", str(local_in), "--output-directory", str(out3)],
+        [
+            "2fast2relax-stresstest",
+            "--online",
+            "--input",
+            str(local_in),
+            "--output-directory",
+            str(out3),
+        ],
     )
     with pytest.raises(SystemExit) as exc_ok:
         st.main()
@@ -587,6 +594,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         "argv",
         [
             "2fast2relax-stresstest",
+            "--online",
             "--input",
             str(local_in),
             "--output-directory",
@@ -608,6 +616,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         "argv",
         [
             "2fast2relax-stresstest",
+            "--online",
             "--input",
             str(local_in),
             "--output-directory",
@@ -633,6 +642,7 @@ def test_stresstest_opening_banner_flags(
     kept: str | None = None
     try:
         _passed, _res, kept = st.run_stresstest(
+            mode="online",
             input_path=str(local_in),
             platform="CPU",
             keep_files=True,
@@ -649,6 +659,7 @@ def test_stresstest_opening_banner_flags(
         assert not Path(kept).exists()
 
     st.run_stresstest(
+        mode="online",
         output_dir=str(tmp_path / "out_default"),
         input_path=str(local_in),
         platform="auto",
@@ -668,17 +679,17 @@ def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
     out_dir = request.config.getoption("--stresstest-out")
     in_path = request.config.getoption("--stresstest-input")
     platform = request.config.getoption("--stresstest-platform")
-    use_mock = bool(request.config.getoption("--stresstest-mock"))
+    mode = "offline" if request.config.getoption("--stresstest-offline") else "online"
     seed = request.config.getoption("--stresstest-seed")
     print(flush=True)
     passed, results, _kept = st.run_stresstest(
+        mode=mode,
         output_dir=out_dir,
         input_path=in_path,
         platform=platform,
+        seed=seed,
         keep_files=bool(out_dir),
         quiet=False,
-        mock=use_mock,
-        seed=seed,
     )
     failed = [
         f"[{r.index}] {r.name}: {r.status} - {r.detail}" for r in results if r.status != "PASS"
@@ -1018,8 +1029,8 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
     local_in = tmp_path / "1ATP.cif"
     local_in.write_text("data_1ATP\n", encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="Cannot combine --mock with --input"):
-        st.run_stresstest(mock=True, input_path=str(local_in), quiet=True)
+    with pytest.raises(RuntimeError, match="Cannot combine --offline with --input"):
+        st.run_stresstest(mode="offline", input_path=str(local_in), quiet=True)
 
     # Process failure skips build_mock_scenario and marks steps 3..9 SKIP
     def _boom_scenario(*_a, **_kw):
@@ -1029,7 +1040,7 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
     monkeypatch.setattr(
         st,
         "fetch_1atp_cif",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no network fetch in --mock")),
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no network fetch in --offline")),
     )
 
     def _fail_step2(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=9):
@@ -1041,8 +1052,8 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
 
     monkeypatch.setattr(st, "_run_streaming_step", _fail_step2)
     passed, results, _kept = st.run_stresstest(
+        mode="offline",
         output_dir=str(tmp_path / "mock_fail"),
-        mock=True,
         seed=42,
         quiet=True,
     )
@@ -1220,8 +1231,8 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
     monkeypatch.setattr(st, "_run_quiet_capture_step", lambda _cmd, _log: (0, "", ""))
 
     passed, results, kept = st.run_stresstest(
+        mode="offline",
         output_dir=str(out_dir),
-        mock=True,
         seed=seed,
         quiet=False,
     )
@@ -1232,7 +1243,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
     assert (out_dir / "mock_scenario.json").is_file()
 
     out_text = capsys.readouterr().out
-    assert "> Mode      : mock (grid_nodes)\n" in out_text
+    assert "> Mode      : offline (grid_nodes)\n" in out_text
     assert f"> Seed      : {seed}\n" in out_text
     assert "=== MOCK SCENARIO ===" in out_text
     assert "\n\n\n" not in out_text
@@ -1253,3 +1264,40 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
     assert "--distances" not in seen_cmds["protocols.sample"]
     assert "--torsion-iterations" not in seen_cmds["protocols.score"]
     assert "--seed" not in seen_cmds["protocols.score"]
+
+
+def test_stresstest_mode_cli_and_api_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Neither --offline nor --online -> argparse exit 2
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-stresstest"])
+    with pytest.raises(SystemExit) as exc_none:
+        st.main()
+    assert exc_none.value.code == 2
+    capsys.readouterr()
+
+    # Both --offline and --online -> argparse exit 2
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-stresstest", "--offline", "--online"])
+    with pytest.raises(SystemExit) as exc_both:
+        st.main()
+    assert exc_both.value.code == 2
+    capsys.readouterr()
+
+    # --offline with --input -> exit 1 with clear message on stderr
+    local_in = tmp_path / "1ATP.cif"
+    local_in.write_text("data_1ATP\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "argv", ["2fast2relax-stresstest", "--offline", "--input", str(local_in)]
+    )
+    with pytest.raises(SystemExit) as exc_conflict:
+        st.main()
+    assert exc_conflict.value.code == 1
+    err_text = capsys.readouterr().err
+    assert "--offline" in err_text
+    assert "--input" in err_text
+
+    # Invalid mode in Python API -> ValueError
+    with pytest.raises(ValueError, match="Invalid mode"):
+        st.run_stresstest(mode="bogus", quiet=True)  # type: ignore[arg-type]
