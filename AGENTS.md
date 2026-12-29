@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 130 pytest tests (79 pure-Python CI + 51 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
+└── tests/                     # 133 pytest tests (81 pure-Python CI + 52 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -82,9 +82,9 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `engine/reporting.py` | None | L3: `format_table` (via `core.console`), shared banner formatters (`format_scorefunction_label`, `format_relax_schedule_lines`, `format_mobility_summary`, `format_restraint_overrides`, `format_jitter_line`), stacked `format_*_summary*` helpers (`kept X waters`), `print_rmsd_report` (via `print_kv_block`), and structured console tables for score/ddG, mutagenesis, interface, dissociation, and docking reports. |
 | `engine/export.py` | NumPy | L3: `BatchExporter`, `emit_export`, newline-stacked `format_export_summary`, `_sanitize_for_json`, CSV/JSON writers, and `build_{score,mutate,sample_interface,dissociate,dock,relax}_export`. |
 | `engine/scoring.py` | PyRosetta, NumPy | L4: Torsion/Cartesian `ScoreFunction` factories, dry scoring, aligned Cα/heavy RMSD, disulfide-safe `InterfaceAnalyzerMover` metrics, per-residue energy & pose ΔΔG. |
-| `engine/prepare.py` | PyRosetta | L5: `PreparedPose`, silent `init_pyrosetta`/`init_batch_pyrosetta` (muting `core.init`, `basic.random.init_random_generator`, `core.conformation.Conformation`, `core.io.mmcif.cif_reader`, `core.pose.util`), colliding `.params` resolution, `load_pose`, `waters='structural'|'all'|'none'` pruning, star/interface `FoldTree`, metal deprotonation. |
+| `engine/prepare.py` | PyRosetta | L5: `PreparedPose`, silent `init_pyrosetta`/`init_batch_pyrosetta` (muting `core.init`, `basic.random.init_random_generator`, `core.conformation.Conformation`, `core.io.mmcif.cif_reader`, `core.pose.util`), colliding `.params` resolution, `load_pose`, `waters='structural'|'all'|'none'` pruning, star/interface `FoldTree` (`print_interface_fold_tree`), metal deprotonation. |
 | `engine/relaxation.py` | PyRosetta | L5: `MoveMap`/`PackerTask` builders, Small/Shear moves, centralized 4+1 `run_constrained_relax` (`use_pymol=False` default), and `run_{local,full,interface}_relax`. |
-| `engine/mutagenesis.py` | PyRosetta | L6: Site/mutation token resolution against `Pose`, `apply_point_mutations`, sidechain χ/contact summaries, matched-WT baseline relaxation. |
+| `engine/mutagenesis.py` | PyRosetta | L6: Site/mutation token resolution against `Pose`, terminus/cutpoint-variant-preserving `apply_point_mutations`, sidechain χ/contact summaries, matched-WT baseline relaxation. |
 | `protocols/__init__.py` | None | Empty package marker (no eager imports) enabling `python -m protocols.<module>` and console entrypoints. |
 | `protocols/process.py` | OpenMM stack | CLI wrapper (`2fast2relax-process`) around `prep.solvate.solvate_fixed_pose` (also re-exports 12 `prep`/`core` helpers in `__all__`). |
 | `protocols/relax.py` | PyRosetta | CLI & API (`2fast2relax-relax`) for centralized 4+1 whole-pose or local-shell relaxation. |
@@ -185,7 +185,8 @@ All commands can also be invoked via `python -m protocols.<module>` (e.g., `pyth
 - **Batch `.params` Collisions**: Rosetta crashes if `-extra_res_fa` loads a `.params` whose `NAME` duplicates a built-in `fa_standard` type (e.g., `CRO`) or another batch ligand. `init_pyrosetta` rewrites colliding `NAME` headers to temporary `<NAME>_EXT` files via `_resolve_colliding_params` (preserving 3-letter `IO_STRING`), and defers batch `.params` sharing the same 3-letter `IO_STRING` to per-pose `PoseResidueTypeSet` registration in `load_pose`.
 - **Digit-Chain Labels & `2fast2relax-score --ddg` CSV Schema**: Bare digits like `"123"` parse as chainless residue numbers (`_parse_site_fields("123") == ("num", ("123", None))`) and raise `ValueError` on multi-chain poses; digit chain IDs require `"1:23"` or `"1G23"`. In `engine.export.build_score_export`, `mode == "ddg"` outputs a **single summary row** unless `show_per_residue=True` (`--per-residue`), which emits `MUT`-first, descending-`|ddg|` per-residue rows.
 - **Disulfide-Safe Subpose & Pose Appending**: Rosetta's `pdbslice` (`engine/operations.py:extract_subpose_by_residues`) and `append_pose_to_pose` (`engine/scoring.py:compute_dock_metrics`) do not transfer `CYD` (`DISULFIDE` variant) partner connections. `_get_disulfide_pairs` and `_restore_disulfides` re-link all surviving disulfide pairs via `fix_disulfides` (0.0 Å drift) and strip orphaned `DISULFIDE` variants when slicing a single partner, while multi-water subposes append via `append_residue_by_jump`.
-- **Silent PyRosetta Init, Gated Warnings & Universal CLI Padding**: `init_pyrosetta` passes `silent=True` and mutes `core.init`, `basic.random.init_random_generator`, `core.conformation.Conformation`, `core.io.mmcif.cif_reader`, and `core.pose.util`, and warnings in `pdb_labels_to_indices` and `compute_interface_metrics` use `core.console.print_warn` gated on `verbose` so `--quiet` emits 0 stdout bytes (including on disulfide-rich mmCIF complexes). Every non-quiet CLI entrypoint emits 1 leading blank line (`print_protocol_banner` defaults to `leading_blank=True`) and 1 trailing blank line (`run_batch_cli`, `process.main`, `cyzpatch`, `stresstest`), uses flush-aligned multi-line `kv_block` continuations, and uses `kept X waters (...)` wording.
+- **Silent PyRosetta Init, Gated Warnings & Universal CLI Padding**: `init_pyrosetta` passes `silent=True` and mutes `core.init`, `basic.random.init_random_generator`, `core.conformation.Conformation`, `core.io.mmcif.cif_reader`, and `core.pose.util`, and warnings in `pdb_labels_to_indices` and `compute_interface_metrics` use `core.console.print_warn` gated on `verbose` so `--quiet` emits 0 stdout bytes (including on disulfide-rich mmCIF complexes). Every non-quiet CLI entrypoint emits 1 leading blank line (`print_protocol_banner` defaults to `leading_blank=True`) and 1 trailing blank line (`run_batch_cli`, `process.main`, `cyzpatch`, `stresstest`), opens immediately with its opening `kv_block` (`> Input ...`) in both default and `--verbose` modes before any `=== INTERFACE FOLD TREE ===` or `=== SCORE DECOMPOSITION ===` section across all 7 CLI protocols, uses flush-aligned multi-line `kv_block` continuations, and uses `kept X waters (...)` wording.
+- **Terminus/Cutpoint Variant Preservation in Mutagenesis**: `engine/mutagenesis.py:apply_point_mutations` refreshes `res` after `break_disulfide()` and preserves `LOWER_TERMINUS_VARIANT`, `UPPER_TERMINUS_VARIANT`, `CUTPOINT_LOWER`, and `CUTPOINT_UPPER` via `ResidueTypeFinder` + `ResidueFactory.create_residue` + `pose.replace_residue(..., True)` so mutating terminal residues retains `OXT`/terminus chemistry without Rosetta C++ warnings.
 - **Mutate Streaming vs. Summary Tables**: `protocols/mutate.py`'s execution-order `=== POSE MUTAGENESIS ===` `StreamTable` starts with `Variant` and omits `Rank` and `Sidechain` (preserving conditional `--interface` columns), while `=== POSE MUTAGENESIS SUMMARY ===` (`engine/reporting.py:print_mutation_ensemble_report`) retains sorted `Rank` and dynamically sized `Sidechain`.
 
 ---
@@ -200,12 +201,12 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 79 passed, 51 deselected, 0 skipped
+#    Expect: 81 passed, 52 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 79 passed, 51 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 129 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 81 passed, 52 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 132 passed, 1 skipped (opt-in --stresstest)
 #    - Offline deterministic mock-grid suite: pytest -v tests/test_mockrun.py
 #    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v

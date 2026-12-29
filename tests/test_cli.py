@@ -310,6 +310,119 @@ class TestStandardizedCliFlags:
             mod_strs = _string_constants(f"protocols/{mod}.py")
             assert "--full-relax" not in mod_strs, f"Legacy --full-relax still in {mod}.py"
 
+    def test_cross_protocol_cli_flag_symmetry(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        import_with_pyrosetta_stub,
+    ) -> None:
+        import argparse
+
+        class _StopParse(Exception):
+            def __init__(self, parser: argparse.ArgumentParser) -> None:
+                self.parser = parser
+
+        def _capture_parse(self, *_a, **_kw):
+            raise _StopParse(self)
+
+        monkeypatch.setattr(argparse.ArgumentParser, "parse_args", _capture_parse)
+
+        pyro_protos = ("relax", "score", "mutate", "sample", "dissociate", "dock")
+        parsers: dict[str, argparse.ArgumentParser] = {}
+        actions_by_proto: dict[str, dict[str, argparse.Action]] = {}
+
+        for name in pyro_protos:
+            mod = import_with_pyrosetta_stub(f"protocols.{name}")
+            with pytest.raises(_StopParse) as exc_info:
+                mod.main()
+            parser = exc_info.value.parser
+            parsers[name] = parser
+            actions_by_proto[name] = {
+                opt: act for act in parser._actions for opt in act.option_strings
+            }
+
+        common_all_6 = {
+            "--input-directory": (None, None),
+            "--output-csv": (None, None),
+            "--output-json": (None, None),
+            "--threads": (None, 1),
+            "--seed": (None, None),
+            "--extra-flags": (None, ""),
+            "--waters": (("structural", "all", "none"), "structural"),
+            "--score-waters": (None, False),
+            "--deprotonation": (("on", "off"), "on"),
+            "--scorefunction": (None, "ref2015_cart"),
+            "--quiet": (None, False),
+            "--verbose": (None, False),
+        }
+        for name in pyro_protos:
+            acts = actions_by_proto[name]
+            for flag, (exp_choices, exp_default) in common_all_6.items():
+                assert flag in acts, f"{name} missing shared flag {flag}"
+                if exp_choices is not None:
+                    assert tuple(acts[flag].choices) == exp_choices, f"{name} {flag} choices drift"
+                assert acts[flag].default == exp_default, f"{name} {flag} default drift"
+            assert any(
+                {"--quiet", "--verbose"}
+                <= {opt for a in grp._group_actions for opt in a.option_strings}
+                for grp in parsers[name]._mutually_exclusive_groups
+            ), f"{name} missing mutually exclusive --quiet/--verbose group"
+
+        relax_protos = ("relax", "mutate", "sample", "dissociate", "dock")
+        common_relax_5 = {
+            "--output-directory": (None, None),
+            "--output-format": (("auto", "pdb", "cif"), "auto"),
+            "--pymol": (None, False),
+            "--pocket-cutoff": (None, 4.0),
+            "--pocket-scale": (None, 1.0),
+            "--ligand-scale": (None, 1.0),
+            "--coordinate-scale": (None, 1.0),
+            "--interface-scale": (None, 1.0),
+            "--metal-constraint": (("on", "off"), "on"),
+            "--basepair-constraint": (("on", "off"), "on"),
+            "--torsion-iterations": (None, 75),
+            "--cartesian-iterations": (None, 50),
+            "--tolerance": (None, 1e-4),
+            "--reference": (("initial", "current"), None),
+            "--mobile-residues": (None, None),
+            "--fixed-residues": (None, None),
+            "--dof": (("all", "sidechain", "backbone"), "all"),
+            "--mode": (("full", "pack", "minimize", "torsion", "cartesian"), "full"),
+        }
+        for name in relax_protos:
+            acts = actions_by_proto[name]
+            assert "--relax-scale" in acts, f"{name} missing --relax-scale"
+            assert "--shell-cutoff" in acts, f"{name} missing --shell-cutoff"
+            for flag, (exp_choices, exp_default) in common_relax_5.items():
+                assert flag in acts, f"{name} missing shared relax flag {flag}"
+                if exp_choices is not None:
+                    assert tuple(acts[flag].choices) == exp_choices, f"{name} {flag} choices drift"
+                assert acts[flag].default == exp_default, f"{name} {flag} default drift"
+
+        for name in ("score", "mutate", "sample", "dissociate", "dock"):
+            assert {"--group-a", "--group-b"} <= set(actions_by_proto[name])
+        for name in ("sample", "dissociate", "dock"):
+            acts = actions_by_proto[name]
+            for flag in (
+                "--clones",
+                "--interface-cutoff",
+                "--translation-jitter",
+                "--rotation-jitter",
+                "--jitter-scale",
+                "--smallshear",
+                "--dump-all",
+                "--relax",
+            ):
+                assert flag in acts, f"{name} missing shared interface-sampling flag {flag}"
+            assert tuple(acts["--relax"].choices) == ("local", "full")
+            assert acts["--relax"].default == "local"
+        for name in ("sample", "dissociate"):
+            acts = actions_by_proto[name]
+            assert acts["--separation"].default == 250.0
+            assert tuple(acts["--pull-mode"].choices) == ("svd", "com")
+            assert acts["--pull-mode"].default == "svd"
+        for name in ("relax", "mutate", "dock"):
+            assert "--output" in actions_by_proto[name]
+
 
 class TestParseLigandParams:
     def test_valid_explicit_prefix(self, tmp_path: Path) -> None:

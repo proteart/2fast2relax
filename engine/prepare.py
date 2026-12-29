@@ -25,7 +25,7 @@ from pyrosetta.rosetta.core.scoring import ScoreFunction
 from pyrosetta.rosetta.utility import vector1_core_chemical_VariantType
 
 from core.cli import is_cif_path, windows_to_wsl_path
-from core.console import pluralize, print_warn
+from core.console import pluralize, print_section, print_warn
 from core.constants import (
     METAL_COORDINATION_CUTOFF,
     METAL_COORDINATION_PREFILTER_PAD,
@@ -584,6 +584,38 @@ def build_fold_tree(pose: Pose, virtual_root: int) -> FoldTree:
     return ft
 
 
+def print_interface_fold_tree(pose: Pose, virtual_root: int) -> None:
+    """Print non-water FoldTree jumps under an INTERFACE FOLD TREE section."""
+    ft = pose.fold_tree()
+    pdb_info = pose.pdb_info()
+
+    def _chain_of(res_idx: int) -> str:
+        return pdb_info.chain(res_idx) if pdb_info is not None else str(pose.chain(res_idx))
+
+    water_jumps = 0
+    jump_rows: list[tuple[str, str, str]] = []
+    for j in range(1, ft.num_jump() + 1):
+        edge = ft.jump_edge(j)
+        start = edge.start()
+        stop = edge.stop()
+        if stop < virtual_root and is_water(pose.residue(stop)):
+            water_jumps += 1
+            continue
+        start_chain = _chain_of(start) if start < virtual_root else "virtual"
+        stop_chain = _chain_of(stop) if stop < virtual_root else "virtual"
+        jump_rows.append((f"Jump {j}", f"{start_chain} ({start})", f"{stop_chain} ({stop})"))
+    if not jump_rows and not water_jumps:
+        return
+    print_section("INTERFACE FOLD TREE")
+    if jump_rows:
+        j_w = max(len(jlbl) for jlbl, _, _ in jump_rows)
+        l_w = max(len(left) for _, left, _ in jump_rows)
+        for jlbl, left, right in jump_rows:
+            print(f"{jlbl:<{j_w}} : {left:<{l_w}} -> {right}", flush=True)
+    if water_jumps:
+        print(f"(+ {pluralize(water_jumps, 'structural water jump')} omitted)", flush=True)
+
+
 def build_interface_fold_tree(
     pose: Pose,
     virtual_root: int,
@@ -770,26 +802,7 @@ def build_interface_fold_tree(
             jump_b_id = j
 
     if verbose and detailed:
-        water_jumps = 0
-        jump_rows: list[tuple[str, str, str]] = []
-        for j in range(1, ft.num_jump() + 1):
-            edge = ft.jump_edge(j)
-            start = edge.start()
-            stop = edge.stop()
-            if stop < virtual_root and is_water(pose.residue(stop)):
-                water_jumps += 1
-                continue
-            start_chain = _chain_of(start) if start < virtual_root else "virtual"
-            stop_chain = _chain_of(stop) if stop < virtual_root else "virtual"
-            jump_rows.append((f"Jump {j}", f"{start_chain} ({start})", f"{stop_chain} ({stop})"))
-        if jump_rows:
-            j_w = max(len(jlbl) for jlbl, _, _ in jump_rows)
-            l_w = max(len(left) for _, left, _ in jump_rows)
-            for jlbl, left, right in jump_rows:
-                print(f"{jlbl:<{j_w}} : {left:<{l_w}} -> {right}")
-        if water_jumps:
-            print(f"(+ {water_jumps} structural water jumps omitted)")
-        print()
+        print_interface_fold_tree(pose, virtual_root)
 
     return ft, jump_a_id, jump_b_id
 

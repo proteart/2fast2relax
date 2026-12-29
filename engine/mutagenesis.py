@@ -3,9 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from pyrosetta import rosetta
+from pyrosetta.rosetta.core.chemical import ResidueTypeFinder, VariantType
+from pyrosetta.rosetta.core.conformation import ResidueFactory
 from pyrosetta.rosetta.core.pose import Pose
 from pyrosetta.rosetta.core.scoring import ScoreFunction
 from pyrosetta.rosetta.protocols.simple_moves import MutateResidue
+from pyrosetta.rosetta.utility import vector1_core_chemical_VariantType
 
 from core.constants import CANONICAL_AA_1TO3
 from engine.constraints import is_chromophore, is_ligand, is_metal, is_water
@@ -230,10 +233,34 @@ def apply_point_mutations(
                     rosetta.core.conformation.break_disulfide(
                         pose.conformation(), int(res_idx), partner_idx
                     )
-            mutater = MutateResidue()
-            mutater.set_target(int(res_idx))
-            mutater.set_res_name(CANONICAL_AA_1TO3[target_aa1])
-            mutater.apply(pose)
+                res = pose.residue(res_idx)
+
+            preserved_variants = vector1_core_chemical_VariantType()
+            for v_type in (
+                VariantType.LOWER_TERMINUS_VARIANT,
+                VariantType.UPPER_TERMINUS_VARIANT,
+                VariantType.CUTPOINT_LOWER,
+                VariantType.CUTPOINT_UPPER,
+            ):
+                if res.type().has_variant_type(v_type):
+                    preserved_variants.append(v_type)
+
+            target_type = None
+            if len(preserved_variants) > 0:
+                rts = pose.residue_type_set_for_pose()
+                finder = ResidueTypeFinder(rts)
+                finder.residue_base_name(target_name3)
+                finder.variants(preserved_variants)
+                target_type = finder.get_representative_type()
+
+            if target_type is not None:
+                new_res = ResidueFactory.create_residue(target_type, res, pose.conformation())
+                pose.replace_residue(int(res_idx), new_res, True)
+            else:
+                mutater = MutateResidue()
+                mutater.set_target(int(res_idx))
+                mutater.set_res_name(target_name3)
+                mutater.apply(pose)
             mut_indices.append(int(res_idx))
 
     pose.update_residue_neighbors()

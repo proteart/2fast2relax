@@ -68,6 +68,151 @@ def _assert_banner_and_padding(protocol: str, stdout: str) -> None:
         assert marker not in stdout, f"Forbidden tracer found in stdout: {marker!r}"
 
 
+_BAD_SINGULAR_RE = re.compile(
+    r"(?<![\d.])1 (?:residues|clones|variants|rows|contacts|waters|cycles|points)\b"
+)
+_EXPECTED_JSON_KEYS: dict[str, set[str]] = {
+    "relax": {"input_pdb", "output_pdb", "scorefxn", "num_cycles", "summary", "cycles"},
+    "score": {"input_pdb", "mode", "scorefxn_name", "total_score", "interface_metrics"},
+    "mutate": {"input_pdb", "best_variant", "sites", "global_summary", "dumped_paths"},
+    "sample": {"input_pdb", "interfaces"},
+    "dock": {"input_pdb", "output_pdb", "best_clone", "best_metrics", "ranked_poses"},
+    "dissociate": {
+        "input_pdb",
+        "group_a",
+        "group_b",
+        "ref_distance",
+        "num_clones",
+        "per_distance",
+        "clone_curves",
+        "summary",
+    },
+}
+
+
+def _extract_opening_kv_block(protocol: str, stdout: str) -> str:
+    """Return text immediately between the protocol banner and the first section header."""
+    banner = f"=== 2FAST2RELAX : {protocol.upper()} ===\n\n"
+    after_banner = stdout.split(banner, 1)[1]
+    return after_banner.split("\n\n=== ", 1)[0]
+
+
+def _assert_output_section_symmetry(
+    protocol: str,
+    stdout: str,
+    csv_path: Path,
+    json_path: Path,
+) -> None:
+    """Assert identical OUTPUT section structure & flush Export continuation across protocols."""
+    assert "=== OUTPUT ===\n\n" in stdout
+    output_lines = stdout.rsplit("=== OUTPUT ===\n\n", 1)[1].rstrip("\n").splitlines()
+    assert output_lines, f"Empty OUTPUT section for {protocol}"
+
+    has_output_row = any(re.match(r"^> Output\s+:\s+", ln) for ln in output_lines)
+    if protocol in {"relax", "mutate", "dock"}:
+        assert has_output_row, f"{protocol} missing '> Output :' row"
+    else:
+        assert not has_output_row, f"{protocol} unexpectedly emitted '> Output :' row"
+
+    export_idx = next(
+        (i for i, ln in enumerate(output_lines) if re.match(r"^> Export\s+:\s+", ln)),
+        None,
+    )
+    assert export_idx is not None, f"{protocol} missing '> Export :' row"
+    export_line = output_lines[export_idx]
+    assert re.search(rf"{re.escape(str(csv_path))} \(\d+ rows?\)$", export_line), (
+        f"{protocol} Export CSV line mismatch: {export_line!r}"
+    )
+    col = export_line.index(str(csv_path))
+    assert export_idx + 1 < len(output_lines), f"{protocol} missing JSON continuation line"
+    assert output_lines[export_idx + 1] == f"{' ' * col}{json_path}", (
+        f"{protocol} JSON line not flush-aligned under CSV path: {output_lines[export_idx + 1]!r}"
+    )
+
+    assert re.match(r"^> Elapsed\s+:\s+\d", output_lines[-1]), (
+        f"{protocol} OUTPUT must end with '> Elapsed :', got {output_lines[-1]!r}"
+    )
+
+
+def _assert_pyrosetta_protocol_symmetry(
+    protocol: str,
+    mode: str,
+    stdout: str,
+    processed_cif: Path,
+    csv_path: Path,
+    json_path: Path,
+) -> None:
+    """Assert cross-protocol opening order, metadata, verbosity separation, and OUTPUT symmetry."""
+    _assert_banner_and_padding(protocol, stdout)
+    assert "Clone #" not in stdout, f"Unexpected 'Clone #' in {protocol} ({mode})"
+    bad_singular = _BAD_SINGULAR_RE.search(stdout)
+    assert bad_singular is None, (
+        f"Improper singular pluralization in {protocol} ({mode}): {bad_singular.group(0)!r}"
+    )
+
+    # 1. Opening KV block MUST immediately follow protocol banner in BOTH default and verbose
+    opening = _extract_opening_kv_block(protocol, stdout)
+    assert opening.startswith("> Input"), (
+        f"{protocol} ({mode}) must open with '> Input' immediately after banner, "
+        f"got {opening[:60]!r}"
+    )
+    assert re.search(rf"^> Input\s+:\s+{re.escape(processed_cif.name)}$", opening, re.MULTILINE)
+    assert re.search(r"^> Pose\s+:\s+20 residues$", opening, re.MULTILINE)
+    for chain_tag in (
+        "A (5 protein)",
+        "B (5 protein)",
+        "C (3 protein)",
+        "D (3 protein)",
+        "E (LIG)",
+        "F (ZN)",
+        "G (2 HOH)",
+    ):
+        assert chain_tag in opening, f"{protocol} ({mode}) missing chain tag {chain_tag!r}"
+    assert re.search(r"^> Preparation\s+:\s+kept 2 waters \(0 pruned\)$", opening, re.MULTILINE)
+    assert "metal swaps CYS 2 -> CYZ" in opening
+    assert f"parameters {processed_cif.stem}_LIG.params" in opening
+    assert re.search(r"^> Scorefunction\s+:\s+ref2015_cart$", opening, re.MULTILINE)
+
+    # 2. Shared schedule metadata (all 5 relaxation protocols)
+    if protocol != "score":
+        assert re.search(r"^> Schedule\s+:", opening, re.MULTILINE)
+        assert "5 cycles (scale = 1)" in opening
+        assert "minimizer = 1/1 iters" in opening
+        assert "seed = 42" in opening
+
+    # 3. Shared interface metadata (all 4 interface-evaluated protocols)
+    if protocol in {"score", "sample", "dock", "dissociate"}:
+        assert re.search(r"^> Interface\s+:\s+A vs B\b", opening, re.MULTILINE)
+
+    # 4. Shared OUTPUT section symmetry
+    _assert_output_section_symmetry(protocol, stdout, csv_path, json_path)
+
+    # 5. Strict default vs verbose separation
+    if mode == "default" and protocol != "score":
+        for verbose_only in (
+            "=== INTERFACE FOLD TREE ===",
+            "=== SCORE DECOMPOSITION ===",
+            "=== CONSTRAINED RELAXATION : CYCLE",
+            "Coordinates - ",
+            "Metal coordination - ",
+            "Jump 1 :",
+        ):
+            assert verbose_only not in stdout, (
+                f"{protocol} (default) leaked verbose-only text: {verbose_only!r}"
+            )
+    elif mode == "verbose":
+        assert "=== SCORE DECOMPOSITION ===" in stdout
+        if protocol in {"sample", "dock", "dissociate"}:
+            assert "=== INTERFACE FOLD TREE ===" in stdout
+            assert "Jump 1 :" in stdout
+            assert stdout.index("=== INTERFACE FOLD TREE ===") < stdout.index(
+                "=== SCORE DECOMPOSITION ==="
+            )
+        if protocol in {"relax", "mutate", "sample", "dock"}:
+            assert "Coordinates - " in stdout
+            assert "Metal coordination - " in stdout
+
+
 def _min_group_distance(atoms_a: list[AtomTuple], atoms_b: list[AtomTuple]) -> float:
     best = math.inf
     for _, _, _, _, _, ax, ay, az, _ in atoms_a:
@@ -233,8 +378,23 @@ def test_process_verbosity_matrix(mode: str, tmp_path: Path) -> None:
     _assert_banner_and_padding("process", res.stdout)
     assert validate_log_contracts("process", res.stdout) == []
     assert _WATERS_KEPT_RE.search(res.stdout), "Missing 'kept <N> water(s) (' wording"
+    opening = _extract_opening_kv_block("process", res.stdout)
+    assert opening.startswith("> Input")
+    assert re.search(rf"^> Input\s+:\s+{re.escape(in_pdb.name)}$", opening, re.MULTILINE)
+    assert re.search(r"^> Platform\s+:\s+CPU$", opening, re.MULTILINE)
+    assert re.search(r"^> Options\s+:", opening, re.MULTILINE)
+    assert "=== SANITIZE & PARAMETERIZE ===" in res.stdout
+    assert "GAFF2 = LIG" in res.stdout
+    assert "=== SOLVATION & STANDARDIZATION ===" in res.stdout
+    assert re.search(r"Chain\s+Class\s+Residues\s+Original\s+Standardized", res.stdout)
+    assert re.search(r"^> Structure\s+:", res.stdout, re.MULTILINE)
+    assert re.search(r"^> Parameters\s+:", res.stdout, re.MULTILINE)
+    assert re.search(r"^> Elapsed\s+:\s+\d", res.stdout, re.MULTILINE)
 
-    if mode == "verbose":
+    if mode == "default":
+        assert "> Buffers" not in res.stdout
+        assert "> Details" not in res.stdout
+    elif mode == "verbose":
         assert "> Buffers" in res.stdout
         assert "> Details" in res.stdout
 
@@ -356,12 +516,16 @@ def test_pyrosetta_protocols_verbosity_matrix(
     assert export_errors == [], f"CSV/JSON validation errors: {export_errors}"
     assert isinstance(payload, dict)
 
+    missing_keys = _EXPECTED_JSON_KEYS[protocol] - set(payload)
+    assert not missing_keys, f"{protocol} ({mode}) JSON missing keys: {sorted(missing_keys)}"
+
     if mode == "quiet":
         assert res.stdout == ""
         return
 
-    _assert_banner_and_padding(protocol, res.stdout)
-    assert _WATERS_KEPT_RE.search(res.stdout), "Missing 'kept <N> water(s) (' wording"
+    _assert_pyrosetta_protocol_symmetry(
+        protocol, mode, res.stdout, processed_grid_cif, csv_path, json_path
+    )
 
     if mode == "default":
         assert validate_log_contracts(protocol, res.stdout) == []
@@ -369,14 +533,13 @@ def test_pyrosetta_protocols_verbosity_matrix(
             assert "Ligand (Å)" in res.stdout
             assert "Metal Δd (Å)" in res.stdout
     elif mode == "verbose":
-        assert "=== SCORE DECOMPOSITION ===" in res.stdout
         if protocol == "mutate":
             assert "=== LOCAL RELAXATION :" in res.stdout
+            assert "=== WILDTYPE CONTROL :" in res.stdout
+            assert "=== MUTANT :" in res.stdout
             assert re.search(r"Rank\s+Variant", res.stdout)
         else:
             assert validate_log_contracts(protocol, res.stdout) == []
-        if protocol == "dock":
-            assert "Clone #" not in res.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -432,3 +595,43 @@ def test_dna_basepair_and_chromophore_restraint_plumbing(tmp_path: Path) -> None
     assert "Chromophore links -" in relax_res.stdout
     assert relaxed_cif.is_file()
     assert "REMARK   3 FIXED_CHROMOPHORE" in relaxed_cif.read_text(encoding="utf-8")
+
+    score_res = _run_protocol("score", [str(proc_cif)])
+    assert score_res.returncode == 0, (
+        f"score failed:\nSTDOUT:\n{score_res.stdout}\nSTDERR:\n{score_res.stderr}"
+    )
+    _assert_banner_and_padding("score", score_res.stdout)
+    assert "chromophore CRO A:2" in score_res.stdout
+    assert "parameters dna_cro_processed_CRO.params" in score_res.stdout
+
+    mut_cif = tmp_path / "dna_cro_A_L1A.cif"
+    mut_res = _run_protocol(
+        "mutate",
+        [
+            str(proc_cif),
+            "--mutate",
+            "A:1A",
+            "--relax",
+            "local",
+            "--relax-scale",
+            "1",
+            "--torsion-iterations",
+            "1",
+            "--cartesian-iterations",
+            "1",
+            "--seed",
+            "42",
+            "--output",
+            str(mut_cif),
+            "--verbose",
+        ],
+    )
+    assert mut_res.returncode == 0, (
+        f"mutate failed:\nSTDOUT:\n{mut_res.stdout}\nSTDERR:\n{mut_res.stderr}"
+    )
+    _assert_banner_and_padding("mutate", mut_res.stdout)
+    assert "chromophore CRO A:2" in mut_res.stdout
+    assert "Base-pairing -" in mut_res.stdout
+    assert "Chromophore links -" in mut_res.stdout
+    assert mut_cif.is_file()
+    assert "REMARK   3 FIXED_CHROMOPHORE" in mut_cif.read_text(encoding="utf-8")

@@ -119,6 +119,7 @@ from engine.prepare import (
     PreparedPose,
     build_interface_fold_tree,
     prepare_pose,
+    print_interface_fold_tree,
 )
 from engine.reporting import (
     format_jitter_line,
@@ -633,23 +634,13 @@ def define_protocol(
         prepared.virtual_root,
         group_a,
         group_b,
-        verbose=verbose,
-        detailed=detailed,
+        verbose=False,
+        detailed=False,
     )
     prepared.initial = pose.clone()
 
     eff_scorefxn_name, base_scorefxn_torsion, base_scorefxn_cartesian = resolve_base_scorefunctions(
         prepared, scorefxn_name
-    )
-
-    score_and_report_dry(
-        pose,
-        prepared.initial,
-        terms=None,
-        leading_blank=False,
-        scorefxn_name=eff_scorefxn_name,
-        include_waters=prepared.score_waters,
-        verbose=show_detail,
     )
 
     scorefxn_clean = ScoreFunctionFactory.create_score_function(eff_scorefxn_name)
@@ -815,6 +806,18 @@ def define_protocol(
         setup_rows.append(("Mobility", mobility_val))
         setup_rows.append(("Restraints", restraints_val))
         print_kv_block(setup_rows)
+
+    if show_detail:
+        print_interface_fold_tree(pose, prepared.virtual_root)
+        score_and_report_dry(
+            pose,
+            prepared.initial,
+            terms=None,
+            leading_blank=True,
+            scorefxn_name=eff_scorefxn_name,
+            include_waters=prepared.score_waters,
+            verbose=True,
+        )
 
     combined_chains = list(group_a) + list(group_b)
     initial_subpose = extract_subpose_by_chains(

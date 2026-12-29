@@ -535,12 +535,14 @@ def define_protocol(
 
         if full_relax:
             if verbose and detailed:
-                print_section(f"WILDTYPE CONTROL : {tag}")
+                print_section(
+                    f"WILDTYPE CONTROL : {tag}", leading_blank=False, trailing_blank=False
+                )
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
                 prepared, wt_baseline_cache, mut_indices, None, **baseline_kwargs
             )
             if verbose and detailed:
-                print_section(f"MUTANT : {tag}")
+                print_section(f"MUTANT : {tag}", leading_blank=True, trailing_blank=False)
             if seed is not None:
                 rosetta.numeric.random.rg().set_seed(int(seed))
             run_full_relax(prepared, mut_pose, mut_indices=mut_indices, **full_relax_kwargs)
@@ -554,12 +556,14 @@ def define_protocol(
                 mut_pose, mut_indices, shell_cutoff, resolved_mobile=resolved_mobile
             )
             if verbose and detailed:
-                print_section(f"WILDTYPE CONTROL : {tag}")
+                print_section(
+                    f"WILDTYPE CONTROL : {tag}", leading_blank=False, trailing_blank=False
+                )
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
                 prepared, wt_baseline_cache, mut_indices, union_shell, **baseline_kwargs
             )
             if verbose and detailed:
-                print_section(f"MUTANT : {tag}")
+                print_section(f"MUTANT : {tag}", leading_blank=True, trailing_blank=False)
             if seed is not None:
                 rosetta.numeric.random.rg().set_seed(int(seed))
             run_local_relax(

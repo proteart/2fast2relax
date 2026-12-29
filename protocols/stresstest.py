@@ -39,6 +39,9 @@ _SECTION_HEADER_RE = re.compile(r"^=== .+ ===$")
 _PROTOCOL_BANNER_RE = re.compile(r"^=== 2FAST2RELAX : (.+) ===$")
 _WATERS_KEPT_RE = re.compile(r"\bkept \d+ waters? \(")
 _CLONE_HASH_RE = re.compile(r"Clone #\d+")
+_BAD_SINGULAR_RE = re.compile(
+    r"(?<![\d.])1 (?:residues|clones|variants|rows|contacts|waters|cycles|points)\b"
+)
 _FORBIDDEN_LOG_MARKERS = (
     "PyRosetta-4",
     "core.init:",
@@ -109,9 +112,22 @@ def validate_log_contracts(step_name: str, log_text: str) -> list[str]:
         last_seen = headers[-1] if headers else "<none>"
         errors.append(f"Last section header must be '=== OUTPUT ===' (got {last_seen!r})")
 
+    if "\n\n\n" in log_text:
+        errors.append("Consecutive blank lines ('\\n\\n\\n') found in log")
+
     for marker in _FORBIDDEN_LOG_MARKERS:
         if marker in log_text:
             errors.append(f"Forbidden banner/init tracer found in log: {marker!r}")
+
+    if _CLONE_HASH_RE.search(log_text):
+        errors.append(f"Unexpected 'Clone #<N>' prefix found in {step_name} log")
+
+    bad_singular = _BAD_SINGULAR_RE.search(log_text)
+    if bad_singular:
+        errors.append(f"Improper singular pluralization found: {bad_singular.group(0)!r}")
+
+    if not re.search(r"^> Elapsed\s+:", log_text, re.MULTILINE):
+        errors.append("Missing '> Elapsed :' row in OUTPUT section")
 
     if step_name in {"relax", "score", "mutate", "sample", "dock", "dissociate"} and not (
         _WATERS_KEPT_RE.search(log_text)
@@ -123,9 +139,6 @@ def validate_log_contracts(step_name: str, log_text: str) -> list[str]:
             errors.append("Expected streaming 'Variant  Score (REU)' header in mutate table")
         if "Rank  Variant" not in log_text:
             errors.append("Expected 'Rank  Variant' header in mutate summary table")
-
-    if step_name == "dock" and _CLONE_HASH_RE.search(log_text):
-        errors.append("Unexpected 'Clone #<N>' prefix found in dock log")
 
     return errors
 

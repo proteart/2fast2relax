@@ -721,3 +721,28 @@ def test_sanitize_rosetta_cif_lines(tmp_path: Path, import_with_pyrosetta_stub) 
     assert "_cell." not in dumped_text
     assert "_symmetry." not in dumped_text
     assert "ATOM O5'\n" in dumped_text
+
+
+@pytest.mark.pyrosetta
+def test_apply_point_mutations_preserves_terminus_variants() -> None:
+    pyrosetta = pytest.importorskip("pyrosetta")
+    from pyrosetta.rosetta.core.chemical import VariantType
+
+    from engine.mutagenesis import apply_point_mutations
+    from engine.prepare import init_pyrosetta
+    from engine.scoring import create_base_scorefunctions
+
+    init_pyrosetta(verbose=False)
+    pose = pyrosetta.pose_from_sequence("CGTPQ")
+    sfxn_t, _ = create_base_scorefunctions("ref2015_cart")
+
+    assert pose.residue(1).type().has_variant_type(VariantType.LOWER_TERMINUS_VARIANT)
+    assert pose.residue(5).type().has_variant_type(VariantType.UPPER_TERMINUS_VARIANT)
+
+    apply_point_mutations(pose, [(1, "A"), (5, "A")], sfxn_t, pack_mutated=False)
+
+    assert pose.residue(1).name3().strip() == "ALA"
+    assert pose.residue(1).type().has_variant_type(VariantType.LOWER_TERMINUS_VARIANT)
+    assert pose.residue(5).name3().strip() == "ALA"
+    assert pose.residue(5).type().has_variant_type(VariantType.UPPER_TERMINUS_VARIANT)
+    assert pose.residue(5).has("OXT")

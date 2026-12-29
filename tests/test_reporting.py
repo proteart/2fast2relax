@@ -1295,3 +1295,98 @@ def test_singular_count_formatting(
     out_mutate = capsys.readouterr().out
     assert "1 variant\n" in out_mutate
     assert "1 variants" not in out_mutate
+
+
+def test_interface_protocols_verbose_banner_order(
+    import_with_pyrosetta_stub,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from core.console import print_section
+
+    class _StopAfterInit(RuntimeError):
+        pass
+
+    def _stop(*_a, **_kw):
+        raise _StopAfterInit
+
+    def _fake_print_ft(_pose, _vroot) -> None:
+        print_section("INTERFACE FOLD TREE")
+        print("Jump 1 : virtual (3) -> A (1)")
+
+    def _fake_score(*_a, leading_blank: bool = False, verbose: bool = True, **_kw) -> None:
+        if verbose:
+            print_section("SCORE DECOMPOSITION", leading_blank=leading_blank)
+            print("Total score  -10.000")
+
+    fake_pose = SimpleNamespace(
+        clone=lambda: fake_pose,
+        fold_tree=lambda *_a: None,
+        total_residue=lambda: 2,
+    )
+    prepared = SimpleNamespace(
+        pose=fake_pose,
+        initial=fake_pose,
+        virtual_root=3,
+        input_pdb_path="1abc.cif",
+        chain_ids=["A", "B"],
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        base_scorefxn_cartesian=SimpleNamespace(),
+        base_scorefxn_torsion=SimpleNamespace(),
+        coordinating_res_indices=[],
+        pocket_res_indices=[],
+        chromophore_res_indices=[],
+        pmm=None,
+        prep_summary={"n_residues": 2, "chains": ["A (1 protein)", "B (1 protein)"]},
+    )
+
+    for mod_name, extra_kw, stop_attr in (
+        ("protocols.sample", {"num_clones": 1}, "resolve_mobility_selection"),
+        (
+            "protocols.dissociate",
+            {"num_clones": 1, "distances": [2.0]},
+            "resolve_mobility_selection",
+        ),
+        ("protocols.dock", {"num_clones": 1}, "extract_subpose_by_chains"),
+    ):
+        mod = import_with_pyrosetta_stub(mod_name)
+        monkeypatch.setattr(mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+        monkeypatch.setattr(mod, "build_interface_fold_tree", lambda *_a, **_kw: (None, 1, 2))
+        monkeypatch.setattr(mod, "print_interface_fold_tree", _fake_print_ft)
+        monkeypatch.setattr(mod, "score_and_report_dry", _fake_score)
+        if mod_name == "protocols.dock":
+            monkeypatch.setattr(
+                mod,
+                "ScoreFunctionFactory",
+                SimpleNamespace(create_score_function=lambda *_a: SimpleNamespace()),
+            )
+            monkeypatch.setattr(
+                mod,
+                "_build_interface_dock_runner",
+                lambda *_a, **_kw: (1, 0.0, [], None, _stop, 1),
+            )
+        else:
+            monkeypatch.setattr(
+                mod, "collect_group_interface_residues", lambda *_a, **_kw: ({}, [1])
+            )
+            monkeypatch.setattr(mod, "build_separated_interface_dict", lambda *_a, **_kw: {})
+        monkeypatch.setattr(mod, stop_attr, _stop)
+
+        with pytest.raises(_StopAfterInit):
+            mod.define_protocol(
+                prepared,
+                group_a="A",
+                group_b="B",
+                verbose=True,
+                detailed=True,
+                **extra_kw,
+            )
+
+        out = capsys.readouterr().out
+        assert out.startswith("> Input"), f"{mod_name} must emit opening KV block first"
+        assert "\n\n\n" not in out, f"{mod_name} emitted consecutive blank lines"
+        idx_input = out.index("> Input")
+        idx_ft = out.index("=== INTERFACE FOLD TREE ===")
+        idx_sd = out.index("=== SCORE DECOMPOSITION ===")
+        assert idx_input < idx_ft < idx_sd, f"{mod_name} wrong --verbose section order"

@@ -29,7 +29,12 @@ class _FakeResponse:
 
 def _good_log(step: str) -> str:
     if step == "process":
-        return "=== 2FAST2RELAX : PROCESS ===\n\n=== OUTPUT ===\n\n> Structure : out.cif\n"
+        return (
+            "=== 2FAST2RELAX : PROCESS ===\n\n"
+            "=== OUTPUT ===\n\n"
+            "> Structure : out.cif\n"
+            "> Elapsed   : 1.00s\n"
+        )
     if step == "mutate":
         return (
             "=== 2FAST2RELAX : MUTATE ===\n\n"
@@ -183,6 +188,20 @@ def test_validate_log_contracts() -> None:
     # Clone #N regression in dock
     bad_dock = _good_log("dock").replace("Clone 1", "Clone #1")
     assert any("Clone #" in e for e in st.validate_log_contracts("dock", bad_dock))
+
+    # Triple newline, missing Elapsed, Clone # on non-dock, and broken singulars are rejected
+    assert any(
+        "\\n\\n\\n" in e for e in st.validate_log_contracts("score", _good_log("score") + "\n\n\n")
+    )
+    assert any("Elapsed" in e for e in st.validate_log_contracts("process", "=== OUTPUT ===\n"))
+    assert any(
+        "Clone #" in e
+        for e in st.validate_log_contracts("sample", _good_log("sample") + "Clone #1\n")
+    )
+    assert any(
+        "singular pluralization" in e
+        for e in st.validate_log_contracts("relax", _good_log("relax") + "> Size : 1 residues\n")
+    )
 
 
 def test_validate_physics_bounds() -> None:
