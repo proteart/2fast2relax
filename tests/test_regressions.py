@@ -181,7 +181,7 @@ def test_fail_fast_min_ddg_score_and_mutate(
 
     score_mod = _load_script_module("score")
     monkeypatch.setattr(sys, "argv", ["2fast2relax-score", str(dummy_pdb), "--min-ddg", "-0.1"])
-    with pytest.raises(ValueError, match="--min-ddg must be >= 0"):
+    with pytest.raises(ValueError, match=r"--min-ddg must be (?:a finite number )?>= 0"):
         score_mod.main()
 
     mutate_mod = _load_script_module("mutate")
@@ -190,7 +190,7 @@ def test_fail_fast_min_ddg_score_and_mutate(
         "argv",
         ["2fast2relax-mutate", str(dummy_pdb), "--mutate", "A10G", "--min-ddg", "-0.5"],
     )
-    with pytest.raises(ValueError, match="--min-ddg must be >= 0"):
+    with pytest.raises(ValueError, match=r"--min-ddg must be (?:a finite number )?>= 0"):
         mutate_mod.main()
 
 
@@ -202,10 +202,10 @@ def test_fail_fast_tether_stddev_dock(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
     dock_mod = _load_script_module("dock")
     monkeypatch.setattr(sys, "argv", ["2fast2relax-dock", str(dummy_pdb), "--tether-stddev", "0"])
-    with pytest.raises(ValueError, match="--tether-stddev must be > 0"):
+    with pytest.raises(ValueError, match=r"--tether-stddev must be (?:a finite number )?> 0"):
         dock_mod.main()
 
-    with pytest.raises(ValueError, match="--tether-stddev must be > 0"):
+    with pytest.raises(ValueError, match=r"--tether-stddev must be (?:a finite number )?> 0"):
         dock_mod.define_protocol(
             SimpleNamespace(), group_a=["A"], group_b=["B"], tether_stddev=-1.0
         )
@@ -903,16 +903,16 @@ def test_solvate_fixed_pose_fail_fast_validation(tmp_path: Path) -> None:
             solvate_fixed_pose(
                 str(dummy_in), dummy_out, water_chain_override=bad_chain, verbose=False
             )
-    with pytest.raises(ValueError, match="ionic_strength_molar"):
+    with pytest.raises(ValueError, match="--ionic-strength"):
         solvate_fixed_pose(str(dummy_in), dummy_out, ionic_strength_molar=-0.1, verbose=False)
-    with pytest.raises(ValueError, match="equilibration_steps"):
+    with pytest.raises(ValueError, match="--steps"):
         solvate_fixed_pose(str(dummy_in), dummy_out, equilibration_steps=-1, verbose=False)
-    for kw in (
-        {"padding_nm": float("nan")},
-        {"shell_nm": float("nan")},
-        {"timestep_fs": float("nan")},
+    for kw, flag in (
+        ({"padding_nm": float("nan")}, "--padding"),
+        ({"shell_nm": float("nan")}, "--solvent-shell"),
+        ({"timestep_fs": float("nan")}, "--timestep-fs"),
     ):
-        with pytest.raises(ValueError, match="finite"):
+        with pytest.raises(ValueError, match=rf"{flag}.*finite"):
             solvate_fixed_pose(str(dummy_in), dummy_out, verbose=False, **kw)
 
 
