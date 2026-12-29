@@ -1393,3 +1393,44 @@ def test_interface_protocols_verbose_banner_order(
         idx_ft = out.index("=== INTERFACE FOLD TREE ===")
         idx_sd = out.index("=== SCORE DECOMPOSITION ===")
         assert idx_input < idx_ft < idx_sd, f"{mod_name} wrong --verbose section order"
+
+
+def test_apply_smallshear_moves_spacing_after_section_header(
+    import_with_pyrosetta_stub,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from core.console import print_section
+
+    relax_mod = import_with_pyrosetta_stub("engine.relaxation")
+
+    class _FakeMover:
+        def __init__(self, *_a, **_kw) -> None:
+            pass
+
+        def angle_max(self, *_a, **_kw) -> None:
+            pass
+
+        def apply(self, *_a, **_kw) -> None:
+            pass
+
+    monkeypatch.setattr(relax_mod, "ShearMover", _FakeMover)
+    monkeypatch.setattr(relax_mod, "SmallMover", _FakeMover)
+
+    fake_pose = SimpleNamespace(update_residue_neighbors=lambda: None)
+    print_section("POSE DOCKING : CLONE 1/1")
+    relax_mod.apply_smallshear_moves(
+        fake_pose,
+        SimpleNamespace(),
+        [1, 2, 3, 4],
+        1.0,
+        leading_blank=False,
+        trailing_blank=True,
+        verbose=True,
+    )
+    print("Coordinates - 10 constraints added")
+
+    out = capsys.readouterr().out
+    assert "=== POSE DOCKING : CLONE 1/1 ===\n\nSmallShear (1x) - " in out
+    assert "\n\nCoordinates - 10 constraints added\n" in out
+    assert "\n\n\n" not in out

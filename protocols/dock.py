@@ -872,6 +872,7 @@ def define_protocol(
             movemap_smallshear,
             smallshear_residues,
             smallshear_mult,
+            leading_blank=False,
             trailing_blank=True,
             verbose=show_detail,
         )

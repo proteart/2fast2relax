@@ -213,7 +213,7 @@ def _assert_pyrosetta_protocol_symmetry(
             assert stdout.index("=== INTERFACE FOLD TREE ===") < stdout.index(
                 "=== SCORE DECOMPOSITION ==="
             )
-        if protocol in {"relax", "mutate", "sample", "dock"}:
+        if protocol != "score":
             assert "Coordinates - " in stdout
             assert "Metal coordination - " in stdout
 

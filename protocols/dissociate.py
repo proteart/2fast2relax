@@ -455,13 +455,10 @@ def define_protocol(
             movemap_smallshear,
             smallshear_residues,
             smallshear_mult,
+            leading_blank=False,
             trailing_blank=True,
             verbose=show_detail,
         )
-
-        if show_detail:
-            print("Per-distance score difference (weighted REU):")
-            print()
 
         # Union post-jitter bound + pull-trajectory contacts into a uniform per-clone shell
         clone_interface_set = set(base_interface_set)
@@ -516,7 +513,7 @@ def define_protocol(
             clone_setup,
             separated=False,
             full_relax=full_relax,
-            **shared_relax_kwargs,
+            **{**shared_relax_kwargs, "verbose_constraints_once": show_detail},
         )
 
         if prepared.pmm is not None:
@@ -529,6 +526,11 @@ def define_protocol(
             )
             dump_prepared_pose(prepared, bound_pdb, pose=pose_complexed, verbose=False)
             dumped_count += 1
+
+        if show_detail:
+            print(flush=True)
+            print("Per-distance score difference (weighted REU):", flush=True)
+            print(flush=True)
 
         curve: dict[float, float] = {}
         ref_score = 0.0
