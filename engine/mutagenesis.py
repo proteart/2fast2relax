@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from pyrosetta import rosetta
 from pyrosetta.rosetta.core.chemical import ResidueTypeFinder, VariantType
@@ -364,6 +364,7 @@ def get_mutation_wt_baseline(
     scorefxn_clean: ScoreFunction | None = None,
     local_relax_kwargs: dict | None = None,
     full_relax_kwargs: dict | None = None,
+    on_cache_lookup: Callable[[bool], None] | None = None,
 ) -> tuple:
     """
     Return cached (wt_pose, wt_subpose, wt_iface) matched to
@@ -382,6 +383,10 @@ def get_mutation_wt_baseline(
         key = ("local_relax", frozenset(mut_indices), frozenset(shell_residues))
     else:
         key = ("default",)
+
+    is_cached = key in wt_baseline_cache
+    if on_cache_lookup is not None:
+        on_cache_lookup(is_cached)
 
     if key not in wt_baseline_cache:
         wt_pose = prepared.pose.clone()

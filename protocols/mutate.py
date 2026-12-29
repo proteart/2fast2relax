@@ -96,6 +96,7 @@ from engine import (
     resolve_site_token,
     run_full_relax,
     run_local_relax,
+    score_and_report_dry,
     validate_mutation_target,
 )
 from engine.prepare import (
@@ -364,8 +365,9 @@ def define_protocol(
         "scorefxn_name": eff_scorefxn_name,
         "base_scorefxn_torsion": base_scorefxn_torsion,
         "base_scorefxn_cartesian": base_scorefxn_cartesian,
+        "verbose_constraints_once": bool(verbose and detailed),
         "detailed": detailed,
-        "verbose": bool(verbose and detailed),
+        "verbose": False,
     }
     local_relax_kwargs = {
         **shared_relax_kwargs,
@@ -425,9 +427,8 @@ def define_protocol(
             extra_schedule.append("per-residue = on")
 
         if use_relax:
-            mode_part = f"{mode_label} (<= {shell_cutoff:g} Å)" if local_relax else mode_label
             schedule_lines = format_relax_schedule_lines(
-                leading_lines=(var_part, mode_part),
+                leading_lines=(var_part, mode_label),
                 num_cycles=num_cycles,
                 relax_scale=relax_scale,
                 pack_only=pack_only,
@@ -471,7 +472,11 @@ def define_protocol(
             )
             restraints_val = None
 
-        mobility_val = format_mobility_summary(mobile_residues, fixed_residues, None)
+        mobility_val = format_mobility_summary(
+            mobile_residues,
+            fixed_residues,
+            shell_cutoff if local_relax else None,
+        )
         sfxn_label = format_scorefunction_label(
             eff_scorefxn_name, score_waters=bool(prepared.score_waters)
         )
@@ -490,6 +495,17 @@ def define_protocol(
             ]
         )
         print_kv_block(setup_rows)
+
+        if detailed:
+            score_and_report_dry(
+                pose,
+                prepared.initial,
+                terms=None,
+                leading_blank=True,
+                scorefxn_name=eff_scorefxn_name,
+                include_waters=prepared.score_waters,
+                verbose=True,
+            )
 
     stream_table: StreamTable | None = None
     if stream_mode:
@@ -533,16 +549,24 @@ def define_protocol(
             fixed_packer_residues=fixed_packer_residues,
         )
 
-        if full_relax:
+        def _log_wt_phase(is_cached: bool) -> None:
             if verbose and detailed:
-                print_section(
-                    f"WILDTYPE CONTROL : {tag}", leading_blank=False, trailing_blank=False
-                )
+                if is_cached:
+                    print("Wildtype control: cached", flush=True)
+                else:
+                    print("Processing wildtype control...\n", flush=True)
+
+        if full_relax:
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
-                prepared, wt_baseline_cache, mut_indices, None, **baseline_kwargs
+                prepared,
+                wt_baseline_cache,
+                mut_indices,
+                None,
+                on_cache_lookup=_log_wt_phase,
+                **baseline_kwargs,
             )
             if verbose and detailed:
-                print_section(f"MUTANT : {tag}", leading_blank=True, trailing_blank=False)
+                print("\nProcessing mutant...\n", flush=True)
             if seed is not None:
                 rosetta.numeric.random.rg().set_seed(int(seed))
             run_full_relax(prepared, mut_pose, mut_indices=mut_indices, **full_relax_kwargs)
@@ -555,15 +579,16 @@ def define_protocol(
             union_shell = wt_shell_cache[site_key] | compute_mutation_shell_residues(
                 mut_pose, mut_indices, shell_cutoff, resolved_mobile=resolved_mobile
             )
-            if verbose and detailed:
-                print_section(
-                    f"WILDTYPE CONTROL : {tag}", leading_blank=False, trailing_blank=False
-                )
             wt_ref_pose, wt_subpose, wt_iface = get_mutation_wt_baseline(
-                prepared, wt_baseline_cache, mut_indices, union_shell, **baseline_kwargs
+                prepared,
+                wt_baseline_cache,
+                mut_indices,
+                union_shell,
+                on_cache_lookup=_log_wt_phase,
+                **baseline_kwargs,
             )
             if verbose and detailed:
-                print_section(f"MUTANT : {tag}", leading_blank=True, trailing_blank=False)
+                print("\nProcessing mutant...\n", flush=True)
             if seed is not None:
                 rosetta.numeric.random.rg().set_seed(int(seed))
             run_local_relax(
@@ -659,7 +684,7 @@ def define_protocol(
             ]
             if is_single and not detailed and not show_per_residue:
                 print_section(f"SIDECHAIN : {tag}")
-            print_kv_block(sc_rows)
+            print_kv_block(sc_rows, leading_blank=bool(detailed and use_relax))
             print_pose_ddg_report(
                 ddg_res,
                 show_per_residue=show_per_residue,

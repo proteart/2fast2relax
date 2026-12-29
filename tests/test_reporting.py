@@ -274,6 +274,9 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     out_iter = capsys.readouterr().out
     assert "=== AB - SCORE DECOMPOSITION ===\n\n" in out_iter
     assert "A + B (complexed)" in out_iter
+    assert "-100.00 REU" in out_iter
+    assert "-55.00 REU" in out_iter
+    assert "-35.00 REU" in out_iter
     assert "non-interface reorganization" in out_iter
     assert "Reorganization" in out_iter
     assert "['A']" not in out_iter

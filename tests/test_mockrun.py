@@ -179,6 +179,11 @@ def _assert_pyrosetta_protocol_symmetry(
         assert "5 cycles (scale = 1)" in opening
         assert "minimizer = 1/1 iters" in opening
         assert "seed = 42" in opening
+        assert "local relax (" not in opening, (
+            f"{protocol} ({mode}) should not append '(<= ...)' to 'local relax'"
+        )
+        if protocol == "mutate":
+            assert re.search(r"^> Mobility\s+:\s+shell <= 8 Å$", opening, re.MULTILINE)
 
     # 3. Shared interface metadata (all 4 interface-evaluated protocols)
     if protocol in {"score", "sample", "dock", "dissociate"}:
@@ -535,11 +540,30 @@ def test_pyrosetta_protocols_verbosity_matrix(
     elif mode == "verbose":
         if protocol == "mutate":
             assert "=== LOCAL RELAXATION :" in res.stdout
-            assert "=== WILDTYPE CONTROL :" in res.stdout
-            assert "=== MUTANT :" in res.stdout
+            assert "Processing wildtype control..." in res.stdout
+            assert "Processing mutant..." in res.stdout
+            assert "=== WILDTYPE CONTROL :" not in res.stdout
+            assert "=== MUTANT :" not in res.stdout
+            assert "=== CONSTRAINED RELAXATION : CYCLE" not in res.stdout
             assert re.search(r"Rank\s+Variant", res.stdout)
         else:
             assert validate_log_contracts(protocol, res.stdout) == []
+            if protocol == "sample":
+                assert re.search(
+                    r"^> A \+ B \(complexed\)\s+:\s+-?\d+\.\d+ REU$",
+                    res.stdout,
+                    re.MULTILINE,
+                )
+                assert re.search(
+                    r"^> A \(separated\)\s+:\s+-?\d+\.\d+ REU$",
+                    res.stdout,
+                    re.MULTILINE,
+                )
+                assert re.search(
+                    r"^> B \(separated\)\s+:\s+-?\d+\.\d+ REU$",
+                    res.stdout,
+                    re.MULTILINE,
+                )
 
 
 # ---------------------------------------------------------------------------

@@ -469,9 +469,9 @@ def print_interface_iteration_report(
         print_section(f"{interface_name} - SCORE DECOMPOSITION")
         print_kv_block(
             [
-                (f"{chain_a} + {chain_b} (complexed)", f"{metrics['complexed_score']:.2f}"),
-                (f"{chain_a} (separated)", f"{metrics['group_a_score_sep']:.2f}"),
-                (f"{chain_b} (separated)", f"{metrics['group_b_score_sep']:.2f}"),
+                (f"{chain_a} + {chain_b} (complexed)", f"{metrics['complexed_score']:.2f} REU"),
+                (f"{chain_a} (separated)", f"{metrics['group_a_score_sep']:.2f} REU"),
+                (f"{chain_b} (separated)", f"{metrics['group_b_score_sep']:.2f} REU"),
                 (
                     f"{interface_name} ΔG",
                     (
