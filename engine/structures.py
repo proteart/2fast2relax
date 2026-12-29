@@ -185,7 +185,12 @@ def _is_positive_finite_cif_float(token: str) -> bool:
     return math.isfinite(val) and val > 0.0
 
 
-def _skip_cif_loop_data(lines: list[str], start: int) -> tuple[int, list[str]]:
+def _skip_cif_loop_data(
+    lines: list[str],
+    start: int,
+    *,
+    collect_tokens: bool = True,
+) -> tuple[int, list[str]]:
     """Advance past a `loop_` data block and return `(end_index, tokens)`."""
     tokens: list[str] = []
     i = start
@@ -194,18 +199,26 @@ def _skip_cif_loop_data(lines: list[str], start: int) -> tuple[int, list[str]]:
         raw = lines[i]
         stripped = raw.strip()
         if raw.startswith(";"):
-            val_lines = [raw[1:]]
-            i += 1
-            while i < n and not lines[i].startswith(";"):
-                val_lines.append(lines[i])
+            if collect_tokens:
+                val_lines = [raw[1:]]
                 i += 1
-            if i < n:
+                while i < n and not lines[i].startswith(";"):
+                    val_lines.append(lines[i])
+                    i += 1
+                if i < n:
+                    i += 1
+                tokens.append("".join(val_lines).strip())
+            else:
                 i += 1
-            tokens.append("".join(val_lines).strip())
+                while i < n and not lines[i].startswith(";"):
+                    i += 1
+                if i < n:
+                    i += 1
             continue
         if _is_cif_block_boundary(stripped):
             break
-        tokens.extend(_tokenize_cif_line(stripped))
+        if collect_tokens:
+            tokens.extend(_tokenize_cif_line(stripped))
         i += 1
     return i, tokens
 
@@ -236,8 +249,9 @@ def _sanitize_rosetta_cif_lines(lines: list[str]) -> list[str]:
             while j < n and lines[j].strip().startswith("_"):
                 headers.append(lines[j].strip().split(None, 1)[0].lower())
                 j += 1
-            end_idx, data_tokens = _skip_cif_loop_data(lines, j)
-            if any(h.startswith("_cell.") for h in headers):
+            is_cell_loop = any(h.startswith("_cell.") for h in headers)
+            end_idx, data_tokens = _skip_cif_loop_data(lines, j, collect_tokens=is_cell_loop)
+            if is_cell_loop:
                 has_cell = True
                 ncols = len(headers)
                 if ncols > 0:
@@ -285,7 +299,7 @@ def _sanitize_rosetta_cif_lines(lines: list[str]) -> list[str]:
             while j < n and lines[j].strip().startswith("_"):
                 headers.append(lines[j].strip().split(None, 1)[0].lower())
                 j += 1
-            end_idx, _ = _skip_cif_loop_data(lines, j)
+            end_idx, _ = _skip_cif_loop_data(lines, j, collect_tokens=False)
             if headers and all(h.startswith(_CELL_RELATED_PREFIXES) for h in headers):
                 i = end_idx
                 continue

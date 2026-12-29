@@ -227,11 +227,16 @@ def run_protocol(
         if output_pdb is not None and proto_kw.get("output_format", "auto") == "auto":
             proto_kw["output_format"] = "cif" if is_cif_path(output_pdb_path) else "pdb"
 
-    rc: RelaxConfig | None = proto_kw.get("relax_config")
-    cc: ConstraintConfig | None = proto_kw.get("constraint_config")
-    r_scale = (
-        rc.relax_scale if rc is not None else proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
-    )
+    rc: RelaxConfig | None = proto_kw.pop("relax_config", None)
+    cc: ConstraintConfig | None = proto_kw.pop("constraint_config", None)
+    if rc is not None:
+        for k, v in rc.as_kwargs().items():
+            proto_kw.setdefault(k, v)
+    if cc is not None:
+        for k, v in cc.as_kwargs().items():
+            proto_kw.setdefault(k, v)
+
+    r_scale = proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
     total_cycles, _, _ = resolve_relax_schedule(r_scale)
     is_local = bool(proto_kw.get("shell_cutoff") is not None or proto_kw.get("mobile_residues"))
     relax_label = "local relax" if is_local else "full relax"
@@ -243,38 +248,22 @@ def run_protocol(
             leading_lines=(relax_label,),
             num_cycles=total_cycles,
             relax_scale=r_scale,
-            pack_only=bool(rc.pack_only if rc is not None else proto_kw.get("pack_only", False)),
-            min_only=bool(rc.min_only if rc is not None else proto_kw.get("min_only", False)),
-            torsion_only=bool(
-                rc.torsion_only if rc is not None else proto_kw.get("torsion_only", False)
-            ),
-            cartesian_only=bool(
-                rc.cartesian_only if rc is not None else proto_kw.get("cartesian_only", False)
-            ),
-            sidechain_only=bool(
-                rc.sidechain_only if rc is not None else proto_kw.get("sidechain_only", False)
-            ),
-            backbone_only=bool(
-                rc.backbone_only if rc is not None else proto_kw.get("backbone_only", False)
-            ),
-            reference=rc.reference if rc is not None else proto_kw.get("reference"),
+            pack_only=bool(proto_kw.get("pack_only", False)),
+            min_only=bool(proto_kw.get("min_only", False)),
+            torsion_only=bool(proto_kw.get("torsion_only", False)),
+            cartesian_only=bool(proto_kw.get("cartesian_only", False)),
+            sidechain_only=bool(proto_kw.get("sidechain_only", False)),
+            backbone_only=bool(proto_kw.get("backbone_only", False)),
+            reference=proto_kw.get("reference"),
             smallshear=float(proto_kw.get("smallshear", 0.0) or 0.0),
             smallshear_constant=bool(proto_kw.get("smallshear_constant", False)),
-            torsion_max_iter=(
-                rc.torsion_max_iter
-                if rc is not None
-                else proto_kw.get("torsion_max_iter", CONSTRAINED_TORSION_MINIMIZER_ITERATIONS)
+            torsion_max_iter=proto_kw.get(
+                "torsion_max_iter", CONSTRAINED_TORSION_MINIMIZER_ITERATIONS
             ),
-            cartesian_max_iter=(
-                rc.cartesian_max_iter
-                if rc is not None
-                else proto_kw.get("cartesian_max_iter", CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS)
+            cartesian_max_iter=proto_kw.get(
+                "cartesian_max_iter", CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS
             ),
-            tolerance=(
-                rc.tolerance
-                if rc is not None
-                else proto_kw.get("tolerance", CONSTRAINED_MINIMIZER_TOLERANCE)
-            ),
+            tolerance=proto_kw.get("tolerance", CONSTRAINED_MINIMIZER_TOLERANCE),
             seed=ps.get("seed", prep_kw.get("seed")),
             threads=ps.get("threads", prep_kw.get("threads", 1)),
             use_pymol=bool(
@@ -290,7 +279,7 @@ def run_protocol(
             proto_kw.get("fixed_residues"),
             proto_kw.get("shell_cutoff"),
         )
-        restraints_val = format_restraint_overrides(cc if cc is not None else proto_kw)
+        restraints_val = format_restraint_overrides(proto_kw)
         print_kv_block(
             [
                 ("Input", os.path.basename(prepared.input_pdb_path)),

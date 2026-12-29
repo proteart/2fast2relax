@@ -900,8 +900,14 @@ def test_protocol_banner_permutations(
         },
         relax_history=[],
     )
+    captured_define_kw: dict[str, object] = {}
+
+    def _capture_define(_prepared, **kw):
+        captured_define_kw.clear()
+        captured_define_kw.update(kw)
+
     monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: prep_relax)
-    monkeypatch.setattr(relax_proto, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_proto, "define_protocol", _capture_define)
     monkeypatch.setattr(relax_proto, "dump_prepared_pose", lambda _p, out_p, **_kw: out_p)
 
     relax_proto.run_protocol(
@@ -916,6 +922,13 @@ def test_protocol_banner_permutations(
         },
     )
     out_r_full = capsys.readouterr().out
+    assert "relax_config" not in captured_define_kw
+    assert "constraint_config" not in captured_define_kw
+    assert captured_define_kw["relax_scale"] == 1
+    assert captured_define_kw["torsion_only"] is True
+    assert captured_define_kw["reference"] == "initial"
+    assert captured_define_kw["add_coordinate"] is False
+    assert captured_define_kw["coordinate_scale"] is None
     assert "> Scorefunction : ref2015_cart (with waters)\n" in out_r_full
     assert "deprotonation = off" in out_r_full
     assert "pocket cutoff = 6 Å" in out_r_full
@@ -927,6 +940,24 @@ def test_protocol_banner_permutations(
     assert "pymol = on" in out_r_full
     assert "> Mobility      : mobile = A:10\n" in out_r_full
     assert "> Restraints    : coordinate = off\n" in out_r_full
+
+    # Explicit flat kwargs are not clobbered by relax_config / constraint_config
+    relax_proto.run_protocol(
+        "8AF0.cif",
+        protocol_kwargs={
+            "verbose": False,
+            "relax_config": RelaxConfig(relax_scale=1, torsion_only=True),
+            "constraint_config": ConstraintConfig(add_coordinate=False, coordinate_scale=None),
+            "relax_scale": 3,
+            "add_coordinate": True,
+        },
+    )
+    assert "relax_config" not in captured_define_kw
+    assert "constraint_config" not in captured_define_kw
+    assert captured_define_kw["relax_scale"] == 3
+    assert captured_define_kw["torsion_only"] is True
+    assert captured_define_kw["add_coordinate"] is True
+    assert captured_define_kw["coordinate_scale"] is None
 
     # 2. score: single + --ddg banner permutations
     score_proto = import_with_pyrosetta_stub("protocols.score")
