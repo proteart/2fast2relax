@@ -393,7 +393,8 @@ def format_prep_summary_lines(
     prep_val = "\n".join(prep_parts)
 
     if label_prefix:
-        combined = "\n".join(p for p in (pose_val, prep_val) if p)
+        input_name = str(prep_summary.get("input_name") or "").strip()
+        combined = "\n".join(p for p in (input_name, pose_val, prep_val) if p)
         return [(label_prefix, combined)] if combined else []
 
     out: list[tuple[str, str]] = []

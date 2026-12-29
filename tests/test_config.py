@@ -307,7 +307,10 @@ def test_process_main_padding_contract(
     p1.write_text("END\n", encoding="utf-8")
     p2.write_text("END\n", encoding="utf-8")
 
+    captured_calls: list[dict] = []
+
     def _fake_solvate(**kwargs) -> None:
+        captured_calls.append(dict(kwargs))
         if not kwargs.get("verbose", True):
             return
         if not kwargs.get("_in_batch", False):
@@ -348,7 +351,11 @@ def test_process_main_padding_contract(
         monkeypatch.delitem(sys.modules, "protocols.process", raising=False)
 
     # Single-file non-quiet
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-process", str(p1)])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["2fast2relax-process", str(p1), "--heterogens", "exclude", "--whitelist", "LIG"],
+    )
     proc_mod.main()
     out_single = capsys.readouterr().out
     assert out_single.startswith("\n=== 2FAST2RELAX : PROCESS ===\n\n")
@@ -357,7 +364,19 @@ def test_process_main_padding_contract(
     assert "\n\n\n" not in out_single
 
     # Batch non-quiet
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-process", "--input-directory", str(tmp_path)])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "2fast2relax-process",
+            "--input-directory",
+            str(tmp_path),
+            "--heterogens",
+            "exclude",
+            "--whitelist",
+            "LIG",
+        ],
+    )
     proc_mod.main()
     out_batch = capsys.readouterr().out
     assert out_batch.startswith("\n=== 2FAST2RELAX : PROCESS (BATCH, 2 STRUCTURES) ===\n\n")
@@ -366,6 +385,20 @@ def test_process_main_padding_contract(
     assert out_batch.endswith("\n\n")
     assert not out_batch.endswith("\n\n\n")
     assert "\n\n\n" not in out_batch
+
+    # Single and batch modes forward identical shared kwargs (including keep_het & strip_heterogens)
+    assert len(captured_calls) == 3
+    single_call, batch_call_1, batch_call_2 = captured_calls
+    assert single_call["_in_batch"] is False
+    assert batch_call_1["_in_batch"] is True
+    assert batch_call_2["_in_batch"] is True
+    assert single_call["strip_heterogens"] is True
+    assert single_call["keep_het"] == {"LIG"}
+    for key in ("input_pdb", "output_pdb", "_in_batch"):
+        single_call.pop(key)
+        batch_call_1.pop(key)
+        batch_call_2.pop(key)
+    assert single_call == batch_call_1 == batch_call_2
 
     # Quiet single & batch
     monkeypatch.setattr(sys, "argv", ["2fast2relax-process", str(p1), "--quiet"])

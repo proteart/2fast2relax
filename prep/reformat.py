@@ -1541,7 +1541,7 @@ def standardize_solute_topology(
                 if curr_nuc:
                     nucleic_groups.append(curr_nuc)
                     curr_nuc = []
-                if strip_heterogens:
+                if strip_heterogens and rname not in keep_het:
                     stripped_heterogen_names.add(rname)
                 else:
                     ligand_groups.append([res])

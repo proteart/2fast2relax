@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 134 pytest tests (82 pure-Python CI + 52 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
+└── tests/                     # 136 pytest tests (82 pure-Python CI + 54 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -201,12 +201,12 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 82 passed, 52 deselected, 0 skipped
+#    Expect: 82 passed, 54 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 82 passed, 52 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 133 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 82 passed, 54 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 135 passed, 1 skipped (opt-in --stresstest)
 #    - Offline deterministic mock-grid suite: pytest -v tests/test_mockrun.py
 #    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v

@@ -171,10 +171,18 @@ def define_protocol(
 
     # --ddg comparison mode (Mutant - Wildtype)
     if verbose:
+        wt_summary = {
+            "input_name": os.path.basename(prepared_wt.input_pdb_path),
+            **ps_wt,
+        }
+        mut_summary = {
+            "input_name": os.path.basename(prepared_mut.input_pdb_path),
+            **(prepared_mut.prep_summary or {}),
+        }
         print_kv_block(
             [
-                *format_prep_summary_lines(ps_wt, label_prefix="Wildtype"),
-                *format_prep_summary_lines(prepared_mut.prep_summary, label_prefix="Mutant"),
+                *format_prep_summary_lines(wt_summary, label_prefix="Wildtype"),
+                *format_prep_summary_lines(mut_summary, label_prefix="Mutant"),
                 ("Scorefunction", sfxn_label),
                 ("Interface", iface_label),
                 ("Options", opt_lines or None),

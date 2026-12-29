@@ -20,6 +20,7 @@ from prep.reformat import (
     GLYCAN_RESIDUES,
     NATIVE_PTM_RESIDUES,
     PROTEIN_RESIDUES,
+    RESNAME_NORMALIZATION,
     STANDARD_RESIDUES,
     _infer_element_symbol,
     _make_unique_pdb_atom_name,
@@ -2533,6 +2534,7 @@ def register_unknown_ligands(
     ph: float = 7.4,
     verbose: bool = True,
     log_out: dict | None = None,
+    keep_het: set[str] | None = None,
 ) -> tuple[app.Modeller, list[str]]:
     """
     3-Tier non-standard ligand engine:
@@ -2563,12 +2565,22 @@ def register_unknown_ligands(
         covalent_glycans,
     ) = _scan_unknown_links(modeller)
 
+    norm_keep_het = {
+        RESNAME_NORMALIZATION.get(h.strip().upper(), h.strip().upper()) for h in (keep_het or set())
+    }
+
     if strip_heterogens:
-        removable = [res for res in unknown_residues if res.index not in ext_bonds_by_res_index]
-        kept_inline = [res for res in unknown_residues if res.index in ext_bonds_by_res_index]
+        removable = [
+            res
+            for res in unknown_residues
+            if res.index not in ext_bonds_by_res_index
+            and res.name.strip().upper() not in norm_keep_het
+        ]
+        removable_set = set(removable)
+        kept_unknown = [res for res in unknown_residues if res not in removable_set]
         if removable:
             modeller.delete(removable)
-        if not kept_inline:
+        if not kept_unknown:
             return modeller, []
         if removable:
             (

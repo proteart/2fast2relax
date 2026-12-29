@@ -185,6 +185,13 @@ def test_format_prep_summary_lines() -> None:
     assert "200 residues\nA (185 protein)" in prefixed[0][1]
     assert "kept 14 waters (86 pruned)" in prefixed[0][1]
 
+    ps_with_name = {"input_name": "wt_pose.cif", **ps}
+    assert format_prep_summary_lines(ps_with_name) == rows
+    prefixed_named = format_prep_summary_lines(ps_with_name, label_prefix="Wildtype")
+    assert len(prefixed_named) == 1
+    assert prefixed_named[0][0] == "Wildtype"
+    assert prefixed_named[0][1].startswith("wt_pose.cif\n200 residues\nA (185 protein)")
+
     excl = format_prep_summary_lines(
         {"waters_mode": "excluded", "waters_kept": 0, "waters_removed": 5}
     )
@@ -998,14 +1005,17 @@ def test_protocol_banner_permutations(
     assert "seed = 42" in out_sc
     assert "threads = 4" in out_sc
 
+    prep_mut = SimpleNamespace(**{**vars(prep_relax), "input_pdb_path": "8AF0_mut.cif"})
     score_proto.define_protocol(
         prep_relax,
-        prepared_mut=prep_relax,
+        prepared_mut=prep_mut,
         shell_cutoff=10.0,
         min_abs_ddg=0.5,
         verbose=True,
     )
     out_ddg = capsys.readouterr().out
+    assert "> Wildtype      : 8AF0.cif\n" in out_ddg
+    assert "> Mutant        : 8AF0_mut.cif\n" in out_ddg
     assert "> Scorefunction : ref2015_cart (with waters)\n" in out_ddg
     assert "shell <= 10 Å" in out_ddg
     assert "min |ΔΔG| = 0.5" in out_ddg

@@ -623,7 +623,7 @@ def solvate_fixed_pose(
             "auto",
         )
 
-    if verbose and not _in_batch:
+    if verbose:
         opts = _format_process_options(
             ph=ph,
             renumber_mode=renumber_mode,
@@ -645,7 +645,8 @@ def solvate_fixed_pose(
             ionic_strength_molar=ionic_strength_molar,
             seed=seed,
         )
-        print_protocol_banner("PROCESS")
+        if not _in_batch:
+            print_protocol_banner("PROCESS")
         print_kv_block(
             [
                 ("Input", os.path.basename(input_pdb)),
@@ -690,6 +691,7 @@ def solvate_fixed_pose(
         ph=ph,
         verbose=verbose,
         log_out=param_log,
+        keep_het=keep_het,
     )
 
     if verbose:

@@ -180,3 +180,88 @@ def test_nan_and_zero_occ_atoms_stripped(sanitize_raw_pdb_fn, tmp_path: Path) ->
     assert stats["zero_occ_atoms_stripped"] == 1
     assert " CB " not in text
     assert "  O  " not in text
+
+
+def test_whitelist_overrides_strip_heterogens(tmp_path: Path) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+    from openmm import app
+
+    from prep.params import register_unknown_ligands
+    from prep.reformat import prepare_cleaned_solute
+    from tests.fixtures.grid_nodes import build_mock_pdb
+
+    pdb_path = tmp_path / "whitelist_het.pdb"
+    pdb_path.write_text(
+        build_mock_pdb(["protein_iface", "ligand_ethanol", "buffer"]),
+        encoding="utf-8",
+    )
+
+    modeller, _, _, _ = prepare_cleaned_solute(
+        input_pdb=str(pdb_path),
+        strip_heterogens=True,
+        strip_buffers=False,
+        keep_het={"LIG"},
+        verbose=False,
+    )
+    resnames_after_clean = {r.name.strip().upper() for r in modeller.topology.residues()}
+    assert "LIG" in resnames_after_clean
+    assert "GOL" not in resnames_after_clean
+
+    forcefield = app.ForceField("amber14-all.xml", "amber14/tip3p.xml")
+    param_log: dict = {}
+    modeller, _ = register_unknown_ligands(
+        modeller=modeller,
+        forcefield=forcefield,
+        strip_heterogens=True,
+        keep_het={"LIG"},
+        ligand_smiles={"LIG": "CCO"},
+        emit_params=False,
+        verbose=False,
+        log_out=param_log,
+    )
+    resnames_after_reg = {r.name.strip().upper() for r in modeller.topology.residues()}
+    assert "LIG" in resnames_after_reg
+    assert "GOL" not in resnames_after_reg
+    assert "LIG" in (param_log.get("gaff_registered", []) + param_log.get("tier3_registered", []))
+
+
+def test_batch_solvate_fixed_pose_opening_kv_and_spacing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+
+    from core.console import print_section
+    from prep.solvate import solvate_fixed_pose
+
+    lines = [
+        _atom_line(1, "N", "ALA", "A", 1, 0.0, 0.0, 0.0, elem="N"),
+        _atom_line(2, "CA", "ALA", "A", 1, 1.45, 0.0, 0.0, elem="C"),
+        _atom_line(3, "C", "ALA", "A", 1, 2.50, 0.0, 0.0, elem="C"),
+        _atom_line(4, "O", "ALA", "A", 1, 2.50, 1.20, 0.0, elem="O"),
+        _atom_line(5, "CB", "ALA", "A", 1, 1.95, -0.75, 1.25, elem="C"),
+        _atom_line(6, "N", "GLY", "A", 2, 3.65, -0.65, 0.0, elem="N"),
+        _atom_line(7, "CA", "GLY", "A", 2, 4.90, 0.10, 0.0, elem="C"),
+        _atom_line(8, "C", "GLY", "A", 2, 6.05, -0.85, 0.0, elem="C"),
+        _atom_line(9, "O", "GLY", "A", 2, 5.90, -2.07, 0.0, elem="O"),
+    ]
+    in_pdb = _write_pdb(tmp_path, "in.pdb", lines)
+    out_cif = str(tmp_path / "out.cif")
+
+    print_section("[1/2] in.pdb", leading_blank=False)
+    solvate_fixed_pose(
+        input_pdb=in_pdb,
+        output_pdb=out_cif,
+        solvate=False,
+        _in_batch=True,
+        verbose=True,
+    )
+
+    out = capsys.readouterr().out
+    assert "=== 2FAST2RELAX : PROCESS ===" not in out
+    assert out.startswith("=== [1/2] in.pdb ===\n\n> Input")
+    assert "> Platform" in out
+    assert "> Options" in out
+    assert "\n\n\n" not in out
