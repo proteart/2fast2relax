@@ -60,7 +60,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 102 pytest tests (78 pure-Python CI + 24 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
+└── tests/                     # 130 pytest tests (79 pure-Python CI + 51 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
@@ -103,6 +103,9 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `tests/test_primitives.py` | NumPy | Pure-Python tests for `engine/primitives.py` math/parsers and all `engine/export.py` `build_*_export` schemas (including `--ddg`). |
 | `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, `resolve_interface_chains` overlap rejection, `add_basepair_constraints` `ref_pose` anchoring, `_sanitize_rosetta_cif_lines`, CLI/API fail-fast validation, and disulfide-safe subpose/quiet-score regression. |
 | `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, shared banner formatters, standardized report printers, `format_export_summary`, `BatchExporter`, silent `init_pyrosetta`, `relax` `use_pymol` contracts, warning gating, and protocol `OUTPUT`/`StreamTable` contracts. |
+| `tests/fixtures/__init__.py` | None | Package marker for static test fixtures. |
+| `tests/fixtures/grid_nodes.py` | None | Stdlib-only carved experimental RCSB motif nodes (`NODES`) and `build_mock_pdb` assembler for deterministic offline grid tests. |
+| `tests/test_mockrun.py` | Pure + `openmm`/`pyrosetta` | Offline deterministic mock-grid test suite: pure-Python geometry/clearance check, single-node sanitization checks, `process` verbosity matrix, 6-protocol PyRosetta verbosity matrix, and DNA+chromophore restraint plumbing. |
 | `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py` & `protocols/cyzpatch.py` (RCSB fetch, log contracts, physics bounds, merged streaming banners, dependency skipping) plus opt-in `@pytest.mark.stresstest` live `1ATP` test. |
 | `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ). |
 | `tests/test_params.py` | `openmm` marker | Tests `prep.params` dihedral/ICOOR roundtrip math and `parse_rosetta_params`. |
@@ -197,12 +200,13 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 78 passed, 24 deselected, 0 skipped
+#    Expect: 79 passed, 51 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 78 passed, 24 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 101 passed, 1 skipped (opt-in --stresstest)
+#    - In bare env (no OpenMM/PyRosetta): 79 passed, 51 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 129 passed, 1 skipped (opt-in --stresstest)
+#    - Offline deterministic mock-grid suite: pytest -v tests/test_mockrun.py
 #    - Live RCSB 1ATP stress test: pytest --stresstest -v -s
 pytest -v
 
