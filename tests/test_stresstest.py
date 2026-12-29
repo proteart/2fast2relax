@@ -457,7 +457,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     monkeypatch.setattr(st, "_run_streaming_step", _fail_process)
     out1 = tmp_path / "run_fail_process"
     passed, results, _kept = st.run_stresstest(
-        mode="online", output_dir=str(out1), input_path=str(local_in), quiet=True
+        mode="online", verbosity="quiet", output_dir=str(out1), input_path=str(local_in)
     )
     assert not passed
     assert seen_steps == [(1, "protocols.cyzpatch"), (2, "protocols.process")]
@@ -494,7 +494,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
 
     monkeypatch.setattr(st, "_run_streaming_step", _fail_relax)
     passed2, results2, _kept2 = st.run_stresstest(
-        mode="online", output_dir=str(out2), input_path=str(local_in), quiet=True
+        mode="online", verbosity="quiet", output_dir=str(out2), input_path=str(local_in)
     )
     assert not passed2
     assert seen_steps == [
@@ -566,6 +566,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         [
             "2fast2relax-stresstest",
             "--online",
+            "--default",
             "--input",
             str(local_in),
             "--output-directory",
@@ -577,6 +578,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     assert exc_ok.value.code == 0
     captured = capsys.readouterr()
     assert captured.out.startswith("\n=== 2FAST2RELAX : STRESSTEST ===\n\n")
+    assert "> Verbosity  : default\n" in captured.out
     assert "\n\n=== [1/9] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
     assert "\n\n=== [2/9] 2FAST2RELAX : PROCESS ===\n" in captured.out
     assert "\n\n=== [9/9] SCORE (QUIET) ===\n\n> Stdout : 0 bytes\n" in captured.out
@@ -643,13 +645,14 @@ def test_stresstest_opening_banner_flags(
     try:
         _passed, _res, kept = st.run_stresstest(
             mode="online",
+            verbosity="default",
             input_path=str(local_in),
             platform="CPU",
             keep_files=True,
-            quiet=False,
         )
         out_keep = capsys.readouterr().out
         assert "(local)" in out_keep
+        assert "> Verbosity  : default\n" in out_keep
         assert "> Platform   : CPU\n" in out_keep
         assert "> Keep files : on\n" in out_keep
     finally:
@@ -660,11 +663,11 @@ def test_stresstest_opening_banner_flags(
 
     st.run_stresstest(
         mode="online",
+        verbosity="default",
         output_dir=str(tmp_path / "out_default"),
         input_path=str(local_in),
         platform="auto",
         keep_files=False,
-        quiet=False,
     )
     out_default = capsys.readouterr().out
     assert "Keep files" not in out_default
@@ -680,16 +683,17 @@ def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
     in_path = request.config.getoption("--stresstest-input")
     platform = request.config.getoption("--stresstest-platform")
     mode = "offline" if request.config.getoption("--stresstest-offline") else "online"
+    verbosity = request.config.getoption("--stresstest-verbosity")
     seed = request.config.getoption("--stresstest-seed")
     print(flush=True)
     passed, results, _kept = st.run_stresstest(
         mode=mode,
+        verbosity=verbosity,
         output_dir=out_dir,
         input_path=in_path,
         platform=platform,
         seed=seed,
         keep_files=bool(out_dir),
-        quiet=False,
     )
     failed = [
         f"[{r.index}] {r.name}: {r.status} - {r.detail}" for r in results if r.status != "PASS"
@@ -1030,7 +1034,7 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
     local_in.write_text("data_1ATP\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="Cannot combine --offline with --input"):
-        st.run_stresstest(mode="offline", input_path=str(local_in), quiet=True)
+        st.run_stresstest(mode="offline", verbosity="quiet", input_path=str(local_in))
 
     # Process failure skips build_mock_scenario and marks steps 3..9 SKIP
     def _boom_scenario(*_a, **_kw):
@@ -1053,9 +1057,9 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
     monkeypatch.setattr(st, "_run_streaming_step", _fail_step2)
     passed, results, _kept = st.run_stresstest(
         mode="offline",
+        verbosity="quiet",
         output_dir=str(tmp_path / "mock_fail"),
         seed=42,
-        quiet=True,
     )
     assert not passed
     assert [r.status for r in results] == [
@@ -1133,8 +1137,8 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
             )
             text = (
                 "> Waters  : kept 2 waters (structural)\n"
-                "> Metals  : CYS 2 -> CYZ\n"
-                "> Chrom   : CRO\n"
+                "> Metals  : metal swaps CYS 2 -> CYZ\n"
+                "> Chrom   : chromophore CRO\n"
                 "Ligand (Å)  Metal Δd (Å)\n"
                 "=== OUTPUT ===\n> Elapsed : 0.2s\n"
             )
@@ -1232,9 +1236,9 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
 
     passed, results, kept = st.run_stresstest(
         mode="offline",
+        verbosity="default",
         output_dir=str(out_dir),
         seed=seed,
-        quiet=False,
     )
     assert passed, [r for r in results if r.status != "PASS"]
     assert len(results) == 9
@@ -1244,6 +1248,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
 
     out_text = capsys.readouterr().out
     assert "> Mode      : offline (grid_nodes)\n" in out_text
+    assert "> Verbosity : default\n" in out_text
     assert f"> Seed      : {seed}\n" in out_text
     assert "=== MOCK SCENARIO ===" in out_text
     assert "\n\n\n" not in out_text
@@ -1264,6 +1269,8 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
     assert "--distances" not in seen_cmds["protocols.sample"]
     assert "--torsion-iterations" not in seen_cmds["protocols.score"]
     assert "--seed" not in seen_cmds["protocols.score"]
+    for mod_cmds in seen_cmds.values():
+        assert "--verbose" not in mod_cmds
 
 
 def test_stresstest_mode_cli_and_api_validation(
@@ -1271,25 +1278,25 @@ def test_stresstest_mode_cli_and_api_validation(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # Neither --offline nor --online -> argparse exit 2
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-stresstest"])
-    with pytest.raises(SystemExit) as exc_none:
-        st.main()
-    assert exc_none.value.code == 2
-    capsys.readouterr()
-
-    # Both --offline and --online -> argparse exit 2
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-stresstest", "--offline", "--online"])
-    with pytest.raises(SystemExit) as exc_both:
-        st.main()
-    assert exc_both.value.code == 2
-    capsys.readouterr()
+    # Missing mode or missing verbosity or conflicting flags -> argparse exit 2
+    for bad_argv in (
+        ["2fast2relax-stresstest"],
+        ["2fast2relax-stresstest", "--offline"],
+        ["2fast2relax-stresstest", "--default"],
+        ["2fast2relax-stresstest", "--offline", "--online", "--default"],
+        ["2fast2relax-stresstest", "--offline", "--default", "--verbose"],
+    ):
+        monkeypatch.setattr(sys, "argv", bad_argv)
+        with pytest.raises(SystemExit) as exc:
+            st.main()
+        assert exc.value.code == 2
+        capsys.readouterr()
 
     # --offline with --input -> exit 1 with clear message on stderr
     local_in = tmp_path / "1ATP.cif"
     local_in.write_text("data_1ATP\n", encoding="utf-8")
     monkeypatch.setattr(
-        sys, "argv", ["2fast2relax-stresstest", "--offline", "--input", str(local_in)]
+        sys, "argv", ["2fast2relax-stresstest", "--offline", "--default", "--input", str(local_in)]
     )
     with pytest.raises(SystemExit) as exc_conflict:
         st.main()
@@ -1298,6 +1305,220 @@ def test_stresstest_mode_cli_and_api_validation(
     assert "--offline" in err_text
     assert "--input" in err_text
 
-    # Invalid mode in Python API -> ValueError
+    # Invalid mode / verbosity in Python API -> ValueError
     with pytest.raises(ValueError, match="Invalid mode"):
-        st.run_stresstest(mode="bogus", quiet=True)  # type: ignore[arg-type]
+        st.run_stresstest(mode="bogus", verbosity="default")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Invalid verbosity"):
+        st.run_stresstest(mode="offline", verbosity="bogus")  # type: ignore[arg-type]
+
+
+def test_validate_log_contracts_mutate_verbose() -> None:
+    ok_verbose = (
+        "> Waters : kept 2 waters (structural)\n"
+        "=== LOCAL RELAXATION : A_T3S ===\n"
+        "=== WHOLE-POSE ΔΔG DECOMPOSITION ===\n"
+        "Rank  Variant\n"
+        "=== OUTPUT ===\n> Elapsed : 0.2s\n"
+    )
+    assert st.validate_log_contracts("mutate", ok_verbose, verbose_mode=True) == []
+
+    missing_local = ok_verbose.replace("=== LOCAL RELAXATION : A_T3S ===\n", "")
+    assert any(
+        "LOCAL RELAXATION" in e
+        for e in st.validate_log_contracts("mutate", missing_local, verbose_mode=True)
+    )
+    missing_ddg = ok_verbose.replace("=== WHOLE-POSE ΔΔG DECOMPOSITION ===\n", "")
+    assert any(
+        "WHOLE-POSE ΔΔG DECOMPOSITION" in e
+        for e in st.validate_log_contracts("mutate", missing_ddg, verbose_mode=True)
+    )
+
+
+def test_run_stresstest_offline_verbose_forwarding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out_dir = tmp_path / "mock_verbose"
+    seed = 123
+    seen_cmds: dict[str, list[str]] = {}
+    quiet_cmds: list[list[str]] = []
+
+    monkeypatch.setattr(
+        st,
+        "fetch_1atp_cif",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no RCSB fetch in --offline")),
+    )
+
+    def _fake_streaming(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=9):
+        del quiet, step_index, banner_name, total_steps
+        mod = cmd[2]
+        seen_cmds[mod] = list(cmd)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if mod == "protocols.cyzpatch":
+            text = "\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n> Status : [OK] patched\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.process":
+            out_path = Path(cmd[cmd.index("--output") + 1])
+            if out_path.suffix == ".cif":
+                _write_standardized_mock_grid_cif(out_path)
+            else:
+                _write_standardized_mock_grid_pdb(out_path)
+            (out_path.parent / f"{out_path.stem}_LIG.params").write_text(
+                "NAME LIG\n", encoding="utf-8"
+            )
+            (out_path.parent / f"{out_path.stem}_CRO.params").write_text(
+                "NAME CRO\n", encoding="utf-8"
+            )
+            text = "=== OUTPUT ===\n> Elapsed : 0.1s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.relax":
+            in_path = Path(cmd[3])
+            rel_path = out_dir / f"{in_path.stem}_relaxed{in_path.suffix}"
+            rel_path.write_text(in_path.read_text(encoding="utf-8"), encoding="utf-8")
+            (out_dir / "03_relax.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "03_relax.json").write_text(
+                json.dumps(
+                    {
+                        "summary": {
+                            "final_score": -50.0,
+                            "final_ca_rmsd": 0.3,
+                            "final_ligand_heavy_rmsd": 0.2,
+                            "final_metal_contact_max_dd": 0.05,
+                            "final_chromophore_rmsd": 0.1,
+                            "final_nucleic_heavy_rmsd": 0.25,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = (
+                "> Waters  : kept 2 waters (structural)\n"
+                "> Metals  : metal swaps CYS 2 -> CYZ\n"
+                "> Chrom   : chromophore CRO\n"
+                "=== SCORE DECOMPOSITION ===\n"
+                "Coordinates - 10\n"
+                "Metal coordination - 4\n"
+                "Base-pairing - 6\n"
+                "Chromophore links - 2\n"
+                "=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            )
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        scenario_data = json.loads((out_dir / "mock_scenario.json").read_text(encoding="utf-8"))
+        if mod == "protocols.score":
+            (out_dir / "04_score.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "04_score.json").write_text(
+                json.dumps(
+                    {
+                        "total_score": -50.0,
+                        "interface_metrics": {"interface_energy": -10.0, "sc": 0.5, "dSASA": 350.0},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.1s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.mutate":
+            in_path = Path(cmd[3])
+            mut_dir = out_dir / f"{in_path.stem}_mutants"
+            mut_dir.mkdir(exist_ok=True)
+            (mut_dir / "mut.cif").write_text("data_m\n", encoding="utf-8")
+            (out_dir / "05_mutate.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "05_mutate.json").write_text(
+                json.dumps(
+                    {
+                        "global_summary": [
+                            {"variant": tag, "ddg": 0.5, "shell_ddg": 0.55}
+                            for tag in scenario_data["expected_mutant_tags"]
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = (
+                "> Waters : kept 2 waters (structural)\n"
+                "=== LOCAL RELAXATION : MUT ===\n"
+                "=== WHOLE-POSE ΔΔG DECOMPOSITION ===\n"
+                "Rank  Variant\n"
+                "=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            )
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.sample":
+            (out_dir / "06_sample.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "06_sample.json").write_text(
+                json.dumps({"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -12.0}}}}}),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.dock":
+            in_path = Path(cmd[3])
+            dock_path = out_dir / f"{in_path.stem}_docked{in_path.suffix}"
+            dock_path.write_text(in_path.read_text(encoding="utf-8"), encoding="utf-8")
+            (out_dir / "07_dock.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "07_dock.json").write_text(
+                json.dumps({"best_metrics": {"interface_energy": -14.0, "sc": 0.6, "rmsd": 0.4}}),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.dissociate":
+            (out_dir / "08_dissociate.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            per_dist = [{"distance": 0.0, "mean_dg": -12.0}] + [
+                {"distance": float(d), "mean_dg": -12.0 + float(d)}
+                for d in scenario_data["distances"]
+            ]
+            (out_dir / "08_dissociate.json").write_text(
+                json.dumps(
+                    {
+                        "summary": {"mean_bound_dg_reu": -12.0, "mean_auc_reu_ang": -20.0},
+                        "per_distance": per_dist,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        raise AssertionError(f"Unexpected module {mod}")
+
+    def _fake_quiet(cmd, _log):
+        quiet_cmds.append(list(cmd))
+        return 0, "", ""
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fake_streaming)
+    monkeypatch.setattr(st, "_run_quiet_capture_step", _fake_quiet)
+
+    passed, results, _kept = st.run_stresstest(
+        mode="offline",
+        verbosity="verbose",
+        output_dir=str(out_dir),
+        seed=seed,
+    )
+    assert passed, [r for r in results if r.status != "PASS"]
+    out_text = capsys.readouterr().out
+    assert "> Verbosity : verbose\n" in out_text
+
+    # --verbose forwarded strictly to Steps 2-8, never Step 1 or Step 9
+    assert "--verbose" not in seen_cmds["protocols.cyzpatch"]
+    for mod in (
+        "protocols.process",
+        "protocols.relax",
+        "protocols.score",
+        "protocols.mutate",
+        "protocols.sample",
+        "protocols.dock",
+        "protocols.dissociate",
+    ):
+        assert "--verbose" in seen_cmds[mod], f"Expected --verbose on {mod}"
+    assert len(quiet_cmds) == 1
+    assert "--verbose" not in quiet_cmds[0]
+    assert "--quiet" in quiet_cmds[0]

@@ -63,25 +63,31 @@ def format_mobility_summary(
     mobile_residues: Iterable[str] | str | None = None,
     fixed_residues: Iterable[str] | str | None = None,
     shell_cutoff: float | None = None,
+    *,
+    default_scope: str | None = None,
 ) -> str | None:
-    """Format non-default mobility selection (`mobile`, `fixed`, `shell`) into stacked lines."""
-    parts: list[str] = []
+    """Format mobility selection (`mobile`, `fixed`, `shell`, or `default_scope`) into stacked lines."""
+    mob: list[str] = []
     if mobile_residues:
         mob = (
             [mobile_residues]
             if isinstance(mobile_residues, str)
             else [str(x) for x in mobile_residues]
         )
-        if mob:
-            parts.append(f"mobile = {', '.join(mob)}")
+    fix: list[str] = []
     if fixed_residues:
         fix = (
             [fixed_residues]
             if isinstance(fixed_residues, str)
             else [str(x) for x in fixed_residues]
         )
-        if fix:
-            parts.append(f"fixed = {', '.join(fix)}")
+    parts: list[str] = []
+    if mob:
+        parts.append(f"mobile = {', '.join(mob)}")
+    if not mob and shell_cutoff is None and default_scope:
+        parts.append(default_scope)
+    if fix:
+        parts.append(f"fixed = {', '.join(fix)}")
     if shell_cutoff is not None:
         parts.append(f"shell <= {float(shell_cutoff):g} Å")
     return "\n".join(parts) if parts else None

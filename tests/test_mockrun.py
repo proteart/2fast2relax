@@ -182,8 +182,14 @@ def _assert_pyrosetta_protocol_symmetry(
         assert "local relax (" not in opening, (
             f"{protocol} ({mode}) should not append '(<= ...)' to 'local relax'"
         )
-        if protocol == "mutate":
+        if protocol == "relax":
+            assert re.search(r"^> Mobility\s+:\s+all residues$", opening, re.MULTILINE)
+        elif protocol == "mutate":
             assert re.search(r"^> Mobility\s+:\s+shell <= 8 Å$", opening, re.MULTILINE)
+        else:
+            assert re.search(
+                r"^> Mobility\s+:\s+interface \(cutoff = 5 Å\)$", opening, re.MULTILINE
+            )
 
     # 3. Shared interface metadata (all 4 interface-evaluated protocols)
     if protocol in {"score", "sample", "dock", "dissociate"}:

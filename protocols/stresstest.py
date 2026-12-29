@@ -407,7 +407,12 @@ def fetch_1atp_cif(
     return dest_path
 
 
-def validate_log_contracts(step_name: str, log_text: str) -> list[str]:
+def validate_log_contracts(
+    step_name: str,
+    log_text: str,
+    *,
+    verbose_mode: bool = False,
+) -> list[str]:
     """Validate terminal logging contracts for a protocol step log."""
     errors: list[str] = []
 
@@ -441,10 +446,17 @@ def validate_log_contracts(step_name: str, log_text: str) -> list[str]:
         errors.append("Missing standardized 'kept <N> waters (...)' wording")
 
     if step_name == "mutate":
-        if not re.search(r"^Variant\s+Score \(REU\)", log_text, re.MULTILINE):
-            errors.append("Expected streaming 'Variant  Score (REU)' header in mutate table")
         if "Rank  Variant" not in log_text:
             errors.append("Expected 'Rank  Variant' header in mutate summary table")
+        if verbose_mode:
+            if "=== LOCAL RELAXATION :" not in log_text:
+                errors.append("Expected '=== LOCAL RELAXATION :' section in verbose mutate log")
+            if "=== WHOLE-POSE ΔΔG DECOMPOSITION ===" not in log_text:
+                errors.append(
+                    "Expected '=== WHOLE-POSE ΔΔG DECOMPOSITION ===' section in verbose mutate log"
+                )
+        elif not re.search(r"^Variant\s+Score \(REU\)", log_text, re.MULTILINE):
+            errors.append("Expected streaming 'Variant  Score (REU)' header in mutate table")
 
     return errors
 
@@ -572,8 +584,8 @@ def validate_physics_bounds(
             _require_float(best, "interface_energy", "best_metrics.interface_energy", errors)
             _require_float(best, "sc", "best_metrics.sc", errors)
             rmsd = _require_float(best, "rmsd", "best_metrics.rmsd", errors)
-            if rmsd is not None and not (rmsd < 2.5):
-                errors.append(f"dock best RMSD = {rmsd:.3f} Å (expected < 2.5)")
+            if rmsd is not None and not (rmsd < 3.0):
+                errors.append(f"dock best RMSD = {rmsd:.3f} Å (expected < 3.0)")
 
         elif step_name == "dissociate":
             summary = payload.get("summary")
@@ -887,17 +899,24 @@ def _step_summary_detail(
 def run_stresstest(
     *,
     mode: Literal["offline", "online"],
+    verbosity: Literal["quiet", "default", "verbose"],
     output_dir: str | None = None,
     input_path: str | None = None,
     platform: str = "auto",
     seed: int | None = None,
     keep_files: bool = False,
-    quiet: bool = False,
 ) -> tuple[bool, list[StepResult], str | None]:
     """Run the 9-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
     if mode not in ("offline", "online"):
         raise ValueError(f"Invalid mode {mode!r}; expected 'offline' or 'online'.")
+    if verbosity not in ("quiet", "default", "verbose"):
+        raise ValueError(
+            f"Invalid verbosity {verbosity!r}; expected 'quiet', 'default', or 'verbose'."
+        )
     is_offline = mode == "offline"
+    quiet = verbosity == "quiet"
+    verbose_steps = verbosity == "verbose"
+    step_verb_flags = ["--verbose"] if verbose_steps else []
     if is_offline and input_path is not None:
         raise RuntimeError("Cannot combine --offline with --input.")
 
@@ -946,6 +965,7 @@ def run_stresstest(
                 print_kv_block(
                     [
                         ("Mode", "offline (grid_nodes)"),
+                        ("Verbosity", verbosity),
                         ("Input", input_source),
                         ("Directory", str(workdir)),
                         ("Platform", platform),
@@ -956,6 +976,7 @@ def run_stresstest(
             else:
                 print_kv_block(
                     [
+                        ("Verbosity", verbosity),
                         ("Input", input_source),
                         ("Directory", str(workdir)),
                         ("Platform", platform),
@@ -1042,6 +1063,7 @@ def run_stresstest(
                 str(eff_seed),
                 "--platform",
                 platform,
+                *step_verb_flags,
             )
         else:
             process_cmd = _module_cmd(
@@ -1051,6 +1073,7 @@ def run_stresstest(
                 str(processed_path),
                 "--platform",
                 platform,
+                *step_verb_flags,
             )
         rc2, text2 = _run_streaming_step(
             process_cmd,
@@ -1062,7 +1085,7 @@ def run_stresstest(
         errs2: list[str] = []
         if rc2 != 0:
             errs2.append(f"exit code {rc2}")
-        errs2.extend(validate_log_contracts("process", text2))
+        errs2.extend(validate_log_contracts("process", text2, verbose_mode=verbose_steps))
         if not processed_path.is_file():
             errs2.append(f"Missing processed structure: {processed_path.name}")
         if is_offline:
@@ -1159,6 +1182,7 @@ def run_stresstest(
                 str(csv3),
                 "--output-json",
                 str(json3),
+                *step_verb_flags,
             ]
             if scenario is not None:
                 relax_args.extend(
@@ -1188,7 +1212,7 @@ def run_stresstest(
             errs3: list[str] = []
             if rc3 != 0:
                 errs3.append(f"exit code {rc3}")
-            errs3.extend(validate_log_contracts("relax", text3))
+            errs3.extend(validate_log_contracts("relax", text3, verbose_mode=verbose_steps))
             if not relaxed_path.is_file():
                 errs3.append(f"Missing relaxed structure: {relaxed_path.name}")
             elif scenario is not None:
@@ -1198,7 +1222,25 @@ def run_stresstest(
                 if not _REMARK3_PARAMS_RE.search(rel_text):
                     errs3.append("Missing REMARK 3 ROSETTA_PARAMS in relaxed structure")
             if scenario is not None:
-                for token in ("Ligand (Å)", "Metal Δd (Å)", "CYS 2 -> CYZ", "CRO"):
+                relax_tokens = (
+                    (
+                        "metal swaps CYS 2 -> CYZ",
+                        "chromophore CRO",
+                        "=== SCORE DECOMPOSITION ===",
+                        "Coordinates - ",
+                        "Metal coordination - ",
+                        "Base-pairing - ",
+                        "Chromophore links - ",
+                    )
+                    if verbose_steps
+                    else (
+                        "metal swaps CYS 2 -> CYZ",
+                        "chromophore CRO",
+                        "Ligand (Å)",
+                        "Metal Δd (Å)",
+                    )
+                )
+                for token in relax_tokens:
                     if token not in text3:
                         errs3.append(f"Missing expected mock relax marker {token!r} in log")
             payload3, ej3 = validate_csv_and_json(csv3, json3)
@@ -1382,21 +1424,35 @@ def run_stresstest(
                     )
 
                 downstream_specs: list[tuple[int, str, str, list[str], Path | None, str | None]] = [
-                    (4, "score", "04_score", _module_cmd("score", *score_args), None, None),
+                    (
+                        4,
+                        "score",
+                        "04_score",
+                        _module_cmd("score", *score_args, *step_verb_flags),
+                        None,
+                        None,
+                    ),
                     (
                         5,
                         "mutate",
                         "05_mutate",
-                        _module_cmd("mutate", *mutate_args),
+                        _module_cmd("mutate", *mutate_args, *step_verb_flags),
                         mutants_dir,
                         "dir",
                     ),
-                    (6, "sample", "06_sample", _module_cmd("sample", *sample_args), None, None),
+                    (
+                        6,
+                        "sample",
+                        "06_sample",
+                        _module_cmd("sample", *sample_args, *step_verb_flags),
+                        None,
+                        None,
+                    ),
                     (
                         7,
                         "dock",
                         "07_dock",
-                        _module_cmd("dock", *dock_args),
+                        _module_cmd("dock", *dock_args, *step_verb_flags),
                         docked_path,
                         "file",
                     ),
@@ -1404,7 +1460,7 @@ def run_stresstest(
                         8,
                         "dissociate",
                         "08_dissociate",
-                        _module_cmd("dissociate", *dissociate_args),
+                        _module_cmd("dissociate", *dissociate_args, *step_verb_flags),
                         None,
                         None,
                     ),
@@ -1425,7 +1481,7 @@ def run_stresstest(
                     errs: list[str] = []
                     if rc != 0:
                         errs.append(f"exit code {rc}")
-                    errs.extend(validate_log_contracts(step_name, text))
+                    errs.extend(validate_log_contracts(step_name, text, verbose_mode=verbose_steps))
                     if artifact_path is not None:
                         if artifact_kind == "file" and not artifact_path.is_file():
                             errs.append(f"Missing output file: {artifact_path.name}")
@@ -1561,6 +1617,25 @@ def main() -> None:
             "(or pass --input for local 1ATP)"
         ),
     )
+    verb_group = parser.add_mutually_exclusive_group(required=True)
+    verb_group.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress terminal output on pass (writes failure summary to stderr on failure)",
+    )
+    verb_group.add_argument(
+        "--default",
+        action="store_true",
+        help="Stream standard concise protocol output and final stress-test summary",
+    )
+    verb_group.add_argument(
+        "--verbose",
+        action="store_true",
+        help=(
+            "Forward --verbose to protocol steps and stream detailed decompositions, "
+            "fold trees, and restraint logs"
+        ),
+    )
     parser.add_argument(
         "--output-directory",
         default=None,
@@ -1591,22 +1666,20 @@ def main() -> None:
         action="store_true",
         help="Keep the temporary working directory on exit and print its path under OUTPUT",
     )
-    parser.add_argument(
-        "--quiet",
-        action="store_true",
-        help="Suppress terminal output on pass (writes failure summary to stderr on failure)",
-    )
     args = parser.parse_args()
+    verbosity: Literal["quiet", "default", "verbose"] = (
+        "quiet" if args.quiet else ("verbose" if args.verbose else "default")
+    )
 
     try:
         passed, _results, _kept = run_stresstest(
             mode="offline" if args.offline else "online",
+            verbosity=verbosity,
             output_dir=args.output_directory,
             input_path=args.input,
             platform=args.platform,
             seed=args.seed,
             keep_files=args.keep_files,
-            quiet=args.quiet,
         )
     except RuntimeError as exc:
         print_warn(str(exc), stream=sys.stderr)

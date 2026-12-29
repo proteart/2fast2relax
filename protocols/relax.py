@@ -278,6 +278,7 @@ def run_protocol(
             proto_kw.get("mobile_residues"),
             proto_kw.get("fixed_residues"),
             proto_kw.get("shell_cutoff"),
+            default_scope="all residues",
         )
         restraints_val = format_restraint_overrides(proto_kw)
         print_kv_block(

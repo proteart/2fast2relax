@@ -42,6 +42,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download.",
     )
     group.addoption(
+        "--stresstest-verbosity",
+        default="default",
+        choices=("quiet", "default", "verbose"),
+        help="Verbosity mode passed to run_stresstest (default: default).",
+    )
+    group.addoption(
         "--stresstest-platform",
         default="auto",
         choices=("auto", "CUDA", "OpenCL", "CPU", "Reference"),

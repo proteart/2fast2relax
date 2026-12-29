@@ -476,6 +476,9 @@ def define_protocol(
             mobile_residues,
             fixed_residues,
             shell_cutoff if local_relax else None,
+            default_scope=(
+                "all residues" if full_relax else (None if local_relax else "mutated site only")
+            ),
         )
         sfxn_label = format_scorefunction_label(
             eff_scorefxn_name, score_waters=bool(prepared.score_waters)

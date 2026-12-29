@@ -852,9 +852,18 @@ def test_shared_banner_formatters() -> None:
     # 4. format_mobility_summary
     assert format_mobility_summary(None, None, None) is None
     assert format_mobility_summary([], [], None) is None
+    assert format_mobility_summary(None, None, None, default_scope="all residues") == "all residues"
+    assert (
+        format_mobility_summary(None, ["B:1"], None, default_scope="all residues")
+        == "all residues\nfixed = B:1"
+    )
     assert (
         format_mobility_summary(["A:10", "A:12"], ["B:1"], 8.0)
         == "mobile = A:10, A:12\nfixed = B:1\nshell <= 8 Å"
+    )
+    assert (
+        format_mobility_summary(["A:10"], ["B:1"], 8.0, default_scope="all residues")
+        == "mobile = A:10\nfixed = B:1\nshell <= 8 Å"
     )
 
     # 5. format_restraint_overrides
@@ -950,6 +959,14 @@ def test_protocol_banner_permutations(
     assert "pymol = on" in out_r_full
     assert "> Mobility      : mobile = A:10\n" in out_r_full
     assert "> Restraints    : coordinate = off\n" in out_r_full
+
+    # Default mobility displays explicitly as 'all residues'
+    relax_proto.run_protocol(
+        "8AF0.cif",
+        protocol_kwargs={"verbose": True},
+    )
+    out_r_default = capsys.readouterr().out
+    assert "> Mobility      : all residues\n" in out_r_default
 
     # Explicit flat kwargs are not clobbered by relax_config / constraint_config
     relax_proto.run_protocol(

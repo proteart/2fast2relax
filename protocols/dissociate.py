@@ -291,7 +291,14 @@ def define_protocol(
             extra_flags=ps.get("extra_flags", ""),
             trailing_lines=trailing_items,
         )
-        mobility_val = format_mobility_summary(mobile_residues, fixed_residues, shell_cutoff)
+        mobility_val = format_mobility_summary(
+            mobile_residues,
+            fixed_residues,
+            shell_cutoff,
+            default_scope=(
+                "all residues" if full_relax else f"interface (cutoff = {interface_cutoff:g} Å)"
+            ),
+        )
         restraints_val = format_restraint_overrides(
             {
                 "scale_pocket": scale_pocket,

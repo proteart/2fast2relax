@@ -914,3 +914,180 @@ def test_solvate_fixed_pose_fail_fast_validation(tmp_path: Path) -> None:
     ):
         with pytest.raises(ValueError, match="finite"):
             solvate_fixed_pose(str(dummy_in), dummy_out, verbose=False, **kw)
+
+
+def test_aligned_interface_rmsd_by_pdb_key_fallbacks(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    import math
+
+    scoring_mod = import_with_pyrosetta_stub("engine.scoring")
+    monkeypatch.setattr(scoring_mod, "is_chromophore", lambda _r: False)
+    monkeypatch.setattr(scoring_mod, "is_water", lambda r: getattr(r, "_is_water", False))
+    monkeypatch.setattr(scoring_mod, "residue_pdb_key", lambda _p, idx: ("A", idx, ""))
+
+    class _Vec:
+        def __init__(self, x: float, y: float, z: float) -> None:
+            self.x = x
+            self.y = y
+            self.z = z
+
+    class _Res:
+        def __init__(
+            self,
+            atoms: dict[str, tuple[float, float, float]],
+            *,
+            protein: bool = False,
+            dna: bool = False,
+            rna: bool = False,
+            virtual: bool = False,
+            water: bool = False,
+        ) -> None:
+            self._atoms = atoms
+            self._names = list(atoms.keys())
+            self._protein = protein
+            self._dna = dna
+            self._rna = rna
+            self._virtual = virtual
+            self._is_water = water
+
+        def is_protein(self) -> bool:
+            return self._protein
+
+        def is_DNA(self) -> bool:
+            return self._dna
+
+        def is_RNA(self) -> bool:
+            return self._rna
+
+        def is_virtual_residue(self) -> bool:
+            return self._virtual
+
+        def has(self, name: str) -> bool:
+            return name in self._atoms
+
+        def nheavyatoms(self) -> int:
+            return len(self._names)
+
+        def atom_name(self, idx: int) -> str:
+            return self._names[idx - 1]
+
+        def xyz(self, key: str | int) -> _Vec:
+            name = self._names[key - 1] if isinstance(key, int) else key
+            return _Vec(*self._atoms[name])
+
+    class _Pose:
+        def __init__(self, residues: list[_Res]) -> None:
+            self._residues = residues
+
+        def total_residue(self) -> int:
+            return len(self._residues)
+
+        def residue(self, idx: int) -> _Res:
+            return self._residues[idx - 1]
+
+    fn = scoring_mod._aligned_interface_rmsd_by_pdb_key
+
+    # 1. Protein CA takes priority (rigid translation -> aligned RMSD == 0.0)
+    ref_mix = _Pose(
+        [
+            _Res({"CA": (0.0, 0.0, 0.0)}, protein=True),
+            _Res({"CA": (3.8, 0.0, 0.0)}, protein=True),
+            _Res({"C4'": (0.0, 5.0, 0.0)}, dna=True),
+            _Res({"C1": (0.0, 10.0, 0.0)}),
+        ]
+    )
+    cur_mix = _Pose(
+        [
+            _Res({"CA": (10.0, 0.0, 0.0)}, protein=True),
+            _Res({"CA": (13.8, 0.0, 0.0)}, protein=True),
+            _Res({"C4'": (99.0, 99.0, 99.0)}, dna=True),
+            _Res({"C1": (-50.0, 50.0, 0.0)}),
+        ]
+    )
+    assert fn(ref_mix, cur_mix) == pytest.approx(0.0, abs=1e-6)
+
+    # 2. Pure nucleic: uses C4' when present, P fallback when C4' absent
+    ref_dna_c4 = _Pose(
+        [
+            _Res({"C4'": (0.0, 0.0, 0.0), "P": (0.0, 2.0, 0.0)}, dna=True),
+            _Res({"C4'": (6.0, 0.0, 0.0), "P": (6.0, 2.0, 0.0)}, dna=True),
+        ]
+    )
+    cur_dna_c4 = _Pose(
+        [
+            _Res({"C4'": (5.0, 1.0, 0.0), "P": (5.0, 3.0, 0.0)}, dna=True),
+            _Res({"C4'": (11.0, 1.0, 0.0), "P": (11.0, 3.0, 0.0)}, dna=True),
+        ]
+    )
+    val_c4 = fn(ref_dna_c4, cur_dna_c4)
+    assert math.isfinite(val_c4)
+    assert val_c4 == pytest.approx(0.0, abs=1e-6)
+
+    ref_rna_p = _Pose(
+        [
+            _Res({"P": (0.0, 0.0, 0.0)}, rna=True),
+            _Res({"P": (4.0, 0.0, 0.0)}, rna=True),
+        ]
+    )
+    cur_rna_p = _Pose(
+        [
+            _Res({"P": (0.0, 0.0, 0.0)}, rna=True),
+            _Res({"P": (6.0, 0.0, 0.0)}, rna=True),
+        ]
+    )
+    val_p = fn(ref_rna_p, cur_rna_p)
+    assert math.isfinite(val_p)
+    assert val_p == pytest.approx(1.0, abs=1e-6)
+
+    # 3. Pure ligand heavy atoms (ignores water/virtual)
+    ref_lig = _Pose(
+        [
+            _Res({"C1": (0.0, 0.0, 0.0), "C2": (2.0, 0.0, 0.0)}),
+            _Res({"O": (100.0, 0.0, 0.0)}, water=True),
+            _Res({"V1": (200.0, 0.0, 0.0)}, virtual=True),
+        ]
+    )
+    cur_lig = _Pose(
+        [
+            _Res({"C1": (0.0, 5.0, 0.0), "C2": (4.0, 5.0, 0.0)}),
+            _Res({"O": (-100.0, 0.0, 0.0)}, water=True),
+            _Res({"V1": (-200.0, 0.0, 0.0)}, virtual=True),
+        ]
+    )
+    val_lig = fn(ref_lig, cur_lig)
+    assert math.isfinite(val_lig)
+    assert val_lig == pytest.approx(1.0, abs=1e-6)
+
+    # 4. Empty/unmatched pose -> 0.0 (never nan)
+    assert fn(_Pose([]), _Pose([])) == 0.0
+
+
+@pytest.mark.pyrosetta
+def test_compute_dock_metrics_non_protein_finite_rmsd(tmp_path: Path) -> None:
+    import math
+
+    pyrosetta = pytest.importorskip("pyrosetta")
+
+    from core.grid_nodes import build_mock_pdb
+    from engine.prepare import init_pyrosetta
+    from engine.scoring import compute_dock_metrics, create_base_scorefunctions
+
+    init_pyrosetta(verbose=False)
+    dna_pdb = tmp_path / "dna_wc.pdb"
+    dna_pdb.write_text(build_mock_pdb(["dna_wc"]), encoding="utf-8")
+    pose = pyrosetta.pose_from_pdb(str(dna_pdb))
+    chains = sorted({pose.pdb_info().chain(i) for i in range(1, pose.total_residue() + 1)})
+    assert len(chains) == 2
+    sfxn, _ = create_base_scorefunctions("ref2015_cart")
+
+    metrics = compute_dock_metrics(
+        pose,
+        pose.clone(),
+        [chains[0]],
+        [chains[1]],
+        sfxn,
+    )
+    assert math.isfinite(metrics["rmsd"])
+    assert metrics["rmsd"] >= 0.0

@@ -349,6 +349,92 @@ def _aligned_ca_rmsd_by_pdb_key(ref_pose: Pose, cur_pose: Pose) -> float:
     )
 
 
+def _aligned_interface_rmsd_by_pdb_key(ref_pose: Pose, cur_pose: Pose) -> float:
+    """Kabsch-aligned interface RMSD with protein Cα, nucleic C4'/P, and heavy-atom fallbacks."""
+    # Priority 1: protein CA (excluding chromophores)
+    ref_ca: dict[tuple[str, int, str], list[float]] = {}
+    for i in range(1, ref_pose.total_residue() + 1):
+        res = ref_pose.residue(i)
+        if res.is_protein() and not is_chromophore(res) and res.has("CA"):
+            v = res.xyz("CA")
+            ref_ca[residue_pdb_key(ref_pose, i)] = [v.x, v.y, v.z]
+
+    pts_a: list[list[float]] = []
+    pts_b: list[list[float]] = []
+    for i in range(1, cur_pose.total_residue() + 1):
+        res = cur_pose.residue(i)
+        if res.is_protein() and not is_chromophore(res) and res.has("CA"):
+            key = residue_pdb_key(cur_pose, i)
+            if key in ref_ca:
+                v = res.xyz("CA")
+                pts_a.append(ref_ca[key])
+                pts_b.append([v.x, v.y, v.z])
+    if pts_a:
+        return _aligned_ca_rmsd(
+            np.asarray(pts_a, dtype=np.float64),
+            np.asarray(pts_b, dtype=np.float64),
+        )
+
+    # Priority 2: nucleic backbone C4' (or P fallback)
+    ref_nuc: dict[tuple[str, int, str], object] = {}
+    for i in range(1, ref_pose.total_residue() + 1):
+        res = ref_pose.residue(i)
+        if res.is_DNA() or res.is_RNA():
+            ref_nuc[residue_pdb_key(ref_pose, i)] = res
+
+    for i in range(1, cur_pose.total_residue() + 1):
+        res = cur_pose.residue(i)
+        if res.is_DNA() or res.is_RNA():
+            key = residue_pdb_key(cur_pose, i)
+            ref_res = ref_nuc.get(key)
+            if ref_res is None:
+                continue
+            atom_name: str | None = None
+            if ref_res.has("C4'") and res.has("C4'"):  # type: ignore[attr-defined]
+                atom_name = "C4'"
+            elif ref_res.has("P") and res.has("P"):  # type: ignore[attr-defined]
+                atom_name = "P"
+            if atom_name is not None:
+                va = ref_res.xyz(atom_name)  # type: ignore[attr-defined]
+                vb = res.xyz(atom_name)
+                pts_a.append([va.x, va.y, va.z])
+                pts_b.append([vb.x, vb.y, vb.z])
+    if pts_a:
+        return _aligned_ca_rmsd(
+            np.asarray(pts_a, dtype=np.float64),
+            np.asarray(pts_b, dtype=np.float64),
+        )
+
+    # Priority 3: non-virtual, non-water heavy atoms
+    ref_heavy: dict[tuple[str, int, str, str], list[float]] = {}
+    for i in range(1, ref_pose.total_residue() + 1):
+        res = ref_pose.residue(i)
+        if res.is_virtual_residue() or is_water(res):
+            continue
+        rkey = residue_pdb_key(ref_pose, i)
+        for a in range(1, res.nheavyatoms() + 1):
+            v = res.xyz(a)
+            ref_heavy[(*rkey, res.atom_name(a).strip())] = [v.x, v.y, v.z]
+
+    for i in range(1, cur_pose.total_residue() + 1):
+        res = cur_pose.residue(i)
+        if res.is_virtual_residue() or is_water(res):
+            continue
+        rkey = residue_pdb_key(cur_pose, i)
+        for a in range(1, res.nheavyatoms() + 1):
+            akey = (*rkey, res.atom_name(a).strip())
+            if akey in ref_heavy:
+                v = res.xyz(a)
+                pts_a.append(ref_heavy[akey])
+                pts_b.append([v.x, v.y, v.z])
+    if not pts_a:
+        return 0.0
+    return _aligned_ca_rmsd(
+        np.asarray(pts_a, dtype=np.float64),
+        np.asarray(pts_b, dtype=np.float64),
+    )
+
+
 def compute_rmsd_metrics(
     ref_pose: Pose,
     current_pose: Pose,
@@ -398,6 +484,8 @@ def compute_rmsd_metrics(
             try:
                 ca_aligned = float(rosetta.core.scoring.CA_rmsd(ref_pose, current_pose))
             except Exception:
+                ca_aligned = _aligned_ca_rmsd_by_pdb_key(ref_pose, current_pose)
+            if not math.isfinite(ca_aligned):
                 ca_aligned = _aligned_ca_rmsd_by_pdb_key(ref_pose, current_pose)
         metrics["ca_rmsd"] = ca_aligned
         metrics["protein_heavy_rmsd"] = math.sqrt(sum(prot_heavy_d2) / len(prot_heavy_d2))
@@ -812,10 +900,20 @@ def compute_dock_metrics(
         if include_waters
         else dry_pose
     )
-    try:
-        rmsd = float(rosetta.core.scoring.CA_rmsd(initial_subpose, rmsd_pose))
-    except Exception:
-        rmsd = _aligned_ca_rmsd_by_pdb_key(initial_subpose, rmsd_pose)
+    has_protein_ca = any(
+        rmsd_pose.residue(i).is_protein()
+        and not is_chromophore(rmsd_pose.residue(i))
+        and rmsd_pose.residue(i).has("CA")
+        for i in range(1, rmsd_pose.total_residue() + 1)
+    )
+    rmsd = float("nan")
+    if has_protein_ca:
+        try:
+            rmsd = float(rosetta.core.scoring.CA_rmsd(initial_subpose, rmsd_pose))
+        except Exception:
+            rmsd = float("nan")
+    if not math.isfinite(rmsd):
+        rmsd = _aligned_interface_rmsd_by_pdb_key(initial_subpose, rmsd_pose)
 
     return {
         "total_score": total_score,
