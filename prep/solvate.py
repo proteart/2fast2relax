@@ -578,14 +578,36 @@ def solvate_fixed_pose(
     _in_batch: bool = False,
 ) -> str:
     t_start = time.perf_counter()
-    if not (0.0 <= float(ph) <= 14.0):
+    if not math.isfinite(float(ph)) or not (0.0 <= float(ph) <= 14.0):
         raise ValueError(f"--pH must be between 0 and 14 (got {ph}).")
+    if int(target_model) < 1:
+        raise ValueError(f"--model must be >= 1 (got {target_model}).")
+    if int(max_loop_length) < 0:
+        raise ValueError(f"--max-loop-length must be >= 0 (got {max_loop_length}).")
+    if not math.isfinite(float(ionic_strength_molar)) or float(ionic_strength_molar) < 0.0:
+        raise ValueError(
+            f"--ionic-strength must be a finite number >= 0 (got {ionic_strength_molar})."
+        )
+    if int(equilibration_steps) < 0:
+        raise ValueError(f"--steps must be >= 0 (got {equilibration_steps}).")
     if int(quench_iterations) < -1:
         raise ValueError(f"--quench-iter must be >= -1 (got {quench_iterations}).")
+    if water_chain_override is not None:
+        w_cid = water_chain_override.strip()
+        if len(w_cid) != 1 or w_cid not in CHAIN_ID_POOL:
+            raise ValueError(
+                "--water-chain must be a single character from [A-Za-z0-9] "
+                f"(got {water_chain_override!r})."
+            )
 
     input_pdb = windows_to_wsl_path(input_pdb)
     if output_pdb is not None:
         output_pdb = windows_to_wsl_path(output_pdb)
+        if output_pdb.lower().endswith(".gz"):
+            raise ValueError(
+                f"Compressed .gz output paths are not supported (got {output_pdb!r}); "
+                "use .pdb or .cif."
+            )
 
     if not os.path.exists(input_pdb):
         raise FileNotFoundError(f"Input structure not found: {input_pdb}")
@@ -595,17 +617,17 @@ def solvate_fixed_pose(
             "(otherwise all input waters are already stripped)."
         )
     if solvate:
-        if padding_nm <= 0.0:
-            raise ValueError(f"--padding must be > 0 (got {padding_nm}).")
-        if shell_nm < 0.0:
-            raise ValueError(f"--solvent-shell must be >= 0 (got {shell_nm}).")
+        if not math.isfinite(float(padding_nm)) or float(padding_nm) <= 0.0:
+            raise ValueError(f"--padding must be a finite number > 0 (got {padding_nm}).")
+        if not math.isfinite(float(shell_nm)) or float(shell_nm) < 0.0:
+            raise ValueError(f"--solvent-shell must be a finite number >= 0 (got {shell_nm}).")
         if not structural_waters and shell_nm >= padding_nm:
             raise ValueError(
                 f"--solvent-shell ({shell_nm} nm) must be smaller than --padding ({padding_nm} nm) "
                 "so the retained hydration shell does not cross periodic box images."
             )
-        if timestep_fs <= 0.0:
-            raise ValueError(f"--timestep-fs must be > 0 (got {timestep_fs}).")
+        if not math.isfinite(float(timestep_fs)) or float(timestep_fs) <= 0.0:
+            raise ValueError(f"--timestep-fs must be a finite number > 0 (got {timestep_fs}).")
     if output_pdb is None:
         output_pdb = _default_output_pdb_path(input_pdb, output_format=output_format)
     output_dir = os.path.dirname(os.path.abspath(output_pdb))
@@ -669,7 +691,6 @@ def solvate_fixed_pose(
         max_loop_length=max_loop_length,
         add_h=add_h,
         renumber_mode=renumber_mode,
-        ph=ph,
         verbose=verbose,
         log_out=clean_log,
     )
@@ -974,8 +995,8 @@ def solvate_fixed_pose(
         for c in clean_modeller.topology.chains()
         if any(r.name.strip().upper() not in WATER_RESIDUES for r in c.residues())
     }
-    if water_chain_override and water_chain_override.strip():
-        water_cid = water_chain_override.strip()[0]
+    if water_chain_override is not None:
+        water_cid = water_chain_override.strip()
         if water_cid in used_solute_cids and verbose:
             print_warn(
                 f"--water-chain '{water_cid}' collides with a solute chain; "

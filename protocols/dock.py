@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 from typing import TYPE_CHECKING
@@ -589,13 +590,22 @@ def define_protocol(
     )
     if num_clones < 1:
         raise ValueError(f"num_clones must be >= 1 (got {num_clones}).")
-    if float(tether_stddev) <= 0.0:
-        raise ValueError(f"--tether-stddev must be > 0 (got {tether_stddev}).")
+    if not math.isfinite(float(tether_stddev)) or float(tether_stddev) <= 0.0:
+        raise ValueError(f"--tether-stddev must be a finite number > 0 (got {tether_stddev}).")
+    if tether_offset is not None and (
+        not math.isfinite(float(tether_offset)) or float(tether_offset) <= 0.0
+    ):
+        raise ValueError(f"--tether-offset must be a finite number > 0 (got {tether_offset}).")
     relax_scale = validate_relax_scale(relax_scale)
 
     pose = prepared.pose
     group_a, group_b = resolve_interface_chains(pose, prepared.chain_ids, group_a, group_b)
     is_tether_mode = bool(tether_residues)
+    if not is_tether_mode:
+        if tether_offset is not None:
+            raise ValueError("--tether-offset requires --tether.")
+        if stage2_mobile_jump:
+            raise ValueError("--stage2-mobile-jump requires --tether.")
     j_scale = float(jitter_scale)
     if j_scale < 0.0:
         raise ValueError(f"jitter_scale must be >= 0 (got {jitter_scale}).")
@@ -1166,8 +1176,10 @@ def main() -> None:
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None and (
+        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)
@@ -1198,6 +1210,11 @@ def main() -> None:
                 "--dof sidechain cannot be combined with --tether "
                 "(Stage 1 rigid-body docking requires Partner B jump motion)."
             )
+    else:
+        if args.tether_offset is not None:
+            raise ValueError("--tether-offset requires --tether.")
+        if args.stage2_mobile_jump:
+            raise ValueError("--stage2-mobile-jump requires --tether.")
 
     protocol_kwargs = {
         **constraint_cfg.as_kwargs(),

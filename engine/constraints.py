@@ -1115,12 +1115,7 @@ def add_constraints(
         raise ValueError(f"coordinate_scale must be >= 0 or None (got {coordinate_scale}).")
     eff_coord_on = add_coordinate and (coordinate_scale is not None)
 
-    if (
-        eff_coord_on
-        and coordinate_scale is not None
-        and initial is not None
-        and current is not None
-    ):
+    if eff_coord_on and coordinate_scale is not None:
         n_coord = add_coordinate_constraints(
             pose,
             anchor_atom_id,

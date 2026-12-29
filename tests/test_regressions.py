@@ -746,3 +746,171 @@ def test_apply_point_mutations_preserves_terminus_variants() -> None:
     assert pose.residue(5).name3().strip() == "ALA"
     assert pose.residue(5).type().has_variant_type(VariantType.UPPER_TERMINUS_VARIANT)
     assert pose.residue(5).has("OXT")
+
+
+def test_dock_and_score_fail_fast_audit_hardening(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    import_with_pyrosetta_stub,
+) -> None:
+    dummy_pdb = tmp_path / "in.pdb"
+    dummy_pdb.write_text("END\n", encoding="utf-8")
+
+    def _boom(*_a, **_kw):
+        raise AssertionError("run_batch_cli should not be reached on invalid CLI flags")
+
+    dock_mod = import_with_pyrosetta_stub("protocols.dock")
+    monkeypatch.setattr(dock_mod, "run_batch_cli", _boom)
+    for argv, pattern in (
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--tether", "A10", "--tether-offset", "0"],
+            "--tether-offset",
+        ),
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--tether-offset", "5"],
+            "--tether-offset requires --tether",
+        ),
+        (
+            ["2fast2relax-dock", str(dummy_pdb), "--stage2-mobile-jump"],
+            "--stage2-mobile-jump requires --tether",
+        ),
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(ValueError, match=pattern):
+            dock_mod.main()
+
+    score_mod = import_with_pyrosetta_stub("protocols.score")
+    monkeypatch.setattr(score_mod, "run_batch_cli", _boom)
+    missing_mut = tmp_path / "missing_mut.pdb"
+    monkeypatch.setattr(
+        sys, "argv", ["2fast2relax-score", str(dummy_pdb), "--ddg", str(missing_mut)]
+    )
+    with pytest.raises(FileNotFoundError, match="Mutant structure not found"):
+        score_mod.main()
+
+
+def test_dump_final_pose_rejects_gz_output(
+    tmp_path: Path,
+    import_with_pyrosetta_stub,
+) -> None:
+    struct_mod = import_with_pyrosetta_stub("engine.structures")
+    for name in ("out.pdb.gz", "out.cif.gz"):
+        with pytest.raises(ValueError, match=r"\.gz"):
+            struct_mod.dump_final_pose(SimpleNamespace(), str(tmp_path / name), verbose=False)
+
+
+def test_add_constraints_calls_coordinate_fallback_when_initial_current_none(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    cstr_mod = import_with_pyrosetta_stub("engine.constraints")
+    called: list[dict] = []
+
+    def _fake_coord(*_args, **kwargs) -> int:
+        called.append(kwargs)
+        return 7
+
+    monkeypatch.setattr(cstr_mod, "add_coordinate_constraints", _fake_coord)
+    fake_pose = SimpleNamespace(remove_constraints=lambda: None, total_residue=lambda: 0)
+    counts = cstr_mod.add_constraints(
+        fake_pose,
+        {},
+        ("AtomID", 1, 1),
+        initial=None,
+        current=None,
+        add_coordinate=True,
+        coordinate_scale=1.0,
+        add_interface=False,
+        add_metal=False,
+        add_basepair=False,
+        add_chromophore=False,
+        verbose=False,
+    )
+    assert len(called) == 1
+    assert called[0]["initial"] is None
+    assert called[0]["current"] is None
+    assert counts["coord"] == 7
+
+
+def test_resolve_colliding_params_uses_managed_temp_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    import os
+    import tempfile
+
+    prep_mod = import_with_pyrosetta_stub("engine.prepare")
+    src = tmp_path / "lig.params"
+    src.write_text("NAME LIG\nIO_STRING LIG Z\n", encoding="utf-8")
+    monkeypatch.setattr(prep_mod, "_find_builtin_fa_standard_names", lambda _names: {"LIG"})
+
+    resolved = prep_mod._resolve_colliding_params([str(src)])
+    assert len(resolved) == 1
+    out_path = Path(resolved[0])
+    assert out_path.is_file()
+    assert out_path.parent != Path(tempfile.gettempdir())
+    assert out_path.parent.name.startswith("2fast2relax_params_")
+    assert os.path.samefile(out_path.parent, prep_mod._get_tmp_params_dir())
+    assert "NAME LIG_EXT\n" in out_path.read_text(encoding="utf-8")
+
+
+def test_cyzpatch_missing_pyrosetta_clean_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import builtins
+    import importlib.util
+
+    from protocols import cyzpatch
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
+    monkeypatch.delenv("PYROSETTA_DATABASE", raising=False)
+    monkeypatch.delitem(sys.modules, "pyrosetta", raising=False)
+
+    real_import = builtins.__import__
+
+    def _block_pyrosetta(name, *args, **kwargs):
+        if name == "pyrosetta":
+            raise ModuleNotFoundError("No module named 'pyrosetta'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _block_pyrosetta)
+
+    with pytest.raises(RuntimeError, match="PyRosetta is not installed"):
+        cyzpatch.get_cyz_params_path()
+
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--check"])
+    with pytest.raises(SystemExit) as exc:
+        cyzpatch.main()
+    assert exc.value.code == 1
+    assert "PyRosetta is not installed" in capsys.readouterr().err
+
+
+@pytest.mark.openmm
+def test_solvate_fixed_pose_fail_fast_validation(tmp_path: Path) -> None:
+    pytest.importorskip("openmm")
+    from prep.solvate import solvate_fixed_pose
+
+    dummy_in = tmp_path / "in.pdb"
+    dummy_in.write_text("END\n", encoding="utf-8")
+    dummy_out = str(tmp_path / "out.pdb")
+
+    with pytest.raises(ValueError, match=r"\.gz"):
+        solvate_fixed_pose(str(dummy_in), str(tmp_path / "out.pdb.gz"), verbose=False)
+    for bad_chain in ("WW", "!", ""):
+        with pytest.raises(ValueError, match="--water-chain"):
+            solvate_fixed_pose(
+                str(dummy_in), dummy_out, water_chain_override=bad_chain, verbose=False
+            )
+    with pytest.raises(ValueError, match="ionic_strength_molar"):
+        solvate_fixed_pose(str(dummy_in), dummy_out, ionic_strength_molar=-0.1, verbose=False)
+    with pytest.raises(ValueError, match="equilibration_steps"):
+        solvate_fixed_pose(str(dummy_in), dummy_out, equilibration_steps=-1, verbose=False)
+    for kw in (
+        {"padding_nm": float("nan")},
+        {"shell_nm": float("nan")},
+        {"timestep_fs": float("nan")},
+    ):
+        with pytest.raises(ValueError, match="finite"):
+            solvate_fixed_pose(str(dummy_in), dummy_out, verbose=False, **kw)

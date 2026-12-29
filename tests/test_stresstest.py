@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import shutil
 import sys
 import urllib.error
 from pathlib import Path
@@ -629,16 +630,23 @@ def test_stresstest_opening_banner_flags(
     local_in.write_text("data_1ATP\n", encoding="utf-8")
     monkeypatch.setattr(st, "_run_streaming_step", lambda *_a, **_kw: (1, ""))
 
-    st.run_stresstest(
-        input_path=str(local_in),
-        platform="CPU",
-        keep_files=True,
-        quiet=False,
-    )
-    out_keep = capsys.readouterr().out
-    assert "(local)" in out_keep
-    assert "> Platform   : CPU\n" in out_keep
-    assert "> Keep files : on\n" in out_keep
+    kept: str | None = None
+    try:
+        _passed, _res, kept = st.run_stresstest(
+            input_path=str(local_in),
+            platform="CPU",
+            keep_files=True,
+            quiet=False,
+        )
+        out_keep = capsys.readouterr().out
+        assert "(local)" in out_keep
+        assert "> Platform   : CPU\n" in out_keep
+        assert "> Keep files : on\n" in out_keep
+    finally:
+        if kept is not None:
+            shutil.rmtree(kept, ignore_errors=True)
+    if kept is not None:
+        assert not Path(kept).exists()
 
     st.run_stresstest(
         output_dir=str(tmp_path / "out_default"),
@@ -655,6 +663,8 @@ def test_stresstest_opening_banner_flags(
 @pytest.mark.openmm
 @pytest.mark.pyrosetta
 def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pyrosetta")
     out_dir = request.config.getoption("--stresstest-out")
     in_path = request.config.getoption("--stresstest-input")
     platform = request.config.getoption("--stresstest-platform")

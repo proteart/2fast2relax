@@ -7,7 +7,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from core.console import print_kv_block, print_protocol_banner
+from core.console import print_kv_block, print_protocol_banner, print_warn
 
 OLD_LINE = "ICOOR_INTERNAL    CB  -118.371758   77.240662    1.528861   CA    N     C"
 NEW_LINE = "ICOOR_INTERNAL    CB  -119.999992   69.400002    1.528861   CA    N     C"
@@ -28,7 +28,10 @@ def get_cyz_params_path() -> Path:
         if cand.is_file():
             return cand
 
-    import pyrosetta
+    try:
+        import pyrosetta
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("PyRosetta is not installed; cannot locate CYZ.params.") from exc
 
     if not pyrosetta.rosetta.basic.was_init_called():
         pyrosetta.init("-mute all", silent=True)
@@ -139,7 +142,11 @@ def main() -> None:
         help="Restore upstream CYZ.params.",
     )
     args = parser.parse_args()
-    apply_cyz_patch(revert=args.revert, check=args.check)
+    try:
+        apply_cyz_patch(revert=args.revert, check=args.check)
+    except RuntimeError as exc:
+        print_warn(str(exc), stream=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import atexit
 import hashlib
 import os
+import shutil
 import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -89,6 +91,16 @@ PYROSETTA_MUTE_CHANNELS = (
 )
 
 _LOADED_INIT_PARAMS: set[str] = set()
+_TMP_PARAMS_DIR: str | None = None
+
+
+def _get_tmp_params_dir() -> str:
+    """Return a lazily-created per-process temp directory for rewritten .params files."""
+    global _TMP_PARAMS_DIR
+    if _TMP_PARAMS_DIR is None or not os.path.isdir(_TMP_PARAMS_DIR):
+        _TMP_PARAMS_DIR = tempfile.mkdtemp(prefix="2fast2relax_params_")
+        atexit.register(shutil.rmtree, _TMP_PARAMS_DIR, True)
+    return _TMP_PARAMS_DIR
 
 
 @dataclass
@@ -256,7 +268,7 @@ def _resolve_colliding_params(
                     out_lines.append(line)
 
             digest = hashlib.md5(os.path.abspath(ppath).encode("utf-8")).hexdigest()[:8]
-            tmp_path = os.path.join(tempfile.gettempdir(), f"pyrosetta_{digest}_{new_name}.params")
+            tmp_path = os.path.join(_get_tmp_params_dir(), f"pyrosetta_{digest}_{new_name}.params")
             with open(tmp_path, "w", encoding="utf-8") as tf:
                 tf.writelines(out_lines)
             resolved.append(tmp_path)
@@ -353,6 +365,17 @@ def load_pose(
 
     builtin_collisions = _find_builtin_fa_standard_names(set(params_names.values()))
 
+    def _matching_ext_names(base_name: str) -> list[str]:
+        found: list[str] = []
+        ext1 = f"{base_name}_EXT"
+        if rts.has_name(ext1):
+            found.append(ext1)
+        idx = 2
+        while rts.has_name(f"{base_name}_EXT{idx}"):
+            found.append(f"{base_name}_EXT{idx}")
+            idx += 1
+        return found
+
     def _is_already_loaded(ppath: str, pname: str) -> bool:
         if os.path.abspath(ppath) in _LOADED_INIT_PARAMS:
             return True
@@ -360,9 +383,7 @@ def load_pose(
             return False
         if pname not in builtin_collisions and rts.has_name(pname):
             return True
-        if rts.has_name(f"{pname}_EXT"):
-            return True
-        return any(rts.has_name(f"{pname}_EXT{idx}") for idx in range(2, 16))
+        return bool(_matching_ext_names(pname))
 
     missing_files = [
         ppath for ppath, pname in params_names.items() if not _is_already_loaded(ppath, pname)
@@ -376,12 +397,11 @@ def load_pose(
     )
 
     if missing_files:
-        existing_rts_names = {
-            cand
-            for pname in params_names.values()
-            for cand in (pname, f"{pname}_EXT", *(f"{pname}_EXT{i}" for i in range(2, 16)))
-            if rts.has_name(cand)
-        }
+        existing_rts_names: set[str] = set()
+        for pname in params_names.values():
+            if rts.has_name(pname):
+                existing_rts_names.add(pname)
+            existing_rts_names.update(_matching_ext_names(pname))
         safe_files = _resolve_colliding_params(missing_files, existing_names=existing_rts_names)
         vec = pyrosetta.rosetta.utility.vector1_string()
         for ppath in safe_files:

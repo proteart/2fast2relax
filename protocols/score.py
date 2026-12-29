@@ -21,6 +21,7 @@ from core.cli import (
     resolve_input_files,
     run_batch_cli,
     validate_relax_cli_args,
+    windows_to_wsl_path,
 )
 from core.console import (
     print_kv_block,
@@ -81,8 +82,8 @@ def define_protocol(
 ) -> dict:
     """Score a single dry/hydrated pose, or compute whole-pose and per-residue ΔΔG (Mut - WT)."""
     del detailed
-    if float(shell_cutoff) < 0.0:
-        raise ValueError(f"--shell-cutoff must be >= 0 (got {shell_cutoff}).")
+    if not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) < 0.0:
+        raise ValueError(f"--shell-cutoff must be a finite number >= 0 (got {shell_cutoff}).")
     eff_scorefxn_name = scorefxn_name or prepared_wt.scorefxn_name or SCORE_DEFAULT_SCOREFXN
     include_waters = prepared_wt.score_waters
     sfxn_label = format_scorefunction_label(eff_scorefxn_name, score_waters=bool(include_waters))
@@ -258,6 +259,12 @@ def run_protocol(
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
+    if mut_pdb is not None:
+        mut_path = windows_to_wsl_path(mut_pdb)
+        if not os.path.isfile(mut_path):
+            raise FileNotFoundError(f"Mutant structure not found: {mut_path}")
+        mut_pdb = mut_path
+
     pdb_paths = [input_pdb] + ([mut_pdb] if mut_pdb is not None else [])
     if prep_kw.get("init_rosetta", True):
         extra_params = discover_rosetta_params(pdb_paths)
@@ -336,7 +343,14 @@ def main() -> None:
     add_io_directory_flags(parser, include_output_dir=False)
 
     prep = add_pyrosetta_prep_flags(parser, include_pymol=False, include_pocket_cutoff=False)
-    add_verbosity_flags(prep, quiet_help="Suppress terminal score/ΔΔG reports")
+    add_verbosity_flags(
+        prep,
+        quiet_help="Suppress terminal score/ΔΔG reports",
+        verbose_help=(
+            "Accepted for CLI symmetry across protocols; "
+            "full score/ΔΔG decompositions are shown by default"
+        ),
+    )
 
     proto = parser.add_argument_group("Scoring & ΔΔG options")
     proto.add_argument(
@@ -395,9 +409,15 @@ def main() -> None:
     input_files = resolve_input_files(args.input_pdb, args.input_directory)
     if len(input_files) > 1 and args.ddg is not None:
         raise ValueError("Cannot combine --ddg with multiple input files in --input-directory.")
+    if args.ddg is not None:
+        ddg_path = windows_to_wsl_path(args.ddg)
+        if not os.path.isfile(ddg_path):
+            raise FileNotFoundError(f"Mutant structure not found: {ddg_path}")
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and float(args.shell_cutoff) < 0.0:
-        raise ValueError(f"--shell-cutoff must be >= 0 (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None and (
+        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) < 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be a finite number >= 0 (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     group_a = parse_chain_group(args.group_a)

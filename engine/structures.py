@@ -341,6 +341,11 @@ def dump_final_pose(
     and log elapsed time.
     """
     output_pdb_path = windows_to_wsl_path(output_pdb_path)
+    if output_pdb_path.lower().endswith(".gz"):
+        raise ValueError(
+            f"Compressed .gz output paths are not supported (got {output_pdb_path!r}); "
+            "use .pdb or .cif."
+        )
     out_dir = os.path.dirname(os.path.abspath(output_pdb_path))
     os.makedirs(out_dir, exist_ok=True)
 

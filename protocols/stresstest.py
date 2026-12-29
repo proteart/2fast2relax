@@ -327,50 +327,62 @@ def _run_streaming_step(
     emitted_header = False
     pending_blanks: list[str] = []
     last_ended_newline = True
-    with open(log_path, "w", encoding="utf-8") as log_f:
-        proc = subprocess.Popen(
+    with (
+        open(log_path, "w", encoding="utf-8") as log_f,
+        subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-        )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            chunks.append(line)
-            log_f.write(line)
-            log_f.flush()
-            if quiet:
-                continue
-            if not emitted_header:
-                if not line.strip():
+        ) as proc,
+    ):
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                chunks.append(line)
+                log_f.write(line)
+                log_f.flush()
+                if quiet:
                     continue
-                sys.stdout.write("\n")
-                match = _PROTOCOL_BANNER_RE.match(line.strip())
-                if match is not None:
-                    sys.stdout.write(
-                        f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {match.group(1)} ===\n"
-                    )
-                    last_ended_newline = True
+                if not emitted_header:
+                    if not line.strip():
+                        continue
+                    sys.stdout.write("\n")
+                    match = _PROTOCOL_BANNER_RE.match(line.strip())
+                    if match is not None:
+                        sys.stdout.write(
+                            f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {match.group(1)} ===\n"
+                        )
+                        last_ended_newline = True
+                    else:
+                        label = banner_name or "STEP"
+                        sys.stdout.write(
+                            f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n\n"
+                        )
+                        sys.stdout.write(line)
+                        last_ended_newline = line.endswith("\n")
+                    sys.stdout.flush()
+                    emitted_header = True
+                elif not line.strip():
+                    pending_blanks.append(line)
                 else:
-                    label = banner_name or "STEP"
-                    sys.stdout.write(
-                        f"=== [{step_index}/{total_steps}] 2FAST2RELAX : {label} ===\n\n"
-                    )
+                    if pending_blanks:
+                        sys.stdout.write("".join(pending_blanks))
+                        pending_blanks.clear()
                     sys.stdout.write(line)
+                    sys.stdout.flush()
                     last_ended_newline = line.endswith("\n")
-                sys.stdout.flush()
-                emitted_header = True
-            elif not line.strip():
-                pending_blanks.append(line)
-            else:
-                if pending_blanks:
-                    sys.stdout.write("".join(pending_blanks))
-                    pending_blanks.clear()
-                sys.stdout.write(line)
-                sys.stdout.flush()
-                last_ended_newline = line.endswith("\n")
-        rc = proc.wait()
+            rc = proc.wait()
+        except BaseException:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            raise
     if not quiet:
         if not emitted_header:
             label = banner_name or "STEP"

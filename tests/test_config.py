@@ -213,6 +213,28 @@ def test_validate_relax_cli_args() -> None:
     with pytest.raises(ValueError, match="positive separation distance"):
         validate_relax_cli_args(argparse.Namespace(distances=[0.0, 0.0]))
 
+    # tether_offset bounds and non-finite guards
+    for bad_offset in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="--tether-offset"):
+            validate_relax_cli_args(argparse.Namespace(tether_offset=bad_offset))
+
+    for bad_float in (float("nan"), float("inf"), float("-inf")):
+        for attr in (
+            "interface_cutoff",
+            "tolerance",
+            "min_ddg",
+            "tether_stddev",
+            "translation_jitter",
+            "rotation_jitter",
+            "jitter_scale",
+            "separation",
+            "distance_scale",
+        ):
+            with pytest.raises(ValueError, match="finite"):
+                validate_relax_cli_args(argparse.Namespace(**{attr: bad_float}))
+        with pytest.raises(ValueError, match="--distances"):
+            validate_relax_cli_args(argparse.Namespace(distances=[1.0, bad_float]))
+
 
 def test_run_batch_cli_padding_contract(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

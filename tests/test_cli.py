@@ -438,3 +438,70 @@ class TestParseLigandParams:
     def test_missing_file_raises(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError, match="not found"):
             parse_ligand_params([f"LIG={tmp_path / 'missing.params'}"])
+
+
+class TestAuditHardeningCLI:
+    def test_resolve_input_files_missing_positional_raises(self, tmp_path: Path) -> None:
+        from core.cli import resolve_input_files
+
+        missing = str(tmp_path / "does_not_exist.pdb")
+        with pytest.raises(FileNotFoundError, match="Input structure not found"):
+            resolve_input_files(missing, None)
+
+    def test_resolve_output_file_rejects_gz(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match=r"\.gz"):
+            resolve_output_file("in.pdb", str(tmp_path / "out.pdb.gz"), None, "_relaxed")
+        with pytest.raises(ValueError, match=r"\.gz"):
+            resolve_output_file("in.cif", "out.cif.gz", str(tmp_path), "_relaxed")
+
+    def test_parse_ligand_smiles_rejects_empty_key_or_value(self) -> None:
+        with pytest.raises(ValueError, match="Expected format"):
+            parse_ligand_smiles(["=CCO"])
+        with pytest.raises(ValueError, match="Expected format"):
+            parse_ligand_smiles(["LIG="])
+        with pytest.raises(ValueError, match="Expected format"):
+            parse_ligand_smiles(["   =   "])
+
+    @pytest.mark.parametrize("bad_val", ["nan", "inf", "-inf"])
+    def test_parse_scale_or_off_rejects_non_finite(self, bad_val: str) -> None:
+        import argparse
+
+        from core.cli import _parse_scale_or_off
+
+        with pytest.raises(argparse.ArgumentTypeError, match="finite"):
+            _parse_scale_or_off(bad_val)
+
+    @pytest.mark.parametrize("bad_float", [float("nan"), float("inf"), float("-inf")])
+    def test_extract_kwargs_reject_non_finite(self, bad_float: float) -> None:
+        import argparse
+
+        from core.cli import extract_constraint_kwargs, extract_prepare_kwargs
+
+        base_prep = argparse.Namespace(
+            waters="structural",
+            score_waters=False,
+            threads=1,
+            seed=None,
+            extra_flags="",
+            pymol=False,
+            deprotonation="on",
+            pocket_cutoff=bad_float,
+            scorefunction="ref2015_cart",
+            quiet=False,
+            verbose=False,
+        )
+        with pytest.raises(ValueError, match="--pocket-cutoff"):
+            extract_prepare_kwargs(base_prep)
+
+        for attr in ("coordinate_scale", "interface_scale", "pocket_scale", "ligand_scale"):
+            ns = argparse.Namespace(
+                coordinate_scale=1.0,
+                interface_scale=1.0,
+                pocket_scale=1.0,
+                ligand_scale=1.0,
+                metal_constraint="on",
+                basepair_constraint="on",
+            )
+            setattr(ns, attr, bad_float)
+            with pytest.raises(ValueError, match="finite"):
+                extract_constraint_kwargs(ns)

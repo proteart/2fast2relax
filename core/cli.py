@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import math
 import os
 import time
 from collections.abc import Callable
@@ -128,7 +129,11 @@ def parse_ligand_smiles(entries: list[str] | None) -> dict[str, str]:
         if "=" not in entry:
             raise ValueError(f"Invalid --ligand-smiles '{entry}'. Expected format: RESNAME=SMILES")
         resname, smi = entry.split("=", 1)
-        result[resname.strip().upper()] = smi.strip()
+        res_key = resname.strip().upper()
+        smi_val = smi.strip()
+        if not res_key or not smi_val:
+            raise ValueError(f"Invalid --ligand-smiles '{entry}'. Expected format: RESNAME=SMILES")
+        result[res_key] = smi_val
     return result
 
 
@@ -294,8 +299,10 @@ def _parse_scale_or_off(value: str) -> float | None:
         raise argparse.ArgumentTypeError(
             f"Expected non-negative float or 'off' (got {value!r})."
         ) from exc
-    if v < 0.0:
-        raise argparse.ArgumentTypeError(f"Scale must be >= 0 or 'off' (got {value!r}).")
+    if not math.isfinite(v) or v < 0.0:
+        raise argparse.ArgumentTypeError(
+            f"Scale must be a finite number >= 0 or 'off' (got {value!r})."
+        )
     return v
 
 
@@ -739,7 +746,10 @@ def resolve_input_files(
     if not input_pdb and not input_directory:
         raise ValueError("Provide an input_pdb path or --input-directory.")
     if input_pdb:
-        return [windows_to_wsl_path(input_pdb)]
+        norm_path = windows_to_wsl_path(input_pdb)
+        if not os.path.isfile(norm_path):
+            raise FileNotFoundError(f"Input structure not found: {norm_path}")
+        return [norm_path]
     if input_directory is None:
         raise ValueError("Provide an input_pdb path or --input-directory.")
     dir_path = windows_to_wsl_path(input_directory)
@@ -770,6 +780,11 @@ def resolve_output_file(
 ) -> str:
     if output_arg is not None:
         out_path = windows_to_wsl_path(output_arg)
+        if out_path.lower().endswith(".gz"):
+            raise ValueError(
+                f"Compressed .gz output paths are not supported (got {out_path!r}); "
+                "use .pdb or .cif."
+            )
         if output_directory is not None and not os.path.isabs(out_path):
             out_dir = windows_to_wsl_path(output_directory)
             os.makedirs(out_dir, exist_ok=True)
@@ -808,8 +823,8 @@ def extract_prepare_kwargs(args: argparse.Namespace) -> dict:
     if threads < 1:
         raise ValueError(f"--threads must be >= 1 (got {args.threads}).")
     pocket_cutoff = float(getattr(args, "pocket_cutoff", POCKET_RESIDUE_DISTANCE_CUTOFF))
-    if pocket_cutoff < 0.0:
-        raise ValueError(f"--pocket-cutoff must be >= 0 (got {pocket_cutoff}).")
+    if not math.isfinite(pocket_cutoff) or pocket_cutoff < 0.0:
+        raise ValueError(f"--pocket-cutoff must be a finite number >= 0 (got {pocket_cutoff}).")
     deprot = str(getattr(args, "deprotonation", "on")).strip().lower()
     if deprot not in ("on", "off"):
         raise ValueError(f"Invalid --deprotonation {deprot!r}; expected 'on' or 'off'.")
@@ -839,8 +854,8 @@ def extract_constraint_kwargs(args: argparse.Namespace) -> dict:
         ("--pocket-scale", pocket_scale),
         ("--ligand-scale", ligand_scale),
     ):
-        if val is not None and float(val) < 0.0:
-            raise ValueError(f"{flag} must be >= 0 or 'off' (got {val}).")
+        if val is not None and (not math.isfinite(float(val)) or float(val) < 0.0):
+            raise ValueError(f"{flag} must be a finite number >= 0 or 'off' (got {val}).")
     return {
         "add_coordinate": coord_scale is not None,
         "coordinate_scale": float(coord_scale) if coord_scale is not None else None,
@@ -878,11 +893,12 @@ def resolve_execution_flags(
         raise ValueError("Cannot combine --mode pack with --mode torsion or --mode cartesian.")
     if pack_only and backbone_only:
         raise ValueError("Cannot combine --mode pack with --dof backbone.")
-    if float(smallshear) < 0.0:
-        raise ValueError(f"--smallshear must be >= 0 (got {smallshear}).")
-    if pack_only and float(smallshear) > 0.0:
+    smallshear_f = float(smallshear)
+    if not math.isfinite(smallshear_f) or smallshear_f < 0.0:
+        raise ValueError(f"--smallshear must be a finite number >= 0 (got {smallshear}).")
+    if pack_only and smallshear_f > 0.0:
         raise ValueError("Cannot combine --mode pack with --smallshear.")
-    if sidechain_only and float(smallshear) > 0.0:
+    if sidechain_only and smallshear_f > 0.0:
         raise ValueError("Cannot combine --dof sidechain with --smallshear.")
     if torsion_only and cartesian_only:
         raise ValueError("Cannot combine --mode torsion with --mode cartesian.")
@@ -945,8 +961,12 @@ def normalize_prepare_kwargs(prepare_kwargs: dict | None) -> dict:
 def validate_relax_cli_args(args: argparse.Namespace) -> None:
     """Validate common numeric CLI arguments across PyRosetta protocol scripts."""
     interface_cutoff = getattr(args, "interface_cutoff", None)
-    if interface_cutoff is not None and float(interface_cutoff) <= 0.0:
-        raise ValueError(f"--interface-cutoff must be > 0 (got {interface_cutoff}).")
+    if interface_cutoff is not None and (
+        not math.isfinite(float(interface_cutoff)) or float(interface_cutoff) <= 0.0
+    ):
+        raise ValueError(
+            f"--interface-cutoff must be a finite number > 0 (got {interface_cutoff})."
+        )
 
     relax_scale = getattr(args, "relax_scale", None)
     if relax_scale is not None:
@@ -960,50 +980,70 @@ def validate_relax_cli_args(args: argparse.Namespace) -> None:
         raise ValueError("--torsion-iterations and --cartesian-iterations must be >= 0.")
 
     tolerance = getattr(args, "tolerance", None)
-    if tolerance is not None and float(tolerance) < 0.0:
-        raise ValueError(f"--tolerance must be >= 0 (got {tolerance}).")
+    if tolerance is not None and (not math.isfinite(float(tolerance)) or float(tolerance) < 0.0):
+        raise ValueError(f"--tolerance must be a finite number >= 0 (got {tolerance}).")
 
     top = getattr(args, "top", None)
     if top is not None and int(top) < 0:
         raise ValueError(f"--top must be >= 0 (got {top}).")
 
     min_ddg = getattr(args, "min_ddg", None)
-    if min_ddg is not None and float(min_ddg) < 0.0:
-        raise ValueError(f"--min-ddg must be >= 0 (got {min_ddg}).")
+    if min_ddg is not None and (not math.isfinite(float(min_ddg)) or float(min_ddg) < 0.0):
+        raise ValueError(f"--min-ddg must be a finite number >= 0 (got {min_ddg}).")
 
     tether_stddev = getattr(args, "tether_stddev", None)
-    if tether_stddev is not None and float(tether_stddev) <= 0.0:
-        raise ValueError(f"--tether-stddev must be > 0 (got {tether_stddev}).")
+    if tether_stddev is not None and (
+        not math.isfinite(float(tether_stddev)) or float(tether_stddev) <= 0.0
+    ):
+        raise ValueError(f"--tether-stddev must be a finite number > 0 (got {tether_stddev}).")
+
+    tether_offset = getattr(args, "tether_offset", None)
+    if tether_offset is not None and (
+        not math.isfinite(float(tether_offset)) or float(tether_offset) <= 0.0
+    ):
+        raise ValueError(f"--tether-offset must be a finite number > 0 (got {tether_offset}).")
 
     clones = getattr(args, "clones", None)
     if clones is not None and int(clones) < 1:
         raise ValueError(f"--clones must be >= 1 (got {clones}).")
 
     translation_jitter = getattr(args, "translation_jitter", None)
-    if translation_jitter is not None and float(translation_jitter) < 0.0:
-        raise ValueError(f"--translation-jitter must be >= 0 (got {translation_jitter}).")
+    if translation_jitter is not None and (
+        not math.isfinite(float(translation_jitter)) or float(translation_jitter) < 0.0
+    ):
+        raise ValueError(
+            f"--translation-jitter must be a finite number >= 0 (got {translation_jitter})."
+        )
 
     rotation_jitter = getattr(args, "rotation_jitter", None)
-    if rotation_jitter is not None and float(rotation_jitter) < 0.0:
-        raise ValueError(f"--rotation-jitter must be >= 0 (got {rotation_jitter}).")
+    if rotation_jitter is not None and (
+        not math.isfinite(float(rotation_jitter)) or float(rotation_jitter) < 0.0
+    ):
+        raise ValueError(f"--rotation-jitter must be a finite number >= 0 (got {rotation_jitter}).")
 
     jitter_scale = getattr(args, "jitter_scale", None)
-    if jitter_scale is not None and float(jitter_scale) < 0.0:
-        raise ValueError(f"--jitter-scale must be >= 0 (got {jitter_scale}).")
+    if jitter_scale is not None and (
+        not math.isfinite(float(jitter_scale)) or float(jitter_scale) < 0.0
+    ):
+        raise ValueError(f"--jitter-scale must be a finite number >= 0 (got {jitter_scale}).")
 
     separation = getattr(args, "separation", None)
-    if separation is not None and float(separation) <= 0.0:
-        raise ValueError(f"--separation must be > 0 (got {separation}).")
+    if separation is not None and (
+        not math.isfinite(float(separation)) or float(separation) <= 0.0
+    ):
+        raise ValueError(f"--separation must be a finite number > 0 (got {separation}).")
 
     distance_scale = getattr(args, "distance_scale", None)
-    if distance_scale is not None and float(distance_scale) <= 0.0:
-        raise ValueError(f"--distance-scale must be > 0 (got {distance_scale}).")
+    if distance_scale is not None and (
+        not math.isfinite(float(distance_scale)) or float(distance_scale) <= 0.0
+    ):
+        raise ValueError(f"--distance-scale must be a finite number > 0 (got {distance_scale}).")
 
     distances = getattr(args, "distances", None)
     if distances is not None:
         dist_vals = [float(d) for d in distances]
-        if any(d < 0.0 for d in dist_vals):
-            raise ValueError(f"--distances must be >= 0 (got {dist_vals}).")
+        if any(not math.isfinite(d) or d < 0.0 for d in dist_vals):
+            raise ValueError(f"--distances must be finite numbers >= 0 (got {dist_vals}).")
         if not any(d > 0.0 for d in dist_vals):
             raise ValueError("Provide at least one positive separation distance in --distances.")
 

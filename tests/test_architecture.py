@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import ast
 import importlib
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ModuleNotFoundError:
+        tomllib = None  # type: ignore[assignment]
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PKG_DIR = ROOT_DIR / "engine"
@@ -323,17 +331,43 @@ def test_engine_lazy_import_no_pyrosetta() -> None:
     subprocess.run([sys.executable, "-c", code], cwd=ROOT_DIR, check=True)
 
 
+def _load_pyproject_packaging(text: str) -> tuple[list[str], dict[str, str]]:
+    if tomllib is not None:
+        pyproject = tomllib.loads(text)
+        include_pkgs = list(pyproject["tool"]["setuptools"]["packages"]["find"]["include"])
+        scripts = dict(pyproject["project"]["scripts"])
+        return include_pkgs, scripts
+
+    section = ""
+    include_pkgs: list[str] = []
+    scripts: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if section == "tool.setuptools.packages.find" and line.startswith("include"):
+            _, rhs = line.split("=", 1)
+            include_pkgs = re.findall(r'"([^"]+)"|\'([^\']+)\'', rhs)
+            include_pkgs = [a or b for a, b in include_pkgs]
+        elif section == "project.scripts" and "=" in line:
+            key, val = line.split("=", 1)
+            scripts[key.strip().strip("\"'")] = val.strip().strip("\"'")
+    return include_pkgs, scripts
+
+
 def test_packaging_entrypoints_in_sync() -> None:
     assert not (ROOT_DIR / "setup.py").exists(), "Obsolete setup.py should be removed"
     assert not (ROOT_DIR / "core" / "entrypoints.py").exists(), (
         "Obsolete core/entrypoints.py should be removed"
     )
 
-    pyproject = tomllib.loads((ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
-    include_pkgs = pyproject["tool"]["setuptools"]["packages"]["find"]["include"]
+    include_pkgs, scripts = _load_pyproject_packaging(
+        (ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    )
     assert "protocols*" in include_pkgs, "protocols* missing from setuptools packages.find.include"
-
-    scripts: dict[str, str] = pyproject["project"]["scripts"]
     script_mods: list[str] = []
     for cmd, target in scripts.items():
         assert target.startswith("protocols.") and target.endswith(":main"), (
