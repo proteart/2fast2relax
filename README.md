@@ -431,13 +431,15 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 
 ### 2fast2relax-stresstest (protocols.stresstest)
 
-Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline) and executes all 9 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, and `score --quiet`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
+Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline, or runs a fast 100% offline randomized single-pass grid test via `--mock`) and executes all 9 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, and `score --quiet`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
 
 ```text
 2fast2relax-stresstest [options]
 
---output-directory DIR                                  Directory to store 1ATP.cif.gz, logs, structures, and CSV/JSON exports (default: temp dir)
+--output-directory DIR                                  Directory to store inputs, logs, structures, and CSV/JSON exports (default: temp dir)
 --input PATH                                            Optional local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download (offline fallback)
+--mock                                                  Run a fast, 100% offline randomized single-pass stress test on core.grid_nodes (mutually exclusive with --input)
+--seed INT                                              Random seed for --mock scenario selection or 1ATP steps (default: random for --mock, 42 for 1ATP)
 --platform {auto,CUDA,OpenCL,CPU,Reference}             OpenMM platform passed to protocols.process (default: auto)
 --keep-files                                            Keep the temporary working directory on exit and print its path under OUTPUT
 --quiet                                                 Suppress terminal output on pass (writes failure summary to stderr on failure)
@@ -447,7 +449,7 @@ Downloads `1ATP.cif.gz` from RCSB (or uses `--input PATH` offline) and executes 
 
 ```text
 2fast2relax/
-├── core/                 # Shared constants, console formatters, and CLI flag/batch helpers (cli.py, console.py, constants.py)
+├── core/                 # Shared constants, console formatters, CLI helpers, and carved motif nodes (cli.py, console.py, constants.py, grid_nodes.py)
 ├── prep/                 # OpenMM / PDBFixer / RDKit prep stack (params.py, reformat.py, solvate.py)
 ├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
 ├── protocols/            # 9 importable CLI protocol & utility modules
@@ -471,4 +473,5 @@ ruff check .
 ruff format --check .
 pytest -v
 pytest --stresstest -v -s
+pytest --stresstest-mock --stresstest-seed 42 -v -s
 ```

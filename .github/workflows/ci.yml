@@ -31,7 +31,7 @@ jobs:
           import importlib.metadata, importlib.util, shutil
           assert importlib.metadata.version('2fast2relax')
           for pkg in (
-              'core', 'prep', 'engine', 'protocols',
+              'core', 'core.grid_nodes', 'prep', 'engine', 'protocols',
               'protocols.process', 'protocols.relax',
               'protocols.score', 'protocols.mutate',
               'protocols.sample', 'protocols.dissociate',

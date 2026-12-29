@@ -668,6 +668,8 @@ def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
     out_dir = request.config.getoption("--stresstest-out")
     in_path = request.config.getoption("--stresstest-input")
     platform = request.config.getoption("--stresstest-platform")
+    use_mock = bool(request.config.getoption("--stresstest-mock"))
+    seed = request.config.getoption("--stresstest-seed")
     print(flush=True)
     passed, results, _kept = st.run_stresstest(
         output_dir=out_dir,
@@ -675,8 +677,579 @@ def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
         platform=platform,
         keep_files=bool(out_dir),
         quiet=False,
+        mock=use_mock,
+        seed=seed,
     )
     failed = [
         f"[{r.index}] {r.name}: {r.status} - {r.detail}" for r in results if r.status != "PASS"
     ]
     assert passed, "Stress test failed:\n" + "\n".join(failed)
+
+
+def _write_standardized_mock_grid_pdb(path: Path) -> Path:
+    """Write a processed-like PDB of the full mock grid (protein A/B/C/D, CRO E, DNA F/G, LIG H, ZN I, HOH J)."""
+    from core.grid_nodes import NODES, _fmt_atom_name
+
+    # Remap raw grid_nodes chains to the standardized post-process chain IDs:
+    # A->A, B->B, C->C, D->D, G(CRO)->E, E(DNA)->F, F(DNA)->G, K(LIG)->H, M(ZN)->I, W(HOH)->J
+    chain_remap = {
+        "A": "A",
+        "B": "B",
+        "C": "C",
+        "D": "D",
+        "G": "E",
+        "E": "F",
+        "F": "G",
+        "K": "H",
+        "M": "I",
+        "W": "J",
+    }
+    lines: list[str] = [
+        "REMARK   3 ROSETTA_PARAMS mock_grid_processed_LIG.params\n",
+        "REMARK   3 ROSETTA_PARAMS mock_grid_processed_CRO.params\n",
+        "REMARK   3 FIXED_CHROMOPHORE E:2\n",
+    ]
+    serial = 0
+    for node in (
+        "protein_iface",
+        "metal_cys_his",
+        "chromophore",
+        "dna_wc",
+        "ligand_ethanol",
+        "bridge_water",
+        "metal_water",
+    ):
+        for rec, an, rn, ch, rs, x, y, z, el in NODES[node]:
+            serial += 1
+            new_ch = chain_remap[ch]
+            af = _fmt_atom_name(an, el)
+            lines.append(
+                f"{rec:<6s}{serial:5d} {af} {rn:>3s} {new_ch:1s}{rs:4d}    "
+                f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00 20.00          {el.upper():>2s}\n"
+            )
+    lines.append("END\n")
+    path.write_text("".join(lines), encoding="utf-8")
+    return path
+
+
+def _write_standardized_mock_grid_cif(path: Path) -> Path:
+    """Write a processed-like OpenMM mmCIF of the full mock grid."""
+    from core.grid_nodes import NODES
+
+    chain_remap = {
+        "A": "A",
+        "B": "B",
+        "C": "C",
+        "D": "D",
+        "G": "E",
+        "E": "F",
+        "F": "G",
+        "K": "H",
+        "M": "I",
+        "W": "J",
+    }
+    lines: list[str] = [
+        "data_mock_grid\n",
+        "# REMARK   3 ROSETTA_PARAMS mock_grid_processed_LIG.params\n",
+        "# REMARK   3 ROSETTA_PARAMS mock_grid_processed_CRO.params\n",
+        "# REMARK   3 FIXED_CHROMOPHORE E:2\n",
+        "loop_\n",
+        "_atom_site.group_PDB\n",
+        "_atom_site.id\n",
+        "_atom_site.type_symbol\n",
+        "_atom_site.label_atom_id\n",
+        "_atom_site.label_comp_id\n",
+        "_atom_site.label_asym_id\n",
+        "_atom_site.label_seq_id\n",
+        "_atom_site.Cartn_x\n",
+        "_atom_site.Cartn_y\n",
+        "_atom_site.Cartn_z\n",
+        "_atom_site.auth_seq_id\n",
+        "_atom_site.auth_comp_id\n",
+        "_atom_site.auth_asym_id\n",
+    ]
+    serial = 0
+    for node in (
+        "protein_iface",
+        "metal_cys_his",
+        "chromophore",
+        "dna_wc",
+        "ligand_ethanol",
+        "bridge_water",
+        "metal_water",
+    ):
+        for rec, an, rn, ch, rs, x, y, z, el in NODES[node]:
+            serial += 1
+            new_ch = chain_remap[ch]
+            lines.append(
+                f"{rec} {serial} {el.upper()} {an} {rn} {new_ch} {rs} "
+                f"{x:.3f} {y:.3f} {z:.3f} {rs} {rn} {new_ch}\n"
+            )
+    path.write_text("".join(lines), encoding="utf-8")
+    return path
+
+
+def test_core_grid_nodes_mock_stresstest_pdb_valid() -> None:
+    from core.grid_nodes import MOCK_STRESSTEST_NODES, build_mock_pdb
+    from tests.fixtures import grid_nodes as fixture_gn
+
+    assert fixture_gn.MOCK_STRESSTEST_NODES == MOCK_STRESSTEST_NODES
+    pdb_text = build_mock_pdb(list(MOCK_STRESSTEST_NODES))
+    assert pdb_text.endswith("END\n")
+    for token in ("CYS", "CRO", "DG", "DC", "LIG", "ZN", "GOL", "GAL", "HOH", "nan"):
+        assert token in pdb_text
+
+
+def test_parse_processed_atoms_pdb_and_cif(tmp_path: Path) -> None:
+    pdb_p = _write_standardized_mock_grid_pdb(tmp_path / "grid.pdb")
+    cif_p = _write_standardized_mock_grid_cif(tmp_path / "grid.cif")
+
+    pdb_atoms = st._parse_processed_atoms(pdb_p)
+    cif_atoms = st._parse_processed_atoms(cif_p)
+    assert len(pdb_atoms) == len(cif_atoms)
+    assert len(pdb_atoms) > 200
+    assert {a[0] for a in pdb_atoms} == {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"}
+    assert {a[0] for a in cif_atoms} == {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"}
+    # DNA O5' atoms (unquoted apostrophe in mmCIF) are parsed cleanly
+    assert sum(1 for a in cif_atoms if a[2] in {"DG", "DC"}) == sum(
+        1 for a in pdb_atoms if a[2] in {"DG", "DC"}
+    )
+
+
+def test_build_mock_scenario_determinism_variety_and_safety(tmp_path: Path) -> None:
+    cif_p = _write_standardized_mock_grid_cif(tmp_path / "grid.cif")
+
+    # Determinism
+    s42_a = st.build_mock_scenario(cif_p, 42)
+    s42_b = st.build_mock_scenario(cif_p, 42)
+    assert s42_a == s42_b
+
+    # Variety & safety across a sweep of seeds
+    seen_pairs: set[tuple[str, str]] = set()
+    seen_exts: set[str] = set()
+    seen_pulls: set[str] = set()
+    seen_sfxns: set[str] = set()
+    seen_waters: set[bool] = set()
+    seen_refs: set[str | None] = set()
+
+    for seed in range(1, 80):
+        sc = st.build_mock_scenario(cif_p, seed)
+        seen_pairs.add((sc.group_a, sc.group_b))
+        seen_exts.add(sc.out_ext)
+        seen_pulls.add(sc.pull_mode)
+        seen_sfxns.add(sc.scorefxn)
+        seen_waters.add(sc.score_waters)
+        seen_refs.add(sc.reference)
+
+        # Safety: never pick metal-bridged C/D or non-contacting pairs
+        assert {sc.group_a, sc.group_b} in ({"A", "B"}, {"F", "G"})
+        assert sc.clones in (1, 2)
+        assert len(sc.distances) in (2, 3)
+        assert list(sc.distances) == sorted(sc.distances, key=float)
+
+        # Safety: 2 distinct non-coordinating canonical protein mutations, non-WT, not C/P
+        tokens = sc.mutations.split(",")
+        assert len(tokens) == 2
+        assert len(sc.expected_mutant_tags) == 2
+        sites: set[tuple[str, int]] = set()
+        for tok, tag in zip(tokens, sc.expected_mutant_tags, strict=True):
+            ch, rest = tok.split(":")
+            target_aa = rest[-1]
+            resnum = int(rest[:-1])
+            sites.add((ch, resnum))
+            assert (ch, resnum) not in {("C", 2), ("D", 2)}  # metal-coordinating excluded
+            assert ch in {"A", "B", "C", "D", "E"}  # protein chains only
+            assert (ch, resnum) != ("E", 2)  # CRO excluded
+            assert target_aa not in {"C", "P"}
+            # Tag format: <chain>_<wt><resnum><target>
+            tag_ch, tag_body = tag.split("_")
+            assert tag_ch == ch
+            wt_aa = tag_body[0]
+            assert wt_aa != target_aa
+            assert tag_body[1:] == f"{resnum}{target_aa}"
+        assert len(sites) == 2
+
+    assert seen_pairs == {("A", "B"), ("B", "A"), ("F", "G"), ("G", "F")}
+    assert seen_exts == {".cif", ".pdb"}
+    assert seen_pulls == {"svd", "com"}
+    assert seen_sfxns == {"ref2015_cart", "ref2015"}
+    assert seen_waters == {False, True}
+    assert seen_refs == {None, "initial", "current"}
+
+
+def test_validate_physics_bounds_mock_scenario() -> None:
+    sc = st.MockScenario(
+        seed=123,
+        out_ext=".cif",
+        group_a="F",
+        group_b="G",
+        mutations="A:3S,D:1A",
+        expected_mutant_tags=("A_T3S", "D_R1A"),
+        clones=2,
+        distances=("0.5", "2", "4"),
+        pull_mode="com",
+        scorefxn="ref2015",
+        score_waters=True,
+        jitter_scale=1.0,
+        smallshear=0.5,
+        reference="initial",
+    )
+
+    # Passing payloads (including sc=-1.0 on tiny DNA duplex F/G)
+    assert (
+        st.validate_physics_bounds(
+            "relax",
+            {
+                "summary": {
+                    "final_score": -45.0,
+                    "final_ca_rmsd": 0.4,
+                    "final_ligand_heavy_rmsd": 0.2,
+                    "final_metal_contact_max_dd": 0.08,
+                    "final_chromophore_rmsd": 0.12,
+                    "final_nucleic_heavy_rmsd": 0.35,
+                }
+            },
+            scenario=sc,
+        )
+        == []
+    )
+    assert (
+        st.validate_physics_bounds(
+            "score",
+            {
+                "total_score": -40.0,
+                "interface_metrics": {"interface_energy": -12.0, "sc": -1.0, "dSASA": 450.0},
+            },
+            scenario=sc,
+        )
+        == []
+    )
+    assert (
+        st.validate_physics_bounds(
+            "mutate",
+            {
+                "global_summary": [
+                    {"variant": "A_T3S", "ddg": 0.8, "shell_ddg": 0.9},
+                    {"variant": "D_R1A", "ddg": -0.3, "shell_ddg": -0.2},
+                ]
+            },
+            scenario=sc,
+        )
+        == []
+    )
+    assert (
+        st.validate_physics_bounds(
+            "sample",
+            {"interfaces": {"FG": {"summary": {"interface_dG": {"mean": -14.2}}}}},
+            scenario=sc,
+        )
+        == []
+    )
+    assert (
+        st.validate_physics_bounds(
+            "dock",
+            {"best_metrics": {"interface_energy": -15.0, "sc": -1.0, "rmsd": 0.6}},
+            scenario=sc,
+        )
+        == []
+    )
+    assert (
+        st.validate_physics_bounds(
+            "dissociate",
+            {
+                "summary": {"mean_bound_dg_reu": -12.0, "mean_auc_reu_ang": -18.0},
+                "per_distance": [
+                    {"distance": 0.0, "mean_dg": -12.0},
+                    {"distance": 0.5, "mean_dg": -9.0},
+                    {"distance": 2.0, "mean_dg": -4.0},
+                    {"distance": 4.0, "mean_dg": -1.0},
+                ],
+            },
+            scenario=sc,
+        )
+        == []
+    )
+
+    # Failure cases: NaN/inf, wrong mutant tags, missing dynamic distance, RMSD breach
+    assert st.validate_physics_bounds(
+        "relax",
+        {
+            "summary": {
+                "final_score": float("nan"),
+                "final_ca_rmsd": 2.0,
+                "final_ligand_heavy_rmsd": 0.2,
+                "final_metal_contact_max_dd": 0.1,
+                "final_chromophore_rmsd": 0.1,
+                "final_nucleic_heavy_rmsd": 0.2,
+            }
+        },
+        scenario=sc,
+    )
+    assert st.validate_physics_bounds(
+        "score",
+        {
+            "total_score": -40.0,
+            "interface_metrics": {"interface_energy": float("inf"), "sc": 0.5, "dSASA": 50.0},
+        },
+        scenario=sc,
+    )
+    assert st.validate_physics_bounds(
+        "mutate",
+        {"global_summary": [{"variant": "A_S100A", "ddg": 0.1, "shell_ddg": 0.1}]},
+        scenario=sc,
+    )
+    assert st.validate_physics_bounds(
+        "dissociate",
+        {
+            "summary": {"mean_bound_dg_reu": -12.0, "mean_auc_reu_ang": -18.0},
+            "per_distance": [
+                {"distance": 0.0, "mean_dg": -12.0},
+                {"distance": 4.0, "mean_dg": -1.0},
+            ],
+        },
+        scenario=sc,
+    )
+
+
+def test_run_stresstest_mock_conflicts_and_process_failure_skip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local_in = tmp_path / "1ATP.cif"
+    local_in.write_text("data_1ATP\n", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="Cannot combine --mock with --input"):
+        st.run_stresstest(mock=True, input_path=str(local_in), quiet=True)
+
+    # Process failure skips build_mock_scenario and marks steps 3..9 SKIP
+    def _boom_scenario(*_a, **_kw):
+        raise AssertionError("build_mock_scenario must not be called when process fails")
+
+    monkeypatch.setattr(st, "build_mock_scenario", _boom_scenario)
+    monkeypatch.setattr(
+        st,
+        "fetch_1atp_cif",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no network fetch in --mock")),
+    )
+
+    def _fail_step2(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=9):
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("log\n", encoding="utf-8")
+        if step_index == 1:
+            return 0, "patched\n"
+        return 1, "boom\n"
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fail_step2)
+    passed, results, _kept = st.run_stresstest(
+        output_dir=str(tmp_path / "mock_fail"),
+        mock=True,
+        seed=42,
+        quiet=True,
+    )
+    assert not passed
+    assert [r.status for r in results] == [
+        "PASS",
+        "FAIL",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+    ]
+
+
+def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out_dir = tmp_path / "mock_run"
+    seed = 123
+    seen_cmds: dict[str, list[str]] = {}
+
+    monkeypatch.setattr(
+        st,
+        "fetch_1atp_cif",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no RCSB fetch in --mock")),
+    )
+
+    def _fake_streaming(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=9):
+        mod = cmd[2]
+        seen_cmds[mod] = list(cmd)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if mod == "protocols.cyzpatch":
+            text = "\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n> Status : [OK] patched\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        if mod == "protocols.process":
+            out_path = Path(cmd[cmd.index("--output") + 1])
+            if out_path.suffix == ".cif":
+                _write_standardized_mock_grid_cif(out_path)
+            else:
+                _write_standardized_mock_grid_pdb(out_path)
+            (out_path.parent / f"{out_path.stem}_LIG.params").write_text(
+                "NAME LIG\n", encoding="utf-8"
+            )
+            (out_path.parent / f"{out_path.stem}_CRO.params").write_text(
+                "NAME CRO\n", encoding="utf-8"
+            )
+            text = "=== OUTPUT ===\n> Elapsed : 0.1s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        if mod == "protocols.relax":
+            in_path = Path(cmd[3])
+            rel_path = out_dir / f"{in_path.stem}_relaxed{in_path.suffix}"
+            rel_path.write_text(in_path.read_text(encoding="utf-8"), encoding="utf-8")
+            (out_dir / "03_relax.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "03_relax.json").write_text(
+                json.dumps(
+                    {
+                        "summary": {
+                            "final_score": -50.0,
+                            "final_ca_rmsd": 0.3,
+                            "final_ligand_heavy_rmsd": 0.2,
+                            "final_metal_contact_max_dd": 0.05,
+                            "final_chromophore_rmsd": 0.1,
+                            "final_nucleic_heavy_rmsd": 0.25,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = (
+                "> Waters  : kept 2 waters (structural)\n"
+                "> Metals  : CYS 2 -> CYZ\n"
+                "> Chrom   : CRO\n"
+                "Ligand (Å)  Metal Δd (Å)\n"
+                "=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            )
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        scenario_data = json.loads((out_dir / "mock_scenario.json").read_text(encoding="utf-8"))
+        if mod == "protocols.score":
+            (out_dir / "04_score.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "04_score.json").write_text(
+                json.dumps(
+                    {
+                        "total_score": -50.0,
+                        "interface_metrics": {"interface_energy": -10.0, "sc": 0.5, "dSASA": 350.0},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.1s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        if mod == "protocols.mutate":
+            in_path = Path(cmd[3])
+            mut_dir = out_dir / f"{in_path.stem}_mutants"
+            mut_dir.mkdir(exist_ok=True)
+            (mut_dir / "mut.cif").write_text("data_m\n", encoding="utf-8")
+            (out_dir / "05_mutate.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "05_mutate.json").write_text(
+                json.dumps(
+                    {
+                        "global_summary": [
+                            {"variant": tag, "ddg": 0.5, "shell_ddg": 0.55}
+                            for tag in scenario_data["expected_mutant_tags"]
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = (
+                "> Waters : kept 2 waters (structural)\n"
+                "Variant  Score (REU)\n"
+                "Rank  Variant\n"
+                "=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            )
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        if mod == "protocols.sample":
+            (out_dir / "06_sample.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "06_sample.json").write_text(
+                json.dumps({"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -12.0}}}}}),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        if mod == "protocols.dock":
+            in_path = Path(cmd[3])
+            dock_path = out_dir / f"{in_path.stem}_docked{in_path.suffix}"
+            dock_path.write_text(in_path.read_text(encoding="utf-8"), encoding="utf-8")
+            (out_dir / "07_dock.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (out_dir / "07_dock.json").write_text(
+                json.dumps({"best_metrics": {"interface_energy": -14.0, "sc": 0.6, "rmsd": 0.4}}),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        if mod == "protocols.dissociate":
+            (out_dir / "08_dissociate.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            per_dist = [{"distance": 0.0, "mean_dg": -12.0}] + [
+                {"distance": float(d), "mean_dg": -12.0 + float(d)}
+                for d in scenario_data["distances"]
+            ]
+            (out_dir / "08_dissociate.json").write_text(
+                json.dumps(
+                    {
+                        "summary": {"mean_bound_dg_reu": -12.0, "mean_auc_reu_ang": -20.0},
+                        "per_distance": per_dist,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            text = "> Waters : kept 2 waters (structural)\n=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+
+        raise AssertionError(f"Unexpected module {mod}")
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fake_streaming)
+    monkeypatch.setattr(st, "_run_quiet_capture_step", lambda _cmd, _log: (0, "", ""))
+
+    passed, results, kept = st.run_stresstest(
+        output_dir=str(out_dir),
+        mock=True,
+        seed=seed,
+        quiet=False,
+    )
+    assert passed, [r for r in results if r.status != "PASS"]
+    assert len(results) == 9
+    assert kept == str(out_dir.resolve())
+    assert (out_dir / "mock_grid.pdb").is_file()
+    assert (out_dir / "mock_scenario.json").is_file()
+
+    out_text = capsys.readouterr().out
+    assert "> Mode      : mock (grid_nodes)\n" in out_text
+    assert f"> Seed      : {seed}\n" in out_text
+    assert "=== MOCK SCENARIO ===" in out_text
+    assert "\n\n\n" not in out_text
+
+    # Verify strict per-step flag matrix
+    assert "--smallshear" in seen_cmds["protocols.relax"]
+    assert "--smallshear" not in seen_cmds["protocols.score"]
+    assert "--smallshear" not in seen_cmds["protocols.mutate"]
+    assert "--smallshear" in seen_cmds["protocols.sample"]
+    assert "--smallshear" in seen_cmds["protocols.dock"]
+    assert "--smallshear" in seen_cmds["protocols.dissociate"]
+
+    assert "--reference" not in seen_cmds["protocols.score"]
+    assert "--pull-mode" not in seen_cmds["protocols.dock"]
+    assert "--pull-mode" in seen_cmds["protocols.sample"]
+    assert "--pull-mode" in seen_cmds["protocols.dissociate"]
+    assert "--distances" in seen_cmds["protocols.dissociate"]
+    assert "--distances" not in seen_cmds["protocols.sample"]
+    assert "--torsion-iterations" not in seen_cmds["protocols.score"]
+    assert "--seed" not in seen_cmds["protocols.score"]

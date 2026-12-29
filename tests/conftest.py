@@ -30,6 +30,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download.",
     )
     group.addoption(
+        "--stresstest-mock",
+        action="store_true",
+        default=False,
+        help="Run the opt-in offline randomized --mock grid stress test.",
+    )
+    group.addoption(
+        "--stresstest-seed",
+        type=int,
+        default=None,
+        help="Random seed forwarded to run_stresstest (for --stresstest-mock or --stresstest).",
+    )
+    group.addoption(
         "--stresstest-platform",
         default="auto",
         choices=("auto", "CUDA", "OpenCL", "CPU", "Reference"),
@@ -38,9 +50,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if config.getoption("--stresstest"):
+    if config.getoption("--stresstest") or config.getoption("--stresstest-mock"):
         return
-    skip_marker = pytest.mark.skip(reason="need --stresstest option to run")
+    skip_marker = pytest.mark.skip(reason="need --stresstest or --stresstest-mock option to run")
     for item in items:
         if "stresstest" in item.keywords:
             item.add_marker(skip_marker)

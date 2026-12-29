@@ -1,10 +1,12 @@
-"""Built-in live-RCSB 1ATP end-to-end stress test runner for 2Fast2Relax."""
+"""Built-in live-RCSB 1ATP and offline --mock grid end-to-end stress test runner for 2Fast2Relax."""
 
 from __future__ import annotations
 
 import argparse
 import gzip
 import json
+import math
+import random
 import re
 import shutil
 import subprocess
@@ -13,7 +15,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from core.cli import format_elapsed, windows_to_wsl_path
@@ -25,6 +27,8 @@ from core.console import (
     print_section,
     print_warn,
 )
+from core.constants import CANONICAL_AA_1TO3, CANONICAL_AA_ORDER, WATER_RESIDUES
+from core.grid_nodes import MOCK_STRESSTEST_NODES, build_mock_pdb
 
 RCSB_1ATP_URL = "https://files.rcsb.org/download/1ATP.cif.gz"
 DEFAULT_GROUP_A = "A,C,D"
@@ -35,6 +39,12 @@ DEFAULT_CLONES = 2
 DEFAULT_DISTANCES = ("1", "2", "4")
 DEFAULT_SEED = 42
 
+MOCK_MIN_ITERS = 10
+MOCK_PROCESS_STEPS = 500
+_MOCK_DISTANCE_POOL = ("0.5", "1", "1.5", "2", "3", "4", "5")
+_METAL_RESNAMES = frozenset({"ZN", "MG", "CA", "FE", "MN", "CO", "NI", "CU"})
+_CANONICAL_AA_3TO1 = {v: k for k, v in CANONICAL_AA_1TO3.items()}
+
 _SECTION_HEADER_RE = re.compile(r"^=== .+ ===$")
 _PROTOCOL_BANNER_RE = re.compile(r"^=== 2FAST2RELAX : (.+) ===$")
 _WATERS_KEPT_RE = re.compile(r"\bkept \d+ waters? \(")
@@ -42,6 +52,8 @@ _CLONE_HASH_RE = re.compile(r"Clone #\d+")
 _BAD_SINGULAR_RE = re.compile(
     r"(?<![\d.])1 (?:residues|clones|variants|rows|contacts|waters|cycles|points)\b"
 )
+_REMARK3_CHROMOPHORE_RE = re.compile(r"REMARK\s+3\s+FIXED_CHROMOPHORE\b")
+_REMARK3_PARAMS_RE = re.compile(r"REMARK\s+3\s+ROSETTA_PARAMS\b")
 _FORBIDDEN_LOG_MARKERS = (
     "PyRosetta-4",
     "core.init:",
@@ -60,6 +72,299 @@ class StepResult:
     detail: str
     log_path: str | None = None
     errors: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class MockScenario:
+    """Randomized, physically valid single-pass scenario for --mock stress tests."""
+
+    seed: int
+    out_ext: str
+    group_a: str
+    group_b: str
+    mutations: str
+    expected_mutant_tags: tuple[str, ...]
+    clones: int
+    distances: tuple[str, ...]
+    pull_mode: str
+    scorefxn: str
+    score_waters: bool
+    jitter_scale: float
+    smallshear: float
+    reference: str | None
+
+
+def _tokenize_cif_line(line: str) -> list[str]:
+    """Tokenize a single mmCIF data row, preserving unquoted apostrophes (e.g. O5')."""
+    tokens: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        while i < n and line[i].isspace():
+            i += 1
+        if i >= n or line[i] == "#":
+            break
+        ch = line[i]
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            start = i
+            while i < n:
+                if line[i] == quote and (i + 1 == n or line[i + 1].isspace()):
+                    break
+                i += 1
+            tokens.append(line[start:i])
+            if i < n and line[i] == quote:
+                i += 1
+        else:
+            start = i
+            while i < n and not line[i].isspace():
+                i += 1
+            tokens.append(line[start:i])
+    return tokens
+
+
+def _parse_processed_atoms(
+    path: Path,
+) -> list[tuple[str, int, str, str, tuple[float, float, float]]]:
+    """Parse (chain_id, resnum, resname, element, (x, y, z)) from a .cif or .pdb file."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    atoms: list[tuple[str, int, str, str, tuple[float, float, float]]] = []
+
+    if path.suffix.lower() in {".cif", ".mmcif"}:
+        lines = text.splitlines()
+        in_loop = False
+        cols: list[str] = []
+        reading_atom_site = False
+        for raw in lines:
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#"):
+                if reading_atom_site:
+                    in_loop = False
+                    reading_atom_site = False
+                    cols = []
+                continue
+            if stripped == "loop_":
+                in_loop = True
+                reading_atom_site = False
+                cols = []
+                continue
+            if in_loop and stripped.startswith("_"):
+                if reading_atom_site:
+                    in_loop = False
+                    reading_atom_site = False
+                    cols = []
+                else:
+                    cols.append(stripped.split()[0])
+                    continue
+            if in_loop and cols:
+                if not reading_atom_site:
+                    if any(c.startswith("_atom_site.") for c in cols):
+                        reading_atom_site = True
+                    else:
+                        in_loop = False
+                        cols = []
+                        continue
+                if stripped.startswith(("data_", "save_", "stop_", "global_", "_")):
+                    in_loop = False
+                    reading_atom_site = False
+                    cols = []
+                    continue
+                toks = _tokenize_cif_line(stripped)
+                if len(toks) < len(cols):
+                    continue
+                col_idx = {c: idx for idx, c in enumerate(cols)}
+                group_idx = col_idx.get("_atom_site.group_PDB")
+                if group_idx is not None and toks[group_idx] not in ("ATOM", "HETATM"):
+                    continue
+
+                def _pick(
+                    primary: str,
+                    fallback: str,
+                    _toks: list[str] = toks,
+                    _col_idx: dict[str, int] = col_idx,
+                ) -> str:
+                    for key in (primary, fallback):
+                        idx = _col_idx.get(key)
+                        if idx is not None and _toks[idx] not in (".", "?"):
+                            return _toks[idx]
+                    return ""
+
+                chain = _pick("_atom_site.auth_asym_id", "_atom_site.label_asym_id").strip()
+                resnum_s = _pick("_atom_site.auth_seq_id", "_atom_site.label_seq_id").strip()
+                resname = (
+                    _pick("_atom_site.auth_comp_id", "_atom_site.label_comp_id").strip().upper()
+                )
+                elem_idx = col_idx.get("_atom_site.type_symbol")
+                elem = toks[elem_idx].strip().upper() if elem_idx is not None else ""
+                x_idx = col_idx.get("_atom_site.Cartn_x")
+                y_idx = col_idx.get("_atom_site.Cartn_y")
+                z_idx = col_idx.get("_atom_site.Cartn_z")
+                if x_idx is None or y_idx is None or z_idx is None or not chain or not resnum_s:
+                    continue
+                try:
+                    resnum = int(resnum_s)
+                    x = float(toks[x_idx])
+                    y = float(toks[y_idx])
+                    z = float(toks[z_idx])
+                except ValueError:
+                    continue
+                if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                    continue
+                atoms.append((chain, resnum, resname, elem, (x, y, z)))
+        return atoms
+
+    for raw in text.splitlines():
+        if not raw.startswith(("ATOM  ", "HETATM")) or len(raw) < 54:
+            continue
+        resname = raw[17:20].strip().upper()
+        chain = raw[21].strip()
+        try:
+            resnum = int(raw[22:26].strip())
+            x = float(raw[30:38])
+            y = float(raw[38:46])
+            z = float(raw[46:54])
+        except ValueError:
+            continue
+        if not chain or not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            continue
+        elem = raw[76:78].strip().upper() if len(raw) >= 78 else ""
+        if not elem:
+            atom_field = "".join(ch for ch in raw[12:16].strip() if ch.isalpha())
+            elem = atom_field[:1].upper()
+        atoms.append((chain, resnum, resname, elem, (x, y, z)))
+    return atoms
+
+
+def build_mock_scenario(processed_path: Path, seed: int) -> MockScenario:
+    """Inspect a processed mock-grid structure and derive a seeded, physically valid scenario."""
+    rng = random.Random(seed)
+    out_ext = rng.choice((".cif", ".pdb"))
+
+    atoms = _parse_processed_atoms(processed_path)
+    heavy_atoms = [a for a in atoms if a[3].upper() != "H"]
+
+    chain_resnames: dict[str, set[str]] = {}
+    chain_heavy: dict[str, list[tuple[float, float, float]]] = {}
+    metal_coords: list[tuple[float, float, float]] = []
+    residue_heavy: dict[tuple[str, int, str], list[tuple[float, float, float]]] = {}
+
+    for chain, resnum, resname, _elem, xyz in heavy_atoms:
+        chain_resnames.setdefault(chain, set()).add(resname)
+        chain_heavy.setdefault(chain, []).append(xyz)
+        if resname in _METAL_RESNAMES:
+            metal_coords.append(xyz)
+        residue_heavy.setdefault((chain, resnum, resname), []).append(xyz)
+
+    excluded_chains = {
+        ch for ch, rns in chain_resnames.items() if rns <= WATER_RESIDUES or rns <= _METAL_RESNAMES
+    }
+    eligible_chains = sorted(ch for ch in chain_heavy if ch not in excluded_chains)
+
+    # Identify chain pairs bridged by the same metal ion (<= 2.8 Å)
+    metal_cutoff_sq = 2.8 * 2.8
+    metal_bridged: set[tuple[str, str]] = set()
+    for mx, my, mz in metal_coords:
+        coord_chains: list[str] = []
+        for ch in eligible_chains:
+            for ax, ay, az in chain_heavy[ch]:
+                dx, dy, dz = ax - mx, ay - my, az - mz
+                if dx * dx + dy * dy + dz * dz <= metal_cutoff_sq:
+                    coord_chains.append(ch)
+                    break
+        for i in range(len(coord_chains)):
+            for j in range(i + 1, len(coord_chains)):
+                metal_bridged.add((coord_chains[i], coord_chains[j]))
+
+    # Find contacting non-metal-bridged chain pairs (<= 5.0 Å)
+    contact_cutoff_sq = 5.0 * 5.0
+    eligible_pairs: list[tuple[str, str]] = []
+    for i in range(len(eligible_chains)):
+        c1 = eligible_chains[i]
+        coords1 = chain_heavy[c1]
+        for j in range(i + 1, len(eligible_chains)):
+            c2 = eligible_chains[j]
+            if (c1, c2) in metal_bridged:
+                continue
+            coords2 = chain_heavy[c2]
+            in_contact = False
+            for x1, y1, z1 in coords1:
+                for x2, y2, z2 in coords2:
+                    dx, dy, dz = x1 - x2, y1 - y2, z1 - z2
+                    if dx * dx + dy * dy + dz * dz <= contact_cutoff_sq:
+                        in_contact = True
+                        break
+                if in_contact:
+                    break
+            if in_contact:
+                eligible_pairs.append((c1, c2))
+
+    if not eligible_pairs:
+        raise RuntimeError(
+            f"No eligible contacting non-metal-bridged interface pairs found in {processed_path}."
+        )
+
+    group_a, group_b = rng.choice(eligible_pairs)
+    if rng.random() < 0.5:
+        group_a, group_b = group_b, group_a
+
+    # Collect canonical 20-AA protein residues not coordinating any metal (<= 2.8 Å)
+    eligible_residues: list[tuple[str, int, str]] = []
+    for (chain, resnum, resname), coords in sorted(residue_heavy.items()):
+        if resname not in _CANONICAL_AA_3TO1:
+            continue
+        coords_metal = False
+        for ax, ay, az in coords:
+            for mx, my, mz in metal_coords:
+                dx, dy, dz = ax - mx, ay - my, az - mz
+                if dx * dx + dy * dy + dz * dz <= metal_cutoff_sq:
+                    coords_metal = True
+                    break
+            if coords_metal:
+                break
+        if not coords_metal:
+            eligible_residues.append((chain, resnum, resname))
+
+    if len(eligible_residues) < 2:
+        raise RuntimeError(
+            f"Fewer than 2 eligible non-coordinating protein residues found in {processed_path}."
+        )
+
+    picked = rng.sample(eligible_residues, k=2)
+    mut_tokens: list[str] = []
+    mut_tags: list[str] = []
+    for chain, resnum, wt_aa3 in picked:
+        wt_aa1 = _CANONICAL_AA_3TO1[wt_aa3]
+        target_pool = [aa for aa in CANONICAL_AA_ORDER if aa not in {wt_aa1, "C", "P"}]
+        target_aa1 = rng.choice(target_pool)
+        mut_tokens.append(f"{chain}:{resnum}{target_aa1}")
+        mut_tags.append(f"{chain}_{wt_aa1}{resnum}{target_aa1}")
+
+    clones = rng.choice((1, 2))
+    distances = tuple(sorted(rng.sample(_MOCK_DISTANCE_POOL, k=rng.choice((2, 3))), key=float))
+    pull_mode = rng.choice(("svd", "com"))
+    scorefxn = rng.choice(("ref2015_cart", "ref2015"))
+    score_waters = rng.choice((False, True))
+    jitter_scale = rng.choice((0.5, 1.0, 1.5))
+    smallshear = rng.choice((0.0, 0.5, 1.0))
+    reference = rng.choice((None, "initial", "current"))
+
+    return MockScenario(
+        seed=seed,
+        out_ext=out_ext,
+        group_a=group_a,
+        group_b=group_b,
+        mutations=",".join(mut_tokens),
+        expected_mutant_tags=tuple(mut_tags),
+        clones=clones,
+        distances=distances,
+        pull_mode=pull_mode,
+        scorefxn=scorefxn,
+        score_waters=score_waters,
+        jitter_scale=jitter_scale,
+        smallshear=smallshear,
+        reference=reference,
+    )
 
 
 def fetch_1atp_cif(
@@ -172,15 +477,133 @@ def validate_csv_and_json(csv_path: Path, json_path: Path) -> tuple[dict | None,
 
 def _require_float(mapping: dict, key: str, label: str, errors: list[str]) -> float | None:
     val = mapping.get(key)
-    if not isinstance(val, (int, float)) or isinstance(val, bool):
-        errors.append(f"Missing numeric field {label} ({key})")
+    if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
+        errors.append(f"Missing or non-finite numeric field {label} ({key})")
         return None
     return float(val)
 
 
-def validate_physics_bounds(step_name: str, payload: dict) -> list[str]:
+def validate_physics_bounds(
+    step_name: str,
+    payload: dict,
+    *,
+    scenario: MockScenario | None = None,
+) -> list[str]:
     """Check scientific sanity bounds against a protocol's exported JSON payload."""
     errors: list[str] = []
+
+    if scenario is not None:
+        if step_name == "relax":
+            summary = payload.get("summary")
+            if not isinstance(summary, dict):
+                return ["Missing 'summary' object in relax JSON"]
+            _require_float(summary, "final_score", "summary.final_score", errors)
+            ca_rmsd = _require_float(summary, "final_ca_rmsd", "summary.final_ca_rmsd", errors)
+            lig_rmsd = _require_float(
+                summary, "final_ligand_heavy_rmsd", "summary.final_ligand_heavy_rmsd", errors
+            )
+            met_dd = _require_float(
+                summary, "final_metal_contact_max_dd", "summary.final_metal_contact_max_dd", errors
+            )
+            chrom_rmsd = _require_float(
+                summary, "final_chromophore_rmsd", "summary.final_chromophore_rmsd", errors
+            )
+            nuc_rmsd = _require_float(
+                summary, "final_nucleic_heavy_rmsd", "summary.final_nucleic_heavy_rmsd", errors
+            )
+            if ca_rmsd is not None and not (ca_rmsd < 1.5):
+                errors.append(f"relax Cα RMSD = {ca_rmsd:.3f} Å (expected < 1.5)")
+            if lig_rmsd is not None and not (lig_rmsd < 1.5):
+                errors.append(f"relax ligand RMSD = {lig_rmsd:.3f} Å (expected < 1.5)")
+            if met_dd is not None and not (met_dd < 0.50):
+                errors.append(f"relax max metal Δd = {met_dd:.3f} Å (expected < 0.50)")
+            if chrom_rmsd is not None and not (chrom_rmsd < 0.50):
+                errors.append(f"relax chromophore RMSD = {chrom_rmsd:.3f} Å (expected < 0.50)")
+            if nuc_rmsd is not None and not (nuc_rmsd < 1.5):
+                errors.append(f"relax nucleic RMSD = {nuc_rmsd:.3f} Å (expected < 1.5)")
+
+        elif step_name == "score":
+            _require_float(payload, "total_score", "total_score", errors)
+            iface = payload.get("interface_metrics")
+            if not isinstance(iface, dict):
+                errors.append("Missing 'interface_metrics' object in score JSON")
+                return errors
+            _require_float(iface, "interface_energy", "interface_metrics.interface_energy", errors)
+            _require_float(iface, "sc", "interface_metrics.sc", errors)
+            dsasa = _require_float(iface, "dSASA", "interface_metrics.dSASA", errors)
+            if dsasa is not None and not (dsasa > 100.0):
+                errors.append(f"score dSASA = {dsasa:.1f} Å² (expected > 100)")
+
+        elif step_name == "mutate":
+            rows = payload.get("global_summary")
+            if not isinstance(rows, list):
+                return ["Missing 'global_summary' list in mutate JSON"]
+            by_var = {r.get("variant"): r for r in rows if isinstance(r, dict)}
+            for tag in scenario.expected_mutant_tags:
+                entry = by_var.get(tag)
+                if not isinstance(entry, dict):
+                    errors.append(f"Missing expected variant {tag!r} in mutate global_summary")
+                    continue
+                ddg = _require_float(entry, "ddg", f"{tag}.ddg", errors)
+                shell_ddg = _require_float(entry, "shell_ddg", f"{tag}.shell_ddg", errors)
+                if ddg is not None and shell_ddg is not None and not (abs(ddg - shell_ddg) < 0.5):
+                    errors.append(
+                        f"mutate {tag} |ΔΔG - ΔShell| = {abs(ddg - shell_ddg):.3f} REU "
+                        "(expected < 0.5)"
+                    )
+
+        elif step_name == "sample":
+            interfaces = payload.get("interfaces")
+            if not isinstance(interfaces, dict) or not interfaces:
+                return ["Missing non-empty 'interfaces' object in sample JSON"]
+            first_iface = next(iter(interfaces.values()))
+            dg_stats = (
+                first_iface.get("summary", {}).get("interface_dG", {})
+                if isinstance(first_iface, dict)
+                else {}
+            )
+            _require_float(dg_stats, "mean", "interfaces.*.summary.interface_dG.mean", errors)
+
+        elif step_name == "dock":
+            best = payload.get("best_metrics")
+            if not isinstance(best, dict):
+                return ["Missing 'best_metrics' object in dock JSON"]
+            _require_float(best, "interface_energy", "best_metrics.interface_energy", errors)
+            _require_float(best, "sc", "best_metrics.sc", errors)
+            rmsd = _require_float(best, "rmsd", "best_metrics.rmsd", errors)
+            if rmsd is not None and not (rmsd < 2.5):
+                errors.append(f"dock best RMSD = {rmsd:.3f} Å (expected < 2.5)")
+
+        elif step_name == "dissociate":
+            summary = payload.get("summary")
+            if not isinstance(summary, dict):
+                errors.append("Missing 'summary' object in dissociate JSON")
+            else:
+                _require_float(summary, "mean_bound_dg_reu", "summary.mean_bound_dg_reu", errors)
+                _require_float(summary, "mean_auc_reu_ang", "summary.mean_auc_reu_ang", errors)
+
+            per_dist = payload.get("per_distance")
+            if not isinstance(per_dist, list):
+                errors.append("Missing 'per_distance' list in dissociate JSON")
+            else:
+                dg_by_dist: dict[float, float] = {}
+                for row in per_dist:
+                    if isinstance(row, dict) and isinstance(row.get("distance"), (int, float)):
+                        val = row.get("mean_dg")
+                        if (
+                            isinstance(val, (int, float))
+                            and not isinstance(val, bool)
+                            and math.isfinite(float(val))
+                        ):
+                            dg_by_dist[round(float(row["distance"]), 4)] = float(val)
+                expected_dists = [0.0, *(round(float(d), 4) for d in scenario.distances)]
+                for dist_val in expected_dists:
+                    if dist_val not in dg_by_dist:
+                        errors.append(
+                            f"Missing or non-finite {dist_val:g} Å entry in dissociate per_distance"
+                        )
+
+        return errors
 
     if step_name == "relax":
         summary = payload.get("summary")
@@ -297,7 +720,11 @@ def validate_physics_bounds(step_name: str, payload: dict) -> list[str]:
             for row in per_dist:
                 if isinstance(row, dict) and isinstance(row.get("distance"), (int, float)):
                     val = row.get("mean_dg")
-                    if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    if (
+                        isinstance(val, (int, float))
+                        and not isinstance(val, bool)
+                        and math.isfinite(float(val))
+                    ):
                         dg_by_dist[round(float(row["distance"]), 4)] = float(val)
             d0 = dg_by_dist.get(0.0)
             d4 = dg_by_dist.get(4.0)
@@ -418,7 +845,13 @@ def _module_cmd(module_name: str, *args: str) -> list[str]:
     return [sys.executable, "-m", f"protocols.{module_name}", *args]
 
 
-def _step_summary_detail(step_name: str, payload: dict | None, errors: list[str]) -> str:
+def _step_summary_detail(
+    step_name: str,
+    payload: dict | None,
+    errors: list[str],
+    *,
+    scenario: MockScenario | None = None,
+) -> str:
     if errors:
         return errors[0]
     if payload is None:
@@ -434,9 +867,8 @@ def _step_summary_detail(step_name: str, payload: dict | None, errors: list[str]
         )
     if step_name == "mutate":
         by_var = {r.get("variant"): r for r in payload.get("global_summary", [])}
-        parts = [
-            f"{tag} = {by_var[tag]['ddg']:+.2f}" for tag in ("A_S100A", "A_R120G") if tag in by_var
-        ]
+        tags = scenario.expected_mutant_tags if scenario is not None else ("A_S100A", "A_R120G")
+        parts = [f"{tag} = {by_var[tag]['ddg']:+.2f}" for tag in tags if tag in by_var]
         return join_parts(*parts) or "ok"
     if step_name == "sample":
         first = next(iter(payload.get("interfaces", {}).values()), {})
@@ -458,8 +890,19 @@ def run_stresstest(
     platform: str = "auto",
     keep_files: bool = False,
     quiet: bool = False,
+    mock: bool = False,
+    seed: int | None = None,
 ) -> tuple[bool, list[StepResult], str | None]:
-    """Run the 9-step live-RCSB 1ATP stress test and return (passed, results, kept_dir)."""
+    """Run the 9-step 1ATP or offline --mock grid stress test and return (passed, results, kept_dir)."""
+    if mock and input_path is not None:
+        raise RuntimeError("Cannot combine --mock with --input.")
+
+    eff_seed = (
+        int(seed)
+        if seed is not None
+        else (random.SystemRandom().randrange(1, 2**31 - 1) if mock else DEFAULT_SEED)
+    )
+
     t_all = time.perf_counter()
     explicit_dir = output_dir is not None
     if explicit_dir:
@@ -476,43 +919,68 @@ def run_stresstest(
     kept_dir: str | None = None
 
     try:
-        if input_path is not None:
+        if mock:
+            out_ext = random.Random(eff_seed).choice((".cif", ".pdb"))
+            resolved_input = workdir / "mock_grid.pdb"
+            resolved_input.write_text(build_mock_pdb(list(MOCK_STRESSTEST_NODES)), encoding="utf-8")
+            input_source = f"{resolved_input.name} (offline grid)"
+        elif input_path is not None:
+            out_ext = ".cif"
             resolved_input = Path(windows_to_wsl_path(input_path)).resolve()
             if not resolved_input.is_file():
                 raise RuntimeError(f"Input file not found: {resolved_input}")
             input_source = f"{resolved_input} (local)"
         else:
+            out_ext = ".cif"
             resolved_input = workdir / "1ATP.cif.gz"
             fetch_1atp_cif(resolved_input)
             input_source = f"{RCSB_1ATP_URL} -> {resolved_input.name}"
 
         if not quiet:
             print_protocol_banner("STRESSTEST", leading_blank=True)
-            print_kv_block(
-                [
-                    ("Input", input_source),
-                    ("Directory", str(workdir)),
-                    ("Platform", platform),
-                    ("Keep files", "on" if keep_files else None),
-                    (
-                        "Parameters",
-                        [
-                            f"group_a = {DEFAULT_GROUP_A}",
-                            f"group_b = {DEFAULT_GROUP_B}",
-                            f"mutations = {DEFAULT_MUTATIONS}",
-                            f"scale = {DEFAULT_RELAX_SCALE}",
-                            f"clones = {DEFAULT_CLONES}",
-                            f"distances = {' '.join(DEFAULT_DISTANCES)}",
-                            f"seed = {DEFAULT_SEED}",
-                        ],
-                    ),
-                ]
-            )
+            if mock:
+                print_kv_block(
+                    [
+                        ("Mode", "mock (grid_nodes)"),
+                        ("Input", input_source),
+                        ("Directory", str(workdir)),
+                        ("Platform", platform),
+                        ("Seed", str(eff_seed)),
+                        ("Keep files", "on" if keep_files else None),
+                    ]
+                )
+            else:
+                print_kv_block(
+                    [
+                        ("Input", input_source),
+                        ("Directory", str(workdir)),
+                        ("Platform", platform),
+                        ("Keep files", "on" if keep_files else None),
+                        (
+                            "Parameters",
+                            [
+                                f"group_a = {DEFAULT_GROUP_A}",
+                                f"group_b = {DEFAULT_GROUP_B}",
+                                f"mutations = {DEFAULT_MUTATIONS}",
+                                f"scale = {DEFAULT_RELAX_SCALE}",
+                                f"clones = {DEFAULT_CLONES}",
+                                f"distances = {' '.join(DEFAULT_DISTANCES)}",
+                                f"seed = {eff_seed}",
+                            ],
+                        ),
+                    ]
+                )
 
-        processed_cif = workdir / "1ATP_processed.cif"
-        relaxed_cif = workdir / "1ATP_processed_relaxed.cif"
-        mutants_dir = workdir / "1ATP_processed_relaxed_mutants"
-        docked_cif = workdir / "1ATP_processed_relaxed_docked.cif"
+        if mock:
+            processed_path = workdir / f"mock_grid_processed{out_ext}"
+            relaxed_path = workdir / f"mock_grid_processed_relaxed{out_ext}"
+            mutants_dir = workdir / "mock_grid_processed_relaxed_mutants"
+            docked_path = workdir / f"mock_grid_processed_relaxed_docked{out_ext}"
+        else:
+            processed_path = workdir / "1ATP_processed.cif"
+            relaxed_path = workdir / "1ATP_processed_relaxed.cif"
+            mutants_dir = workdir / "1ATP_processed_relaxed_mutants"
+            docked_path = workdir / "1ATP_processed_relaxed_docked.cif"
 
         def _skip(index: int, name: str, reason: str) -> None:
             results.append(
@@ -550,15 +1018,38 @@ def run_stresstest(
         # Step 2: process
         log2 = logs_dir / "02_process.log"
         t0 = time.perf_counter()
-        rc2, text2 = _run_streaming_step(
-            _module_cmd(
+        if mock:
+            process_cmd = _module_cmd(
                 "process",
                 str(resolved_input),
                 "--output",
-                str(processed_cif),
+                str(processed_path),
+                "--ligand-smiles",
+                "LIG=CCO",
+                "--waters",
+                "keep",
+                "--hydration",
+                "structural",
+                "--glycans",
+                "exclude",
+                "--steps",
+                str(MOCK_PROCESS_STEPS),
+                "--seed",
+                str(eff_seed),
                 "--platform",
                 platform,
-            ),
+            )
+        else:
+            process_cmd = _module_cmd(
+                "process",
+                str(resolved_input),
+                "--output",
+                str(processed_path),
+                "--platform",
+                platform,
+            )
+        rc2, text2 = _run_streaming_step(
+            process_cmd,
             log2,
             quiet=quiet,
             step_index=2,
@@ -568,18 +1059,38 @@ def run_stresstest(
         if rc2 != 0:
             errs2.append(f"exit code {rc2}")
         errs2.extend(validate_log_contracts("process", text2))
-        if not processed_cif.is_file():
-            errs2.append(f"Missing processed structure: {processed_cif.name}")
-        atp_params = sorted(workdir.glob("*_ATP.params"))
-        if not atp_params:
-            errs2.append("Missing generated *_ATP.params file")
+        if not processed_path.is_file():
+            errs2.append(f"Missing processed structure: {processed_path.name}")
+        if mock:
+            if processed_path.is_file():
+                proc_text = processed_path.read_text(encoding="utf-8", errors="replace")
+                if not _REMARK3_CHROMOPHORE_RE.search(proc_text):
+                    errs2.append("Missing REMARK 3 FIXED_CHROMOPHORE in processed structure")
+                if not _REMARK3_PARAMS_RE.search(proc_text):
+                    errs2.append("Missing REMARK 3 ROSETTA_PARAMS in processed structure")
+            lig_params = sorted(workdir.glob("*_LIG.params"))
+            cro_params = sorted(workdir.glob("*_CRO.params"))
+            if not lig_params:
+                errs2.append("Missing generated *_LIG.params file")
+            if not cro_params:
+                errs2.append("Missing generated *_CRO.params file")
+            detail2 = (
+                errs2[0]
+                if errs2
+                else f"{processed_path.name} ··· {lig_params[0].name} ··· {cro_params[0].name}"
+            )
+        else:
+            atp_params = sorted(workdir.glob("*_ATP.params"))
+            if not atp_params:
+                errs2.append("Missing generated *_ATP.params file")
+            detail2 = errs2[0] if errs2 else f"{processed_path.name} ··· {atp_params[0].name}"
         results.append(
             StepResult(
                 index=2,
                 name="process",
                 status="PASS" if not errs2 else "FAIL",
                 elapsed_s=time.perf_counter() - t0,
-                detail=errs2[0] if errs2 else f"{processed_cif.name} ··· {atp_params[0].name}",
+                detail=detail2,
                 log_path=str(log2),
                 errors=errs2,
             )
@@ -588,6 +1099,7 @@ def run_stresstest(
 
         # Step 3: relax
         relax_ok = False
+        scenario: MockScenario | None = None
         if not process_ok:
             for idx, nm in (
                 (3, "relax"),
@@ -600,25 +1112,70 @@ def run_stresstest(
             ):
                 _skip(idx, nm, "skipped (process failed)")
         else:
+            if mock:
+                scenario = build_mock_scenario(processed_path, eff_seed)
+                (workdir / "mock_scenario.json").write_text(
+                    json.dumps(asdict(scenario), indent=2) + "\n", encoding="utf-8"
+                )
+                if not quiet:
+                    print_section("MOCK SCENARIO")
+                    print_kv_block(
+                        [
+                            ("Seed", str(scenario.seed)),
+                            ("Format", scenario.out_ext),
+                            ("Interface", f"{scenario.group_a} vs {scenario.group_b}"),
+                            ("Mutations", scenario.mutations),
+                            (
+                                "Scorefunction",
+                                f"{scenario.scorefxn}"
+                                f"{' (with waters)' if scenario.score_waters else ''}",
+                            ),
+                            ("Clones", str(scenario.clones)),
+                            ("Distances", " ".join(scenario.distances)),
+                            ("Pull mode", scenario.pull_mode.upper()),
+                            ("Jitter scale", f"{scenario.jitter_scale:g}"),
+                            ("SmallShear", f"{scenario.smallshear:g}"),
+                            ("Reference", scenario.reference or "ramp"),
+                        ]
+                    )
+
             log3 = logs_dir / "03_relax.log"
             csv3 = workdir / "03_relax.csv"
             json3 = workdir / "03_relax.json"
             t0 = time.perf_counter()
+            relax_args: list[str] = [
+                str(processed_path),
+                "--output-directory",
+                str(workdir),
+                "--relax-scale",
+                str(DEFAULT_RELAX_SCALE),
+                "--seed",
+                str(eff_seed),
+                "--output-csv",
+                str(csv3),
+                "--output-json",
+                str(json3),
+            ]
+            if scenario is not None:
+                relax_args.extend(
+                    [
+                        "--scorefunction",
+                        scenario.scorefxn,
+                        "--smallshear",
+                        f"{scenario.smallshear:g}",
+                        "--torsion-iterations",
+                        str(MOCK_MIN_ITERS),
+                        "--cartesian-iterations",
+                        str(MOCK_MIN_ITERS),
+                    ]
+                )
+                if scenario.score_waters:
+                    relax_args.append("--score-waters")
+                if scenario.reference is not None:
+                    relax_args.extend(["--reference", scenario.reference])
+
             rc3, text3 = _run_streaming_step(
-                _module_cmd(
-                    "relax",
-                    str(processed_cif),
-                    "--output-directory",
-                    str(workdir),
-                    "--relax-scale",
-                    str(DEFAULT_RELAX_SCALE),
-                    "--seed",
-                    str(DEFAULT_SEED),
-                    "--output-csv",
-                    str(csv3),
-                    "--output-json",
-                    str(json3),
-                ),
+                _module_cmd("relax", *relax_args),
                 log3,
                 quiet=quiet,
                 step_index=3,
@@ -628,19 +1185,29 @@ def run_stresstest(
             if rc3 != 0:
                 errs3.append(f"exit code {rc3}")
             errs3.extend(validate_log_contracts("relax", text3))
-            if not relaxed_cif.is_file():
-                errs3.append(f"Missing relaxed structure: {relaxed_cif.name}")
+            if not relaxed_path.is_file():
+                errs3.append(f"Missing relaxed structure: {relaxed_path.name}")
+            elif scenario is not None:
+                rel_text = relaxed_path.read_text(encoding="utf-8", errors="replace")
+                if not _REMARK3_CHROMOPHORE_RE.search(rel_text):
+                    errs3.append("Missing REMARK 3 FIXED_CHROMOPHORE in relaxed structure")
+                if not _REMARK3_PARAMS_RE.search(rel_text):
+                    errs3.append("Missing REMARK 3 ROSETTA_PARAMS in relaxed structure")
+            if scenario is not None:
+                for token in ("Ligand (Å)", "Metal Δd (Å)", "CYS 2 -> CYZ", "CRO"):
+                    if token not in text3:
+                        errs3.append(f"Missing expected mock relax marker {token!r} in log")
             payload3, ej3 = validate_csv_and_json(csv3, json3)
             errs3.extend(ej3)
             if payload3 is not None:
-                errs3.extend(validate_physics_bounds("relax", payload3))
+                errs3.extend(validate_physics_bounds("relax", payload3, scenario=scenario))
             results.append(
                 StepResult(
                     index=3,
                     name="relax",
                     status="PASS" if not errs3 else "FAIL",
                     elapsed_s=time.perf_counter() - t0,
-                    detail=_step_summary_detail("relax", payload3, errs3),
+                    detail=_step_summary_detail("relax", payload3, errs3, scenario=scenario),
                     log_path=str(log3),
                     errors=errs3,
                 )
@@ -658,143 +1225,182 @@ def run_stresstest(
                 ):
                     _skip(idx, nm, "skipped (relax failed)")
             else:
+                eff_group_a = scenario.group_a if scenario is not None else DEFAULT_GROUP_A
+                eff_group_b = scenario.group_b if scenario is not None else DEFAULT_GROUP_B
+                eff_mutations = scenario.mutations if scenario is not None else DEFAULT_MUTATIONS
+                eff_clones = scenario.clones if scenario is not None else DEFAULT_CLONES
+                eff_distances = scenario.distances if scenario is not None else DEFAULT_DISTANCES
+
+                score_args = [
+                    str(relaxed_path),
+                    "--interface",
+                    "--group-a",
+                    eff_group_a,
+                    "--group-b",
+                    eff_group_b,
+                    "--output-csv",
+                    str(workdir / "04_score.csv"),
+                    "--output-json",
+                    str(workdir / "04_score.json"),
+                ]
+                mutate_args = [
+                    str(relaxed_path),
+                    "--mutate",
+                    eff_mutations,
+                    "--relax",
+                    "local",
+                    "--relax-scale",
+                    str(DEFAULT_RELAX_SCALE),
+                    "--interface",
+                    "--group-a",
+                    eff_group_a,
+                    "--group-b",
+                    eff_group_b,
+                    "--seed",
+                    str(eff_seed),
+                    "--output-directory",
+                    str(workdir),
+                    "--output-csv",
+                    str(workdir / "05_mutate.csv"),
+                    "--output-json",
+                    str(workdir / "05_mutate.json"),
+                ]
+                sample_args = [
+                    str(relaxed_path),
+                    "--group-a",
+                    eff_group_a,
+                    "--group-b",
+                    eff_group_b,
+                    "--clones",
+                    str(eff_clones),
+                    "--relax",
+                    "local",
+                    "--relax-scale",
+                    str(DEFAULT_RELAX_SCALE),
+                    "--seed",
+                    str(eff_seed),
+                    "--output-directory",
+                    str(workdir),
+                    "--output-csv",
+                    str(workdir / "06_sample.csv"),
+                    "--output-json",
+                    str(workdir / "06_sample.json"),
+                ]
+                dock_args = [
+                    str(relaxed_path),
+                    "--group-a",
+                    eff_group_a,
+                    "--group-b",
+                    eff_group_b,
+                    "--clones",
+                    str(eff_clones),
+                    "--relax",
+                    "local",
+                    "--relax-scale",
+                    str(DEFAULT_RELAX_SCALE),
+                    "--seed",
+                    str(eff_seed),
+                    "--output-directory",
+                    str(workdir),
+                    "--output-csv",
+                    str(workdir / "07_dock.csv"),
+                    "--output-json",
+                    str(workdir / "07_dock.json"),
+                ]
+                dissociate_args = [
+                    str(relaxed_path),
+                    "--group-a",
+                    eff_group_a,
+                    "--group-b",
+                    eff_group_b,
+                    "--clones",
+                    str(eff_clones),
+                    "--distances",
+                    *eff_distances,
+                    "--relax",
+                    "local",
+                    "--relax-scale",
+                    str(DEFAULT_RELAX_SCALE),
+                    "--seed",
+                    str(eff_seed),
+                    "--output-directory",
+                    str(workdir),
+                    "--output-csv",
+                    str(workdir / "08_dissociate.csv"),
+                    "--output-json",
+                    str(workdir / "08_dissociate.json"),
+                ]
+
+                if scenario is not None:
+                    common_score = ["--scorefunction", scenario.scorefxn]
+                    if scenario.score_waters:
+                        common_score.append("--score-waters")
+                    ref_flags = (
+                        ["--reference", scenario.reference]
+                        if scenario.reference is not None
+                        else []
+                    )
+                    iter_flags = [
+                        "--torsion-iterations",
+                        str(MOCK_MIN_ITERS),
+                        "--cartesian-iterations",
+                        str(MOCK_MIN_ITERS),
+                    ]
+                    iface_sample_flags = [
+                        "--smallshear",
+                        f"{scenario.smallshear:g}",
+                        "--jitter-scale",
+                        f"{scenario.jitter_scale:g}",
+                    ]
+
+                    score_args.extend(common_score)
+                    mutate_args.extend([*common_score, *ref_flags, *iter_flags])
+                    sample_args.extend(
+                        [
+                            *common_score,
+                            *ref_flags,
+                            *iface_sample_flags,
+                            "--pull-mode",
+                            scenario.pull_mode,
+                            *iter_flags,
+                        ]
+                    )
+                    dock_args.extend([*common_score, *ref_flags, *iface_sample_flags, *iter_flags])
+                    dissociate_args.extend(
+                        [
+                            *common_score,
+                            *ref_flags,
+                            *iface_sample_flags,
+                            "--pull-mode",
+                            scenario.pull_mode,
+                            *iter_flags,
+                        ]
+                    )
+
                 downstream_specs: list[tuple[int, str, str, list[str], Path | None, str | None]] = [
-                    (
-                        4,
-                        "score",
-                        "04_score",
-                        _module_cmd(
-                            "score",
-                            str(relaxed_cif),
-                            "--interface",
-                            "--group-a",
-                            DEFAULT_GROUP_A,
-                            "--group-b",
-                            DEFAULT_GROUP_B,
-                            "--output-csv",
-                            str(workdir / "04_score.csv"),
-                            "--output-json",
-                            str(workdir / "04_score.json"),
-                        ),
-                        None,
-                        None,
-                    ),
+                    (4, "score", "04_score", _module_cmd("score", *score_args), None, None),
                     (
                         5,
                         "mutate",
                         "05_mutate",
-                        _module_cmd(
-                            "mutate",
-                            str(relaxed_cif),
-                            "--mutate",
-                            DEFAULT_MUTATIONS,
-                            "--relax",
-                            "local",
-                            "--relax-scale",
-                            str(DEFAULT_RELAX_SCALE),
-                            "--interface",
-                            "--group-a",
-                            DEFAULT_GROUP_A,
-                            "--group-b",
-                            DEFAULT_GROUP_B,
-                            "--seed",
-                            str(DEFAULT_SEED),
-                            "--output-directory",
-                            str(workdir),
-                            "--output-csv",
-                            str(workdir / "05_mutate.csv"),
-                            "--output-json",
-                            str(workdir / "05_mutate.json"),
-                        ),
+                        _module_cmd("mutate", *mutate_args),
                         mutants_dir,
                         "dir",
                     ),
-                    (
-                        6,
-                        "sample",
-                        "06_sample",
-                        _module_cmd(
-                            "sample",
-                            str(relaxed_cif),
-                            "--group-a",
-                            DEFAULT_GROUP_A,
-                            "--group-b",
-                            DEFAULT_GROUP_B,
-                            "--clones",
-                            str(DEFAULT_CLONES),
-                            "--relax",
-                            "local",
-                            "--relax-scale",
-                            str(DEFAULT_RELAX_SCALE),
-                            "--seed",
-                            str(DEFAULT_SEED),
-                            "--output-directory",
-                            str(workdir),
-                            "--output-csv",
-                            str(workdir / "06_sample.csv"),
-                            "--output-json",
-                            str(workdir / "06_sample.json"),
-                        ),
-                        None,
-                        None,
-                    ),
+                    (6, "sample", "06_sample", _module_cmd("sample", *sample_args), None, None),
                     (
                         7,
                         "dock",
                         "07_dock",
-                        _module_cmd(
-                            "dock",
-                            str(relaxed_cif),
-                            "--group-a",
-                            DEFAULT_GROUP_A,
-                            "--group-b",
-                            DEFAULT_GROUP_B,
-                            "--clones",
-                            str(DEFAULT_CLONES),
-                            "--relax",
-                            "local",
-                            "--relax-scale",
-                            str(DEFAULT_RELAX_SCALE),
-                            "--seed",
-                            str(DEFAULT_SEED),
-                            "--output-directory",
-                            str(workdir),
-                            "--output-csv",
-                            str(workdir / "07_dock.csv"),
-                            "--output-json",
-                            str(workdir / "07_dock.json"),
-                        ),
-                        docked_cif,
+                        _module_cmd("dock", *dock_args),
+                        docked_path,
                         "file",
                     ),
                     (
                         8,
                         "dissociate",
                         "08_dissociate",
-                        _module_cmd(
-                            "dissociate",
-                            str(relaxed_cif),
-                            "--group-a",
-                            DEFAULT_GROUP_A,
-                            "--group-b",
-                            DEFAULT_GROUP_B,
-                            "--clones",
-                            str(DEFAULT_CLONES),
-                            "--distances",
-                            *DEFAULT_DISTANCES,
-                            "--relax",
-                            "local",
-                            "--relax-scale",
-                            str(DEFAULT_RELAX_SCALE),
-                            "--seed",
-                            str(DEFAULT_SEED),
-                            "--output-directory",
-                            str(workdir),
-                            "--output-csv",
-                            str(workdir / "08_dissociate.csv"),
-                            "--output-json",
-                            str(workdir / "08_dissociate.json"),
-                        ),
+                        _module_cmd("dissociate", *dissociate_args),
                         None,
                         None,
                     ),
@@ -823,17 +1429,28 @@ def run_stresstest(
                             not artifact_path.is_dir() or not any(artifact_path.iterdir())
                         ):
                             errs.append(f"Missing or empty output directory: {artifact_path.name}")
+                    if (
+                        scenario is not None
+                        and step_name == "dock"
+                        and docked_path.is_file()
+                        and not _REMARK3_CHROMOPHORE_RE.search(
+                            docked_path.read_text(encoding="utf-8", errors="replace")
+                        )
+                    ):
+                        errs.append("Missing REMARK 3 FIXED_CHROMOPHORE in docked structure")
                     payload, ej = validate_csv_and_json(csv_p, json_p)
                     errs.extend(ej)
                     if payload is not None:
-                        errs.extend(validate_physics_bounds(step_name, payload))
+                        errs.extend(validate_physics_bounds(step_name, payload, scenario=scenario))
                     results.append(
                         StepResult(
                             index=idx,
                             name=step_name,
                             status="PASS" if not errs else "FAIL",
                             elapsed_s=time.perf_counter() - t0,
-                            detail=_step_summary_detail(step_name, payload, errs),
+                            detail=_step_summary_detail(
+                                step_name, payload, errs, scenario=scenario
+                            ),
                             log_path=str(log_p),
                             errors=errs,
                         )
@@ -845,7 +1462,7 @@ def run_stresstest(
                     print_section("[9/9] SCORE (QUIET)")
                 t0 = time.perf_counter()
                 rc9, stdout9, stderr9 = _run_quiet_capture_step(
-                    _module_cmd("score", str(relaxed_cif), "--quiet"),
+                    _module_cmd("score", str(relaxed_path), "--quiet"),
                     log9,
                 )
                 errs9: list[str] = []
@@ -921,17 +1538,35 @@ def run_stresstest(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run the live-RCSB 1ATP 9-step end-to-end stress test for 2Fast2Relax."
+        description=(
+            "Run the live-RCSB 1ATP or offline --mock grid 9-step end-to-end "
+            "stress test for 2Fast2Relax."
+        )
     )
     parser.add_argument(
         "--output-directory",
         default=None,
-        help="Directory to store 1ATP.cif.gz, logs, structures, and CSV/JSON exports (default: temp dir)",
+        help="Directory to store inputs, logs, structures, and CSV/JSON exports (default: temp dir)",
     )
-    parser.add_argument(
+    source_group = parser.add_mutually_exclusive_group()
+    source_group.add_argument(
         "--input",
         default=None,
         help="Optional local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download (offline fallback)",
+    )
+    source_group.add_argument(
+        "--mock",
+        action="store_true",
+        help="Run a fast, 100% offline randomized single-pass stress test on core.grid_nodes",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help=(
+            "Random seed (for --mock scenario selection or 1ATP steps; "
+            f"default: random for --mock, {DEFAULT_SEED} for 1ATP)"
+        ),
     )
     parser.add_argument(
         "--platform",
@@ -958,6 +1593,8 @@ def main() -> None:
             platform=args.platform,
             keep_files=args.keep_files,
             quiet=args.quiet,
+            mock=args.mock,
+            seed=args.seed,
         )
     except RuntimeError as exc:
         print_warn(str(exc), stream=sys.stderr)
