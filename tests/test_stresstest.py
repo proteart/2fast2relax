@@ -1246,7 +1246,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
     assert "> Mode      : offline (grid_nodes)\n" in out_text
     assert "> Verbosity : default\n" in out_text
     assert f"> Seed      : {seed}\n" in out_text
-    assert "=== MOCK SCENARIO ===" in out_text
+    assert "=== MOCK SCENARIO ===" not in out_text
     assert "\n\n\n" not in out_text
 
     # Verify strict per-step flag matrix
@@ -1635,7 +1635,8 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
         "verbose:cyz_check",
     ]
     out_text = capsys.readouterr().out
-    assert "STRESS TEST ALL-MODES SUMMARY" in out_text
+    for label in ("QUIET", "DEFAULT", "VERBOSE"):
+        assert f"{label} STRESS TEST SUMMARY" in out_text
 
     # 3. CLI --all flag dispatches verbosity="all"
     seen_cli: list[dict] = []
@@ -1650,3 +1651,119 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
     assert exc_info.value.code == 0
     assert seen_cli[-1]["mode"] == "offline"
     assert seen_cli[-1]["verbosity"] == "all"
+
+
+def test_run_stresstest_offline_quiet_passes_empty_relax_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out_dir = tmp_path / "offline_quiet"
+    seed = 42
+
+    def _fake_quiet_streaming(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=8):
+        del step_index, banner_name, total_steps
+        assert quiet is True
+        mod = cmd[2]
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("", encoding="utf-8")
+
+        if mod == "protocols.cyzpatch":
+            return 0, ""
+
+        if mod == "protocols.process":
+            out_path = Path(cmd[cmd.index("--output") + 1])
+            if out_path.suffix == ".cif":
+                _write_standardized_mock_grid_cif(out_path)
+            else:
+                _write_standardized_mock_grid_pdb(out_path)
+            (out_path.parent / f"{out_path.stem}_LIG.params").write_text(
+                "NAME LIG\n", encoding="utf-8"
+            )
+            (out_path.parent / f"{out_path.stem}_CRO.params").write_text(
+                "NAME CRO\n", encoding="utf-8"
+            )
+            return 0, ""
+
+        if mod == "protocols.relax":
+            in_path = Path(cmd[3])
+            rel_path = out_dir / f"{in_path.stem}_relaxed{in_path.suffix}"
+            rel_path.write_text(in_path.read_text(encoding="utf-8"), encoding="utf-8")
+            _write_fake_exports(
+                out_dir,
+                "03_relax",
+                {
+                    "summary": {
+                        "final_score": -50.0,
+                        "final_ca_rmsd": 0.3,
+                        "final_ligand_heavy_rmsd": 0.2,
+                        "final_metal_contact_max_dd": 0.05,
+                        "final_chromophore_rmsd": 0.1,
+                        "final_nucleic_heavy_rmsd": 0.25,
+                    }
+                },
+            )
+            return 0, ""
+
+        sc = json.loads((out_dir / "mock_scenario.json").read_text(encoding="utf-8"))
+        if mod == "protocols.score":
+            _write_fake_exports(
+                out_dir,
+                "04_score",
+                {
+                    "total_score": -50.0,
+                    "interface_metrics": {"interface_energy": -10.0, "sc": 0.5, "dSASA": 200.0},
+                },
+            )
+        elif mod == "protocols.mutate":
+            in_path = Path(cmd[3])
+            mut_dir = out_dir / f"{in_path.stem}_mutants"
+            mut_dir.mkdir(exist_ok=True)
+            (mut_dir / "mut.pdb").write_text("END\n", encoding="utf-8")
+            _write_fake_exports(
+                out_dir,
+                "05_mutate",
+                {
+                    "global_summary": [
+                        {"variant": tag, "ddg": 0.5, "shell_ddg": 0.5}
+                        for tag in sc["expected_mutant_tags"]
+                    ]
+                },
+            )
+        elif mod == "protocols.sample":
+            _write_fake_exports(
+                out_dir,
+                "06_sample",
+                {"interfaces": {"AB": {"summary": {"interface_dG": {"mean": -12.0}}}}},
+            )
+        elif mod == "protocols.dock":
+            in_path = Path(cmd[3])
+            dock_path = out_dir / f"{in_path.stem}_docked{in_path.suffix}"
+            dock_path.write_text(in_path.read_text(encoding="utf-8"), encoding="utf-8")
+            _write_fake_exports(
+                out_dir,
+                "07_dock",
+                {"best_metrics": {"interface_energy": -14.0, "sc": 0.6, "rmsd": 0.4}},
+            )
+        elif mod == "protocols.dissociate":
+            per_dist = [{"distance": 0.0, "mean_dg": -12.0}] + [
+                {"distance": float(d), "mean_dg": -12.0 + float(d)} for d in sc["distances"]
+            ]
+            _write_fake_exports(
+                out_dir,
+                "08_dissociate",
+                {
+                    "summary": {"mean_bound_dg_reu": -12.0, "mean_auc_reu_ang": -20.0},
+                    "per_distance": per_dist,
+                },
+            )
+        return 0, ""
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fake_quiet_streaming)
+    ok, results, _kept = st.run_stresstest(
+        mode="offline",
+        verbosity="quiet",
+        output_dir=str(out_dir),
+        seed=seed,
+    )
+    assert ok, [r for r in results if r.status != "PASS"]
+    assert all(r.status == "PASS" for r in results)

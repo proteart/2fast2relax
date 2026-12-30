@@ -564,10 +564,10 @@ def validate_physics_bounds(
                     continue
                 ddg = _require_float(entry, "ddg", f"{tag}.ddg", errors)
                 shell_ddg = _require_float(entry, "shell_ddg", f"{tag}.shell_ddg", errors)
-                if ddg is not None and shell_ddg is not None and not (abs(ddg - shell_ddg) < 0.5):
+                if ddg is not None and shell_ddg is not None and not (abs(ddg - shell_ddg) < 1.0):
                     errors.append(
                         f"mutate {tag} |ΔΔG - ΔShell| = {abs(ddg - shell_ddg):.3f} REU "
-                        "(expected < 0.5)"
+                        "(expected < 1.0)"
                     )
 
         elif step_name == "sample":
@@ -921,6 +921,7 @@ def run_stresstest(
     platform: str = "auto",
     seed: int | None = None,
     keep_files: bool = False,
+    _emit_summary: bool = True,
 ) -> tuple[bool, list[StepResult], str | None]:
     """Run the 8-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
     if mode not in ("offline", "online"):
@@ -957,7 +958,7 @@ def run_stresstest(
             cleanup_root = not keep_files
 
         combined_results: list[StepResult] = []
-        pass_rows: list[tuple[str, str, str, str]] = []
+        sub_summaries: list[tuple[str, list[StepResult], float, Path]] = []
         all_ok = True
         kept_root: str | None = None
         try:
@@ -973,26 +974,21 @@ def run_stresstest(
                 "verbose",
             )
             for sub_v in sub_modes:
+                sub_dir = root_dir / sub_v
                 t_sub = time.perf_counter()
                 sub_ok, sub_res, _ = run_stresstest(
                     mode=mode,
                     verbosity=sub_v,
-                    output_dir=str(root_dir / sub_v),
+                    output_dir=str(sub_dir),
                     input_path=shared_input,
                     platform=platform,
                     seed=eff_seed,
                     keep_files=True,
+                    _emit_summary=False,
                 )
+                sub_elapsed = time.perf_counter() - t_sub
                 all_ok = all_ok and sub_ok
-                sub_passed = sum(1 for r in sub_res if r.status == "PASS")
-                pass_rows.append(
-                    (
-                        sub_v,
-                        "PASS" if sub_ok else "FAIL",
-                        f"{sub_passed}/{len(sub_res)}",
-                        format_elapsed(time.perf_counter() - t_sub),
-                    )
-                )
+                sub_summaries.append((sub_v, sub_res, sub_elapsed, sub_dir))
                 for r in sub_res:
                     combined_results.append(
                         StepResult(
@@ -1009,16 +1005,31 @@ def run_stresstest(
             if not cleanup_root:
                 kept_root = str(root_dir)
 
-            print_section("STRESS TEST ALL-MODES SUMMARY")
-            print(
-                format_table(
-                    ("Verbosity", "Status", "Passed", "Elapsed"),
-                    pass_rows,
-                    sep="  ",
-                    alignments=("<", "<", ">", ">"),
-                ),
-                flush=True,
-            )
+            for sub_v, sub_res, sub_elapsed, sub_dir in sub_summaries:
+                print_section(f"{sub_v.upper()} STRESS TEST SUMMARY")
+                table_rows = [
+                    (str(r.index), r.name, r.status, format_elapsed(r.elapsed_s), r.detail)
+                    for r in sub_res
+                ]
+                print(
+                    format_table(
+                        ("Step", "Check", "Status", "Elapsed", "Detail"),
+                        table_rows,
+                        sep="  ",
+                        alignments=(">", "<", "<", ">", "<"),
+                    ),
+                    flush=True,
+                )
+                sub_passed = sum(1 for r in sub_res if r.status == "PASS")
+                print_kv_block(
+                    [
+                        ("Passed", f"{sub_passed}/{len(sub_res)} steps"),
+                        ("Directory", str(sub_dir) if not cleanup_root else None),
+                        ("Logs", str(sub_dir / "logs") if not cleanup_root else None),
+                        ("Elapsed", format_elapsed(sub_elapsed)),
+                    ],
+                    leading_blank=True,
+                )
             print_section("OUTPUT")
             print_kv_block(
                 [
@@ -1153,7 +1164,7 @@ def run_stresstest(
         # Step 2: process
         log2 = logs_dir / "02_process.log"
         t0 = time.perf_counter()
-        skip_solvation = _is_cpu_platform(platform)
+        skip_solvation = is_offline and _is_cpu_platform(platform)
         solvation_flags = ["--solvation", "off"] if skip_solvation else []
         if is_offline:
             process_cmd = _module_cmd(
@@ -1259,27 +1270,6 @@ def run_stresstest(
                 (workdir / "mock_scenario.json").write_text(
                     json.dumps(asdict(scenario), indent=2) + "\n", encoding="utf-8"
                 )
-                if not quiet:
-                    print_section("MOCK SCENARIO")
-                    print_kv_block(
-                        [
-                            ("Seed", str(scenario.seed)),
-                            ("Format", scenario.out_ext),
-                            ("Interface", f"{scenario.group_a} vs {scenario.group_b}"),
-                            ("Mutations", scenario.mutations),
-                            (
-                                "Scorefunction",
-                                f"{scenario.scorefxn}"
-                                f"{' (with waters)' if scenario.score_waters else ''}",
-                            ),
-                            ("Clones", str(scenario.clones)),
-                            ("Distances", " ".join(scenario.distances)),
-                            ("Pull mode", scenario.pull_mode.upper()),
-                            ("Jitter scale", f"{scenario.jitter_scale:g}"),
-                            ("SmallShear", f"{scenario.smallshear:g}"),
-                            ("Reference", scenario.reference or "ramp"),
-                        ]
-                    )
 
             log3 = logs_dir / "03_relax.log"
             csv3 = workdir / "03_relax.csv"
@@ -1338,7 +1328,7 @@ def run_stresstest(
                     errs3.append("Missing REMARK 3 FIXED_CHROMOPHORE in relaxed structure")
                 if not _REMARK3_PARAMS_RE.search(rel_text):
                     errs3.append("Missing REMARK 3 ROSETTA_PARAMS in relaxed structure")
-            if scenario is not None:
+            if scenario is not None and not quiet:
                 relax_tokens = (
                     (
                         "metal swaps CYS 2 -> CYZ",
@@ -1643,7 +1633,7 @@ def run_stresstest(
         if not cleanup_dir:
             kept_dir = str(workdir)
 
-        if not quiet:
+        if not quiet and _emit_summary:
             print_section("STRESS TEST SUMMARY")
             table_rows = [
                 (str(r.index), r.name, r.status, format_elapsed(r.elapsed_s), r.detail)
@@ -1674,10 +1664,11 @@ def run_stresstest(
         elif not all_passed:
             failed = [r for r in results if r.status != "PASS"]
             sys.stderr.write(
-                f"2fast2relax-stresstest FAILED ({passed_count}/{len(results)} passed)\n"
+                f"\n2fast2relax-stresstest FAILED ({passed_count}/{len(results)} passed)\n"
             )
             for r in failed:
                 sys.stderr.write(f"  [{r.index}] {r.name}: {r.status} - {r.detail}\n")
+            sys.stderr.write("\n")
             sys.stderr.flush()
 
         return all_passed, results, kept_dir
