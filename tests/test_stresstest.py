@@ -420,6 +420,66 @@ def test_streaming_step_merges_banner_and_preserves_raw_log(
     assert log_fail.read_text(encoding="utf-8") == "boom\n"
     assert capsys.readouterr().out == ("\n=== [3/8] 2FAST2RELAX : RELAX ===\n\nboom\n")
 
+    log_sup = tmp_path / "04_score.log"
+    script_sup = (
+        "print('\\n=== 2FAST2RELAX : SCORE ===\\n\\n> Total : -10.0\\n\\n"
+        "=== OUTPUT ===\\n\\n> Export  : 04_score.csv\\n> Elapsed : 0.2s\\n\\n', flush=True)"
+    )
+    rc_sup, raw_sup = st._run_streaming_step(
+        [sys.executable, "-c", script_sup],
+        log_sup,
+        quiet=False,
+        step_index=4,
+        banner_name="SCORE",
+        suppress_output_section=True,
+    )
+    assert rc_sup == 0
+    assert log_sup.read_text(encoding="utf-8") == raw_sup
+    assert "=== OUTPUT ===" in raw_sup
+    assert "> Elapsed : 0.2s" in raw_sup
+    sup_out = capsys.readouterr().out
+    assert sup_out == "\n=== [4/8] 2FAST2RELAX : SCORE ===\n\n> Total : -10.0\n"
+    assert "=== OUTPUT ===" not in sup_out
+    assert "> Elapsed : 0.2s" not in sup_out
+
+
+def test_collect_run_exports(tmp_path: Path) -> None:
+    workdir = tmp_path / "st_run"
+    workdir.mkdir()
+    (workdir / "logs").mkdir()
+    (workdir / "logs" / "02_process.log").write_text("log\n", encoding="utf-8")
+    (workdir / "mock_grid.pdb").write_text("END\n", encoding="utf-8")
+    (workdir / "1ATP.cif").write_text("data_1ATP\n", encoding="utf-8")
+    (workdir / "1ATP.cif.gz").write_bytes(b"gz")
+    (workdir / "mock_scenario.json").write_text("{}\n", encoding="utf-8")
+
+    (workdir / "mock_grid_processed.cif").write_text("data_\n", encoding="utf-8")
+    (workdir / "mock_grid_processed_relaxed.cif").write_text("data_\n", encoding="utf-8")
+    (workdir / "mock_grid_processed_relaxed_docked.cif").write_text("data_\n", encoding="utf-8")
+    (workdir / "mock_grid_processed_CRO.params").write_text("NAME CRO\n", encoding="utf-8")
+    (workdir / "mock_grid_processed_LIG.params").write_text("NAME LIG\n", encoding="utf-8")
+    mut_dir = workdir / "mock_grid_processed_relaxed_mutants"
+    mut_dir.mkdir()
+    (mut_dir / "mut.cif").write_text("data_\n", encoding="utf-8")
+    (workdir / "03_relax.csv").write_text("a\n1\n", encoding="utf-8")
+    (workdir / "03_relax.json").write_text("{}\n", encoding="utf-8")
+    (workdir / "08_dissociate.csv").write_text("a\n1\n", encoding="utf-8")
+    (workdir / "08_dissociate.json").write_text("{}\n", encoding="utf-8")
+
+    exports = st._collect_run_exports(workdir)
+    assert exports == [
+        str(workdir / "mock_grid_processed.cif"),
+        str(workdir / "mock_grid_processed_relaxed.cif"),
+        str(workdir / "mock_grid_processed_relaxed_docked.cif"),
+        str(workdir / "mock_grid_processed_CRO.params"),
+        str(workdir / "mock_grid_processed_LIG.params"),
+        str(mut_dir),
+        str(workdir / "03_relax.csv"),
+        str(workdir / "03_relax.json"),
+        str(workdir / "08_dissociate.csv"),
+        str(workdir / "08_dissociate.json"),
+    ]
+
 
 def _write_fake_exports(outdir: Path, stem: str, payload: dict) -> None:
     (outdir / f"{stem}.csv").write_text("col1,col2\n1,2\n", encoding="utf-8")
@@ -446,8 +506,9 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         step_index: int = 1,
         banner_name: str = "",
         total_steps: int = 9,
+        suppress_output_section: bool = False,
     ) -> tuple[int, str]:
-        del log_path, quiet, banner_name, total_steps
+        del log_path, quiet, banner_name, total_steps, suppress_output_section
         mod = cmd[cmd.index("-m") + 1]
         seen_steps.append((step_index, mod))
         if mod == "protocols.process":
@@ -480,8 +541,9 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         step_index: int = 1,
         banner_name: str = "",
         total_steps: int = 8,
+        suppress_output_section: bool = False,
     ) -> tuple[int, str]:
-        del log_path, banner_name, total_steps
+        del log_path, banner_name, total_steps, suppress_output_section
         mod = cmd[cmd.index("-m") + 1]
         seen_steps.append((step_index, mod))
         if mod == "protocols.process":
@@ -521,8 +583,9 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         step_index: int = 1,
         banner_name: str = "",
         total_steps: int = 8,
+        suppress_output_section: bool = False,
     ) -> tuple[int, str]:
-        del log_path
+        del log_path, suppress_output_section
         mod = cmd[cmd.index("-m") + 1]
         step = mod.split(".", 1)[1]
         if not quiet:
@@ -1045,7 +1108,17 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no network fetch in --offline")),
     )
 
-    def _fail_step2(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=9):
+    def _fail_step2(
+        cmd,
+        log_path,
+        *,
+        quiet,
+        step_index=1,
+        banner_name="",
+        total_steps=9,
+        suppress_output_section=False,
+    ):
+        del cmd, quiet, banner_name, total_steps, suppress_output_section
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_path.write_text("log\n", encoding="utf-8")
         if step_index == 1:
@@ -1087,7 +1160,17 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no RCSB fetch in --mock")),
     )
 
-    def _fake_streaming(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=9):
+    def _fake_streaming(
+        cmd,
+        log_path,
+        *,
+        quiet,
+        step_index=1,
+        banner_name="",
+        total_steps=9,
+        suppress_output_section=False,
+    ):
+        del quiet, step_index, banner_name, total_steps, suppress_output_section
         mod = cmd[2]
         seen_cmds[mod] = list(cmd)
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1345,8 +1428,17 @@ def test_run_stresstest_offline_verbose_forwarding(
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no RCSB fetch in --offline")),
     )
 
-    def _fake_streaming(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=9):
-        del quiet, step_index, banner_name, total_steps
+    def _fake_streaming(
+        cmd,
+        log_path,
+        *,
+        quiet,
+        step_index=1,
+        banner_name="",
+        total_steps=9,
+        suppress_output_section=False,
+    ):
+        del quiet, step_index, banner_name, total_steps, suppress_output_section
         mod = cmd[2]
         seen_cmds[mod] = list(cmd)
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1600,6 +1692,15 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
         seen_calls.append(
             (kwargs["mode"], kwargs["verbosity"], kwargs["input_path"], kwargs["seed"])
         )
+        exports_out = kwargs.get("_exports_out")
+        if exports_out is not None and kwargs.get("output_dir"):
+            sub_dir = Path(kwargs["output_dir"])
+            exports_out.extend(
+                [
+                    str(sub_dir / "1ATP_processed.cif"),
+                    str(sub_dir / "03_relax.csv"),
+                ]
+            )
         return (
             True,
             [
@@ -1635,8 +1736,16 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
         "verbose:cyz_check",
     ]
     out_text = capsys.readouterr().out
-    for label in ("QUIET", "DEFAULT", "VERBOSE"):
-        assert f"{label} STRESS TEST SUMMARY" in out_text
+    q_idx = out_text.index("=== QUIET STRESS TEST SUMMARY ===")
+    d_idx = out_text.index("=== DEFAULT STRESS TEST SUMMARY ===")
+    v_idx = out_text.index("=== VERBOSE STRESS TEST SUMMARY ===")
+    out_idx = out_text.index("=== OUTPUT ===")
+    assert q_idx < d_idx < v_idx < out_idx
+    assert "STRESS TEST ALL-MODES SUMMARY" not in out_text
+    assert out_text.count("=== OUTPUT ===") == 1
+    assert out_text.count("> Exports : ") == 3
+    assert "\n\n\n" not in out_text
+    assert out_text.endswith("\n\n")
 
     # 3. CLI --all flag dispatches verbosity="all"
     seen_cli: list[dict] = []
@@ -1660,8 +1769,17 @@ def test_run_stresstest_offline_quiet_passes_empty_relax_log(
     out_dir = tmp_path / "offline_quiet"
     seed = 42
 
-    def _fake_quiet_streaming(cmd, log_path, *, quiet, step_index=1, banner_name="", total_steps=8):
-        del step_index, banner_name, total_steps
+    def _fake_quiet_streaming(
+        cmd,
+        log_path,
+        *,
+        quiet,
+        step_index=1,
+        banner_name="",
+        total_steps=8,
+        suppress_output_section=False,
+    ):
+        del step_index, banner_name, total_steps, suppress_output_section
         assert quiet is True
         mod = cmd[2]
         log_path.parent.mkdir(parents=True, exist_ok=True)

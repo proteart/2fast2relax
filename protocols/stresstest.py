@@ -765,6 +765,7 @@ def _run_streaming_step(
     step_index: int = 1,
     banner_name: str = "",
     total_steps: int = 8,
+    suppress_output_section: bool = False,
 ) -> tuple[int, str]:
     """Execute a subprocess, saving raw output to log_path and streaming merged banner live."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -781,6 +782,7 @@ def _run_streaming_step(
 
     chunks: list[str] = []
     emitted_header = False
+    suppressing_output = False
     pending_blanks: list[str] = []
     last_ended_newline = True
     with (
@@ -799,7 +801,11 @@ def _run_streaming_step(
                 chunks.append(line)
                 log_f.write(line)
                 log_f.flush()
-                if quiet:
+                if quiet or suppressing_output:
+                    continue
+                if suppress_output_section and line.strip() == "=== OUTPUT ===":
+                    suppressing_output = True
+                    pending_blanks.clear()
                     continue
                 if not emitted_header:
                     if not line.strip():
@@ -848,6 +854,36 @@ def _run_streaming_step(
             sys.stdout.write("\n")
             sys.stdout.flush()
     return rc, "".join(chunks)
+
+
+def _collect_run_exports(workdir: Path) -> list[str]:
+    """Collect generated artifact paths from a stress-test workdir in deterministic order."""
+    if not workdir.is_dir():
+        return []
+    structures: list[str] = []
+    params_files: list[str] = []
+    mutant_dirs: list[str] = []
+    data_exports: list[str] = []
+    for entry in sorted(workdir.iterdir(), key=lambda p: p.name):
+        name = entry.name
+        if name in ("logs", "mock_grid.pdb", "mock_scenario.json") or name.startswith("1ATP.cif"):
+            continue
+        if entry.is_dir():
+            if name.endswith("_mutants"):
+                mutant_dirs.append(str(entry))
+            continue
+        if not entry.is_file():
+            continue
+        suffix = entry.suffix.lower()
+        if suffix == ".params":
+            params_files.append(str(entry))
+        elif suffix in (".pdb", ".cif", ".mmcif") and any(
+            entry.stem.endswith(tag) for tag in ("_processed", "_relaxed", "_docked")
+        ):
+            structures.append(str(entry))
+        elif suffix in (".csv", ".json"):
+            data_exports.append(str(entry))
+    return [*structures, *params_files, *mutant_dirs, *data_exports]
 
 
 def _module_cmd(module_name: str, *args: str) -> list[str]:
@@ -922,6 +958,7 @@ def run_stresstest(
     seed: int | None = None,
     keep_files: bool = False,
     _emit_summary: bool = True,
+    _exports_out: list[str] | None = None,
 ) -> tuple[bool, list[StepResult], str | None]:
     """Run the 8-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
     if mode not in ("offline", "online"):
@@ -958,7 +995,7 @@ def run_stresstest(
             cleanup_root = not keep_files
 
         combined_results: list[StepResult] = []
-        sub_summaries: list[tuple[str, list[StepResult], float, Path]] = []
+        sub_summaries: list[tuple[str, list[StepResult], float, list[str]]] = []
         all_ok = True
         kept_root: str | None = None
         try:
@@ -975,6 +1012,7 @@ def run_stresstest(
             )
             for sub_v in sub_modes:
                 sub_dir = root_dir / sub_v
+                sub_exports: list[str] = []
                 t_sub = time.perf_counter()
                 sub_ok, sub_res, _ = run_stresstest(
                     mode=mode,
@@ -985,10 +1023,11 @@ def run_stresstest(
                     seed=eff_seed,
                     keep_files=True,
                     _emit_summary=False,
+                    _exports_out=sub_exports,
                 )
                 sub_elapsed = time.perf_counter() - t_sub
                 all_ok = all_ok and sub_ok
-                sub_summaries.append((sub_v, sub_res, sub_elapsed, sub_dir))
+                sub_summaries.append((sub_v, sub_res, sub_elapsed, sub_exports))
                 for r in sub_res:
                     combined_results.append(
                         StepResult(
@@ -1005,7 +1044,7 @@ def run_stresstest(
             if not cleanup_root:
                 kept_root = str(root_dir)
 
-            for sub_v, sub_res, sub_elapsed, sub_dir in sub_summaries:
+            for sub_v, sub_res, sub_elapsed, sub_exports in sub_summaries:
                 print_section(f"{sub_v.upper()} STRESS TEST SUMMARY")
                 table_rows = [
                     (str(r.index), r.name, r.status, format_elapsed(r.elapsed_s), r.detail)
@@ -1023,9 +1062,8 @@ def run_stresstest(
                 sub_passed = sum(1 for r in sub_res if r.status == "PASS")
                 print_kv_block(
                     [
+                        ("Exports", sub_exports or None),
                         ("Passed", f"{sub_passed}/{len(sub_res)} steps"),
-                        ("Directory", str(sub_dir) if not cleanup_root else None),
-                        ("Logs", str(sub_dir / "logs") if not cleanup_root else None),
                         ("Elapsed", format_elapsed(sub_elapsed)),
                     ],
                     leading_blank=True,
@@ -1206,6 +1244,7 @@ def run_stresstest(
             quiet=quiet,
             step_index=2,
             banner_name="PROCESS",
+            suppress_output_section=True,
         )
         errs2: list[str] = []
         if rc2 != 0:
@@ -1313,6 +1352,7 @@ def run_stresstest(
                 quiet=quiet,
                 step_index=3,
                 banner_name="RELAX",
+                suppress_output_section=True,
             )
             errs3: list[str] = []
             if rc3 != 0:
@@ -1583,6 +1623,7 @@ def run_stresstest(
                         quiet=quiet,
                         step_index=idx,
                         banner_name=step_name.upper(),
+                        suppress_output_section=True,
                     )
                     errs: list[str] = []
                     if rc != 0:
@@ -1630,6 +1671,10 @@ def run_stresstest(
         all_passed = passed_count == len(results) and len(results) == 8
         total_elapsed = format_elapsed(time.perf_counter() - t_all)
 
+        run_exports = _collect_run_exports(workdir)
+        if _exports_out is not None:
+            _exports_out.extend(run_exports)
+
         if not cleanup_dir:
             kept_dir = str(workdir)
 
@@ -1649,7 +1694,10 @@ def run_stresstest(
                 flush=True,
             )
             print_kv_block(
-                [("Passed", f"{passed_count}/{len(results)} steps")],
+                [
+                    ("Exports", run_exports or None),
+                    ("Passed", f"{passed_count}/{len(results)} steps"),
+                ],
                 leading_blank=True,
             )
             print_section("OUTPUT")
@@ -1661,7 +1709,7 @@ def run_stresstest(
                 ]
             )
             print(flush=True)
-        elif not all_passed:
+        elif not all_passed and _emit_summary:
             failed = [r for r in results if r.status != "PASS"]
             sys.stderr.write(
                 f"\n2fast2relax-stresstest FAILED ({passed_count}/{len(results)} passed)\n"
