@@ -12,18 +12,18 @@ import pytest
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("stresstest", "End-to-end 9-step stress test options")
+    group = parser.getgroup("stresstest", "End-to-end 8-step stress test options")
     group.addoption(
         "--stresstest-offline",
         action="store_true",
         default=False,
-        help="Run the 9-step stress test offline with randomized core.grid_nodes inputs.",
+        help="Run the 8-step stress test offline with randomized core.grid_nodes inputs.",
     )
     group.addoption(
         "--stresstest-online",
         action="store_true",
         default=False,
-        help="Run the 9-step live-RCSB 1ATP stress test (or local file via --stresstest-input).",
+        help="Run the 8-step live-RCSB 1ATP stress test (or local file via --stresstest-input).",
     )
     group.addoption(
         "--stresstest-seed",

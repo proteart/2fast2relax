@@ -68,7 +68,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-dissociate** | protocols.dissociate | Pull partners along the SVD normal or COM axis to profile ΔG(d), dissociation gradients, and AUC affinity. |
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
 | **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
-| **2fast2relax-stresstest** | protocols.stresstest | Run the 9-step end-to-end stress test in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
+| **2fast2relax-stresstest** | protocols.stresstest | Run the 8-step end-to-end stress test in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
 
 ## Usage & CLI Flags
 
@@ -431,13 +431,13 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 
 ### 2fast2relax-stresstest (protocols.stresstest)
 
-Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbosity level (`--quiet`, `--default`, `--verbose`, or `--all`). Executes all 9 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, `dissociate`, and `score --quiet`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
+Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbosity level (`--quiet`, `--default`, `--verbose`, or `--all`). Executes all 8 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, and `dissociate`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
 
 ```text
 2fast2relax-stresstest (--offline | --online) (--quiet | --default | --verbose | --all) [options]
 
 --offline                                               Run offline randomized single-pass plumbing check using core.grid_nodes
---online                                                Run live-RCSB 1ATP 9-step physics & contract stress test (or pass --input for local 1ATP)
+--online                                                Run live-RCSB 1ATP 8-step physics & contract stress test (or pass --input for local 1ATP)
 --quiet                                                 Forward --quiet to protocol steps (verifying 0 stdout bytes) and suppress terminal output on pass (writes failure summary to stderr on failure)
 --default                                               Stream standard concise protocol output and final stress-test summary
 --verbose                                               Forward --verbose to protocol steps and stream detailed decompositions, fold trees, and restraint logs

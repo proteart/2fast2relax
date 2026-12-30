@@ -403,7 +403,7 @@ def test_streaming_step_merges_banner_and_preserves_raw_log(
     assert log_ok.read_text(encoding="utf-8") == raw_ok
     assert raw_ok.endswith("\n\n\n")
     assert capsys.readouterr().out == (
-        "\n=== [2/9] 2FAST2RELAX : PROCESS ===\n\n> Input : 1ATP.cif.gz\n"
+        "\n=== [2/8] 2FAST2RELAX : PROCESS ===\n\n> Input : 1ATP.cif.gz\n"
     )
 
     log_fail = tmp_path / "03_relax.log"
@@ -418,7 +418,7 @@ def test_streaming_step_merges_banner_and_preserves_raw_log(
     assert rc_fail == 2
     assert raw_fail == "boom\n"
     assert log_fail.read_text(encoding="utf-8") == "boom\n"
-    assert capsys.readouterr().out == ("\n=== [3/9] 2FAST2RELAX : RELAX ===\n\nboom\n")
+    assert capsys.readouterr().out == ("\n=== [3/8] 2FAST2RELAX : RELAX ===\n\nboom\n")
 
 
 def _write_fake_exports(outdir: Path, stem: str, payload: dict) -> None:
@@ -464,11 +464,11 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     by_name = {r.name: r.status for r in results}
     assert by_name["cyz_check"] == "PASS"
     assert by_name["process"] == "FAIL"
-    for skipped in ("relax", "score", "mutate", "sample", "dock", "dissociate", "score_quiet"):
+    for skipped in ("relax", "score", "mutate", "sample", "dock", "dissociate"):
         assert by_name[skipped] == "SKIP"
     assert "FAILED" in capsys.readouterr().err
 
-    # 2. Relax failure (step 3) skips steps 4-9 after cyz_check and process ran
+    # 2. Relax failure (step 3) skips steps 4-8 after cyz_check and process ran
     seen_steps.clear()
     out2 = tmp_path / "run_fail_relax"
 
@@ -479,7 +479,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         quiet: bool,
         step_index: int = 1,
         banner_name: str = "",
-        total_steps: int = 9,
+        total_steps: int = 8,
     ) -> tuple[int, str]:
         del log_path, banner_name, total_steps
         mod = cmd[cmd.index("-m") + 1]
@@ -506,11 +506,11 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     assert by_name2["cyz_check"] == "PASS"
     assert by_name2["process"] == "PASS"
     assert by_name2["relax"] == "FAIL"
-    for skipped in ("score", "mutate", "sample", "dock", "dissociate", "score_quiet"):
+    for skipped in ("score", "mutate", "sample", "dock", "dissociate"):
         assert by_name2[skipped] == "SKIP"
     capsys.readouterr()
 
-    # 3. Full pass across all 9 steps + merged live banners & main() exit codes
+    # 3. Full pass across all 8 steps + merged live banners & main() exit codes
     out3 = tmp_path / "run_all_pass"
 
     def _pass_all(
@@ -520,7 +520,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         quiet: bool,
         step_index: int = 1,
         banner_name: str = "",
-        total_steps: int = 9,
+        total_steps: int = 8,
     ) -> tuple[int, str]:
         del log_path
         mod = cmd[cmd.index("-m") + 1]
@@ -558,7 +558,6 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         return 0, "patched"
 
     monkeypatch.setattr(st, "_run_streaming_step", _pass_all)
-    monkeypatch.setattr(st, "_run_quiet_capture_step", lambda _cmd, _log: (0, "", ""))
 
     monkeypatch.setattr(
         sys,
@@ -579,12 +578,11 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     captured = capsys.readouterr()
     assert captured.out.startswith("\n=== 2FAST2RELAX : STRESSTEST ===\n\n")
     assert "> Verbosity  : default\n" in captured.out
-    assert "\n\n=== [1/9] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
-    assert "\n\n=== [2/9] 2FAST2RELAX : PROCESS ===\n" in captured.out
-    assert "\n\n=== [9/9] SCORE (QUIET) ===\n\n> Stdout : 0 bytes\n" in captured.out
+    assert "\n\n=== [1/8] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
+    assert "\n\n=== [2/8] 2FAST2RELAX : PROCESS ===\n" in captured.out
     assert "\n\n=== STRESS TEST SUMMARY ===\n" in captured.out
     assert "\n\n\n" not in captured.out
-    assert "9/9 steps" in captured.out
+    assert "8/8 steps" in captured.out
     assert captured.out.endswith("\n\n")
     assert not captured.out.endswith("\n\n\n")
     last_line = captured.out.rstrip().splitlines()[-1]
@@ -1071,7 +1069,6 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
         "SKIP",
         "SKIP",
         "SKIP",
-        "SKIP",
     ]
 
 
@@ -1232,7 +1229,6 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
         raise AssertionError(f"Unexpected module {mod}")
 
     monkeypatch.setattr(st, "_run_streaming_step", _fake_streaming)
-    monkeypatch.setattr(st, "_run_quiet_capture_step", lambda _cmd, _log: (0, "", ""))
 
     passed, results, kept = st.run_stresstest(
         mode="offline",
@@ -1241,7 +1237,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
         seed=seed,
     )
     assert passed, [r for r in results if r.status != "PASS"]
-    assert len(results) == 9
+    assert len(results) == 8
     assert kept == str(out_dir.resolve())
     assert (out_dir / "mock_grid.pdb").is_file()
     assert (out_dir / "mock_scenario.json").is_file()
@@ -1342,7 +1338,6 @@ def test_run_stresstest_offline_verbose_forwarding(
     out_dir = tmp_path / "mock_verbose"
     seed = 123
     seen_cmds: dict[str, list[str]] = {}
-    quiet_cmds: list[list[str]] = []
 
     monkeypatch.setattr(
         st,
@@ -1490,12 +1485,7 @@ def test_run_stresstest_offline_verbose_forwarding(
             return 0, text
         raise AssertionError(f"Unexpected module {mod}")
 
-    def _fake_quiet(cmd, _log):
-        quiet_cmds.append(list(cmd))
-        return 0, "", ""
-
     monkeypatch.setattr(st, "_run_streaming_step", _fake_streaming)
-    monkeypatch.setattr(st, "_run_quiet_capture_step", _fake_quiet)
 
     passed, results, _kept = st.run_stresstest(
         mode="offline",
@@ -1507,7 +1497,7 @@ def test_run_stresstest_offline_verbose_forwarding(
     out_text = capsys.readouterr().out
     assert "> Verbosity : verbose\n" in out_text
 
-    # --verbose forwarded strictly to Steps 2-8, never Step 1 or Step 9
+    # --verbose forwarded strictly to Steps 2-8, never Step 1
     assert "--verbose" not in seen_cmds["protocols.cyzpatch"]
     for mod in (
         "protocols.process",
@@ -1519,9 +1509,6 @@ def test_run_stresstest_offline_verbose_forwarding(
         "protocols.dissociate",
     ):
         assert "--verbose" in seen_cmds[mod], f"Expected --verbose on {mod}"
-    assert len(quiet_cmds) == 1
-    assert "--verbose" not in quiet_cmds[0]
-    assert "--quiet" in quiet_cmds[0]
 
 
 def test_grid_nodes_geometry_and_clearance() -> None:

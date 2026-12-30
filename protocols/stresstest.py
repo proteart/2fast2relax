@@ -764,7 +764,7 @@ def _run_streaming_step(
     quiet: bool,
     step_index: int = 1,
     banner_name: str = "",
-    total_steps: int = 9,
+    total_steps: int = 8,
 ) -> tuple[int, str]:
     """Execute a subprocess, saving raw output to log_path and streaming merged banner live."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -850,26 +850,6 @@ def _run_streaming_step(
     return rc, "".join(chunks)
 
 
-def _run_quiet_capture_step(cmd: list[str], log_path: Path) -> tuple[int, str, str]:
-    """Execute a subprocess capturing stdout and stderr separately."""
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    with open(log_path, "w", encoding="utf-8") as log_f:
-        log_f.write(f"returncode = {proc.returncode}\n")
-        log_f.write(f"stdout_bytes = {len(proc.stdout)}\n")
-        if proc.stdout:
-            log_f.write("--- STDOUT ---\n")
-            log_f.write(proc.stdout)
-            if not proc.stdout.endswith("\n"):
-                log_f.write("\n")
-        if proc.stderr:
-            log_f.write("--- STDERR ---\n")
-            log_f.write(proc.stderr)
-            if not proc.stderr.endswith("\n"):
-                log_f.write("\n")
-    return proc.returncode, proc.stdout, proc.stderr
-
-
 def _module_cmd(module_name: str, *args: str) -> list[str]:
     return [sys.executable, "-m", f"protocols.{module_name}", *args]
 
@@ -942,7 +922,7 @@ def run_stresstest(
     seed: int | None = None,
     keep_files: bool = False,
 ) -> tuple[bool, list[StepResult], str | None]:
-    """Run the 9-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
+    """Run the 8-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
     if mode not in ("offline", "online"):
         raise ValueError(f"Invalid mode {mode!r}; expected 'offline' or 'online'.")
     if verbosity not in ("quiet", "default", "verbose", "all"):
@@ -1271,7 +1251,6 @@ def run_stresstest(
                 (6, "sample"),
                 (7, "dock"),
                 (8, "dissociate"),
-                (9, "score_quiet"),
             ):
                 _skip(idx, nm, "skipped (process failed)")
         else:
@@ -1405,7 +1384,6 @@ def run_stresstest(
                     (6, "sample"),
                     (7, "dock"),
                     (8, "dissociate"),
-                    (9, "score_quiet"),
                 ):
                     _skip(idx, nm, "skipped (relax failed)")
             else:
@@ -1658,38 +1636,8 @@ def run_stresstest(
                         )
                     )
 
-                # Step 9: score --quiet (runs last)
-                log9 = logs_dir / "09_score_quiet.log"
-                if not quiet:
-                    print_section("[9/9] SCORE (QUIET)")
-                t0 = time.perf_counter()
-                rc9, stdout9, stderr9 = _run_quiet_capture_step(
-                    _module_cmd("score", str(relaxed_path), "--quiet"),
-                    log9,
-                )
-                errs9: list[str] = []
-                if rc9 != 0:
-                    errs9.append(f"exit code {rc9}")
-                if len(stdout9) != 0:
-                    errs9.append(f"expected empty stdout, got {len(stdout9)} bytes")
-                if not quiet:
-                    print_kv_block([("Stdout", f"{len(stdout9)} bytes")])
-                    if errs9 and stderr9:
-                        print_warn(stderr9.strip())
-                results.append(
-                    StepResult(
-                        index=9,
-                        name="score_quiet",
-                        status="PASS" if not errs9 else "FAIL",
-                        elapsed_s=time.perf_counter() - t0,
-                        detail=errs9[0] if errs9 else "0 stdout bytes",
-                        log_path=str(log9),
-                        errors=errs9,
-                    )
-                )
-
         passed_count = sum(1 for r in results if r.status == "PASS")
-        all_passed = passed_count == len(results) and len(results) == 9
+        all_passed = passed_count == len(results) and len(results) == 8
         total_elapsed = format_elapsed(time.perf_counter() - t_all)
 
         if not cleanup_dir:
@@ -1740,7 +1688,7 @@ def run_stresstest(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run the 9-step end-to-end stress test in required --offline or --online mode."
+        description="Run the 8-step end-to-end stress test in required --offline or --online mode."
     )
     mode_group = parser.add_mutually_exclusive_group(required=True)
     mode_group.add_argument(
@@ -1752,7 +1700,7 @@ def main() -> None:
         "--online",
         action="store_true",
         help=(
-            "Run live-RCSB 1ATP 9-step physics & contract stress test "
+            "Run live-RCSB 1ATP 8-step physics & contract stress test "
             "(or pass --input for local 1ATP)"
         ),
     )
