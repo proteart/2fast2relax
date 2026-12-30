@@ -1739,11 +1739,16 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
     q_idx = out_text.index("=== QUIET STRESS TEST SUMMARY ===")
     d_idx = out_text.index("=== DEFAULT STRESS TEST SUMMARY ===")
     v_idx = out_text.index("=== VERBOSE STRESS TEST SUMMARY ===")
-    out_idx = out_text.index("=== OUTPUT ===")
-    assert q_idx < d_idx < v_idx < out_idx
+    assert q_idx < d_idx < v_idx
     assert "STRESS TEST ALL-MODES SUMMARY" not in out_text
-    assert out_text.count("=== OUTPUT ===") == 1
+    assert "=== OUTPUT ===" not in out_text
     assert out_text.count("> Exports : ") == 3
+    for section in (out_text[q_idx:d_idx], out_text[d_idx:v_idx], out_text[v_idx:]):
+        assert (
+            section.index("> Passed  : ")
+            < section.index("> Exports : ")
+            < section.index("> Elapsed : ")
+        )
     assert "\n\n\n" not in out_text
     assert out_text.endswith("\n\n")
 

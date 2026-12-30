@@ -984,7 +984,6 @@ def run_stresstest(
     )
 
     if verbosity == "all":
-        t_all_modes = time.perf_counter()
         explicit_dir = output_dir is not None
         if explicit_dir:
             root_dir = Path(windows_to_wsl_path(output_dir)).resolve()
@@ -1062,19 +1061,12 @@ def run_stresstest(
                 sub_passed = sum(1 for r in sub_res if r.status == "PASS")
                 print_kv_block(
                     [
-                        ("Exports", sub_exports or None),
                         ("Passed", f"{sub_passed}/{len(sub_res)} steps"),
+                        ("Exports", sub_exports or None),
                         ("Elapsed", format_elapsed(sub_elapsed)),
                     ],
                     leading_blank=True,
                 )
-            print_section("OUTPUT")
-            print_kv_block(
-                [
-                    ("Directory", kept_root),
-                    ("Elapsed", format_elapsed(time.perf_counter() - t_all_modes)),
-                ]
-            )
             print(flush=True)
             return all_ok, combined_results, kept_root
         finally:
@@ -1695,18 +1687,13 @@ def run_stresstest(
             )
             print_kv_block(
                 [
-                    ("Exports", run_exports or None),
                     ("Passed", f"{passed_count}/{len(results)} steps"),
-                ],
-                leading_blank=True,
-            )
-            print_section("OUTPUT")
-            print_kv_block(
-                [
                     ("Directory", kept_dir),
                     ("Logs", str(logs_dir) if kept_dir is not None else None),
+                    ("Exports", run_exports or None),
                     ("Elapsed", total_elapsed),
-                ]
+                ],
+                leading_blank=True,
             )
             print(flush=True)
         elif not all_passed and _emit_summary:
