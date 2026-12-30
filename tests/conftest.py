@@ -44,7 +44,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption(
         "--stresstest-verbosity",
         default="default",
-        choices=("quiet", "default", "verbose"),
+        choices=("quiet", "default", "verbose", "all"),
         help="Verbosity mode passed to run_stresstest (default: default).",
     )
     group.addoption(

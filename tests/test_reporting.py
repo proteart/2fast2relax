@@ -1461,3 +1461,32 @@ def test_apply_smallshear_moves_spacing_after_section_header(
     assert "=== POSE DOCKING : CLONE 1/1 ===\n\nSmallShear (1x) - " in out
     assert "\n\nCoordinates - 10 constraints added\n" in out
     assert "\n\n\n" not in out
+
+
+def test_print_dissociation_summary_report_empty_is_noop(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from engine.reporting import print_dissociation_summary_report
+
+    print_dissociation_summary_report("AB", 3, [], {}, 250.0)
+    assert capsys.readouterr().out == ""
+
+
+def test_print_interface_comparison_handles_float_nres_int(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from engine.reporting import print_interface_comparison
+
+    wt_m = {
+        "interface_energy": -10.0,
+        "sc": 0.65,
+        "dSASA": 1000.0,
+        "nres_int": 20.0,
+        "hbond_bb": -1.0,
+        "fa_rep": 8.0,
+    }
+    mut_m = {**wt_m, "nres_int": 23.0}
+    print_interface_comparison("AB", wt_m, mut_m)
+    out = capsys.readouterr().out
+    assert "Interface residues" in out
+    assert "+3" in out

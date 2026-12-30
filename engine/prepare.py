@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import copy
 import hashlib
 import os
 import shutil
@@ -155,8 +156,8 @@ class PreparedPose:
             pmm=self.pmm,
             score_waters=self.score_waters,
             scorefxn_name=self.scorefxn_name,
-            relax_history=[dict(row) for row in self.relax_history],
-            prep_summary=dict(self.prep_summary),
+            relax_history=copy.deepcopy(self.relax_history),
+            prep_summary=copy.deepcopy(self.prep_summary),
         )
 
 
@@ -1100,7 +1101,7 @@ def prepare_pose(
     if eff_waters == "none" and score_waters:
         raise ValueError("Cannot specify waters='none' with score_waters=True.")
     input_pdb_path = windows_to_wsl_path(input_pdb)
-    extra_params = discover_rosetta_params(input_pdb_path)
+    extra_params = discover_rosetta_params(input_pdb_path, verbose=verbose)
 
     if init_rosetta:
         init_pyrosetta(
@@ -1148,6 +1149,12 @@ def prepare_pose(
         waters_mode = "all"
         waters_kept = sum(
             1 for i in range(1, pose.total_residue() + 1) if is_water(pose.residue(i))
+        )
+
+    if pose.total_residue() == 0:
+        raise ValueError(
+            f"Pose has 0 residues remaining after water filtering (waters={eff_waters!r}) "
+            f"from {input_pdb_path}."
         )
 
     addVirtualResAsRoot(pose)
@@ -1290,7 +1297,7 @@ def init_batch_pyrosetta(
 ) -> dict:
     """Initialize PyRosetta once across batch inputs (discovering combined ROSETTA_PARAMS)."""
     if len(input_files) > 1 and prepare_kwargs.get("init_rosetta", True):
-        extra_params = discover_rosetta_params(input_files)
+        extra_params = discover_rosetta_params(input_files, verbose=verbose)
         init_pyrosetta(
             extra_params,
             threads=prepare_kwargs.get("threads", 1),

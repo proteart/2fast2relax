@@ -688,6 +688,8 @@ def print_dissociation_summary_report(
 ) -> None:
     """Print aggregate per-distance ΔG and pure-REU gradient summary across replicate clones."""
     del interface_name, num_clones, ref_distance
+    if not per_distance:
+        return
     print_section("PER-DISTANCE DISSOCIATION ANALYSIS SUMMARY")
     dist_prec = max(
         2,
@@ -1127,9 +1129,9 @@ def print_interface_comparison(
         ),
         (
             "Interface residues",
-            f"{wt_metrics['nres_int']}",
-            f"{mut_metrics['nres_int']}",
-            f"{mut_metrics['nres_int'] - wt_metrics['nres_int']:+d}",
+            f"{int(round(wt_metrics['nres_int']))}",
+            f"{int(round(mut_metrics['nres_int']))}",
+            f"{int(round(mut_metrics['nres_int'])) - int(round(wt_metrics['nres_int'])):+d}",
         ),
         (
             "Backbone H-bonds",

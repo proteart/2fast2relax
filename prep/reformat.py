@@ -432,6 +432,203 @@ TWO_LETTER_LIGAND_ELEMENTS = {
 }
 
 
+def _tokenize_cif_row(line: str) -> list[str]:
+    """Tokenize a single mmCIF data line, handling single/double quoted strings."""
+    tokens: list[str] = []
+    n = len(line)
+    i = 0
+    while i < n:
+        while i < n and line[i].isspace():
+            i += 1
+        if i >= n or line[i] == "#":
+            break
+        if line[i] in ("'", '"'):
+            quote = line[i]
+            i += 1
+            start = i
+            while i < n and not (line[i] == quote and (i + 1 == n or line[i + 1].isspace())):
+                i += 1
+            tokens.append(line[start:i])
+            if i < n and line[i] == quote:
+                i += 1
+        else:
+            start = i
+            while i < n and not line[i].isspace():
+                i += 1
+            tokens.append(line[start:i])
+    return tokens
+
+
+def _parse_cif_tables(cif_text: str) -> dict[str, list[dict[str, str]]]:
+    """Extract lightweight row dicts for selected mmCIF categories."""
+    wanted = ("_entity_poly_seq.", "_entity_poly.", "_struct_asym.", "_atom_site.")
+    tables: dict[str, list[dict[str, str]]] = {p[:-1]: [] for p in wanted}
+    lines = cif_text.splitlines()
+    n = len(lines)
+    i = 0
+    kv_buckets: dict[str, dict[str, str]] = {}
+
+    while i < n:
+        stripped = lines[i].strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        if stripped.lower() == "loop_":
+            i += 1
+            cols: list[str] = []
+            while i < n and lines[i].strip().startswith("_"):
+                cols.append(lines[i].strip().split(None, 1)[0].lower())
+                i += 1
+            cat = next((p[:-1] for p in wanted if cols and cols[0].startswith(p)), None)
+            data_tokens: list[str] = []
+            while i < n:
+                raw = lines[i]
+                st = raw.strip()
+                if raw.startswith(";"):
+                    val_parts = [raw[1:]]
+                    i += 1
+                    while i < n and not lines[i].startswith(";"):
+                        val_parts.append(lines[i])
+                        i += 1
+                    if i < n:
+                        i += 1
+                    if cat is not None:
+                        data_tokens.append("".join(val_parts).strip())
+                    continue
+                if (
+                    not st
+                    or st.startswith(("_", "#"))
+                    or st.split(None, 1)[0].lower() == "loop_"
+                    or st.lower().startswith(("data_", "save_", "stop_", "global_"))
+                ):
+                    break
+                if cat is not None:
+                    data_tokens.extend(_tokenize_cif_row(st))
+                i += 1
+            if cat is not None and cols:
+                ncols = len(cols)
+                prefix_len = len(cat) + 1
+                short_cols = [c[prefix_len:] for c in cols]
+                rows = tables[cat]
+                for start in range(0, len(data_tokens) - ncols + 1, ncols):
+                    rows.append(
+                        dict(zip(short_cols, data_tokens[start : start + ncols], strict=True))
+                    )
+            continue
+        if stripped.startswith("_"):
+            toks = _tokenize_cif_row(stripped)
+            if toks:
+                tag = toks[0].lower()
+                cat = next((p[:-1] for p in wanted if tag.startswith(p)), None)
+                if cat is not None:
+                    field = tag[len(cat) + 1 :]
+                    val = toks[1] if len(toks) >= 2 else ""
+                    if not val and i + 1 < n and not lines[i + 1].strip().startswith(("_", "#")):
+                        nxt = _tokenize_cif_row(lines[i + 1].strip())
+                        val = nxt[0] if nxt else ""
+                    kv_buckets.setdefault(cat, {})[field] = val
+        i += 1
+
+    for cat, row in kv_buckets.items():
+        if row:
+            tables[cat].append(row)
+    return tables
+
+
+def _extract_cif_seqres_lines(
+    cif_text: str,
+    chain_id_map: dict[str, str],
+) -> list[str]:
+    """Synthesize PDB SEQRES records from mmCIF _entity_poly_seq mapped to emitted chain IDs."""
+    tables = _parse_cif_tables(cif_text)
+    poly_seq_rows = tables["_entity_poly_seq"]
+    if not poly_seq_rows:
+        return []
+
+    entity_seqs: dict[str, list[str]] = {}
+    seen_ent_num: set[tuple[str, str]] = set()
+    for row in poly_seq_rows:
+        ent_id = row.get("entity_id", "").strip()
+        mon_id = row.get("mon_id", "").strip().upper()
+        num = row.get("num", "").strip()
+        if not ent_id or not mon_id or mon_id in ("?", "."):
+            continue
+        if num and (ent_id, num) in seen_ent_num:
+            continue
+        if num:
+            seen_ent_num.add((ent_id, num))
+        entity_seqs.setdefault(ent_id, []).append(mon_id)
+
+    if not entity_seqs:
+        return []
+
+    entity_to_chains: dict[str, list[str]] = {}
+
+    def _add_chain(ent_id: str, cid: str) -> None:
+        if ent_id not in entity_seqs or not cid or cid in ("?", "."):
+            return
+        mapped = chain_id_map.get(cid, cid)
+        if len(mapped) == 1:
+            lst = entity_to_chains.setdefault(ent_id, [])
+            if mapped not in lst:
+                lst.append(mapped)
+
+    # 1. Direct _atom_site.label_entity_id -> auth_asym_id / label_asym_id
+    label_to_auth: dict[str, str] = {}
+    for row in tables["_atom_site"]:
+        lbl = row.get("label_asym_id", "").strip()
+        auth = row.get("auth_asym_id", "").strip()
+        if lbl and auth and auth not in ("?", "."):
+            label_to_auth.setdefault(lbl, auth)
+        ent_id = row.get("label_entity_id", "").strip()
+        cid = auth if (auth and auth not in ("?", ".")) else lbl
+        if ent_id and cid:
+            _add_chain(ent_id, cid)
+
+    # 2. _struct_asym.id -> entity_id mapped through label_to_auth
+    for row in tables["_struct_asym"]:
+        asym_id = row.get("id", "").strip()
+        ent_id = row.get("entity_id", "").strip()
+        if asym_id and ent_id:
+            _add_chain(ent_id, label_to_auth.get(asym_id, asym_id))
+
+    # 3. _entity_poly.pdbx_strand_id fallback (comma-separated auth chain IDs)
+    for row in tables["_entity_poly"]:
+        ent_id = row.get("entity_id", "").strip()
+        strands = row.get("pdbx_strand_id", "").strip()
+        if ent_id and strands and strands not in ("?", "."):
+            for part in strands.split(","):
+                _add_chain(ent_id, part.strip())
+
+    seqres_lines: list[str] = []
+    emitted_chains: set[str] = set()
+    for ent_id, seq in entity_seqs.items():
+        n_res = len(seq)
+        for cid in entity_to_chains.get(ent_id, ()):
+            if cid in emitted_chains:
+                continue
+            emitted_chains.add(cid)
+            for ser, start in enumerate(range(0, n_res, 13), start=1):
+                chunk = " ".join(f"{r:>3s}" for r in seq[start : start + 13])
+                seqres_lines.append(f"SEQRES {ser:3d} {cid:1s} {n_res:4d}  {chunk}\n")
+    return seqres_lines
+
+
+def _can_keep_pdb_ids(topology: app.Topology) -> bool:
+    """Return True iff all chain IDs (<=1 char) and residue IDs (-999..9999) fit PDB columns."""
+    for chain in topology.chains():
+        if len(chain.id) > 1:
+            return False
+        for res in chain.residues():
+            try:
+                rnum = int(res.id)
+            except (TypeError, ValueError):
+                return False
+            if not (-999 <= rnum <= 9999):
+                return False
+    return True
+
+
 def _read_input_as_pdb_lines(input_path: str, target_model: int = 1) -> tuple[list[str], bool]:
     """Read .pdb, .ent, .pdb.gz, .cif, .mmcif, or .cif.gz into PDB text lines."""
     lower = input_path.lower()
@@ -442,9 +639,10 @@ def _read_input_as_pdb_lines(input_path: str, target_model: int = 1) -> tuple[li
         if is_gz:
             with gzip.open(input_path, "rt", encoding="utf-8", errors="replace") as gz_f:
                 cif_text = gz_f.read()
-            pdbx = app.PDBxFile(io.StringIO(cif_text))
         else:
-            pdbx = app.PDBxFile(input_path)
+            with open(input_path, encoding="utf-8", errors="replace") as f:
+                cif_text = f.read()
+        pdbx = app.PDBxFile(io.StringIO(cif_text))
         n_frames = pdbx.getNumFrames() if hasattr(pdbx, "getNumFrames") else 1
         if target_model < 1 or target_model > n_frames:
             raise ValueError(
@@ -452,9 +650,24 @@ def _read_input_as_pdb_lines(input_path: str, target_model: int = 1) -> tuple[li
                 f"but mmCIF input only contained {n_frames} model(s)."
             )
         positions = pdbx.getPositions(frame=target_model - 1) if n_frames > 1 else pdbx.positions
+        keep_ids = _can_keep_pdb_ids(pdbx.topology)
         buf = io.StringIO()
-        app.PDBFile.writeFile(pdbx.topology, positions, buf, keepIds=True)
-        return buf.getvalue().splitlines(keepends=True), True
+        try:
+            app.PDBFile.writeFile(pdbx.topology, positions, buf, keepIds=keep_ids)
+        except ValueError:
+            keep_ids = False
+            buf = io.StringIO()
+            app.PDBFile.writeFile(pdbx.topology, positions, buf, keepIds=False)
+        pdb_lines = buf.getvalue().splitlines(keepends=True)
+
+        chain_id_map: dict[str, str] = {}
+        for c_idx, chain in enumerate(pdbx.topology.chains()):
+            if keep_ids and len(chain.id) == 1:
+                chain_id_map.setdefault(chain.id, chain.id)
+            elif not keep_ids and c_idx < len(CHAIN_ID_POOL):
+                chain_id_map.setdefault(chain.id, CHAIN_ID_POOL[c_idx])
+        seqres_lines = _extract_cif_seqres_lines(cif_text, chain_id_map)
+        return seqres_lines + pdb_lines, True
 
     if is_gz:
         with gzip.open(input_path, "rt", encoding="utf-8", errors="replace") as f:
@@ -973,7 +1186,9 @@ def _detect_polymer_chromophores(
             and _is_peptide_neighbor(prev_r)
             and prev_r["chain_id"] == res["chain_id"]
         ):
-            prev_c = next((a for a in prev_r["atoms"] if a["atom_strip"] == "C"), None)
+            prev_c = next((a for a in prev_r["atoms"] if a["atom_strip"] == "C"), None) or next(
+                (a for a in prev_r["atoms"] if a["atom_strip"] == "C3"), None
+            )
             if prev_c is not None:
                 chrom_n = _find_peptide_connector(res, prev_c["xyz"], "N", ("N1", "N"))
                 if chrom_n is not None:
@@ -985,7 +1200,9 @@ def _detect_polymer_chromophores(
             and _is_peptide_neighbor(next_r)
             and next_r["chain_id"] == res["chain_id"]
         ):
-            next_n = next((a for a in next_r["atoms"] if a["atom_strip"] == "N"), None)
+            next_n = next((a for a in next_r["atoms"] if a["atom_strip"] == "N"), None) or next(
+                (a for a in next_r["atoms"] if a["atom_strip"] == "N1"), None
+            )
             if next_n is not None:
                 chrom_c = _find_peptide_connector(res, next_n["xyz"], "C", ("C3", "C"))
                 if chrom_c is not None:
@@ -1401,6 +1618,7 @@ def sanitize_raw_pdb(
             seqres_by_chain.setdefault(line[11:12], []).append(
                 line if line.endswith("\n") else line + "\n"
             )
+    stats["seqres_count"] = sum(len(v) for v in seqres_by_chain.values())
 
     raw_atom_records, conect_lines, any_positive_occ, microhet_sites = _extract_model_records(
         raw_lines, target_model, input_pdb=input_pdb, is_cif=is_cif, stats=stats
@@ -1451,6 +1669,10 @@ def standardize_solute_topology(
       3. Standalone ligands   -> next letters (one unique chain ID per ligand molecule)
       4. Structural metals    -> next letter (grouped into one metal chain)
     """
+    if renumber_mode not in ("per-chain", "continuous", "keep"):
+        raise ValueError(
+            f"Invalid renumber_mode={renumber_mode!r}; expected 'per-chain', 'continuous', or 'keep'."
+        )
     keep_het = {
         RESNAME_NORMALIZATION.get(h.strip().upper(), h.strip().upper()) for h in (keep_het or set())
     }
@@ -1868,6 +2090,14 @@ def prepare_cleaned_solute(
         repaired_parts.append(f"chrom {', '.join(clean_stats['polymer_chromophores'])}")
     if clean_stats.get("inline_ptms"):
         repaired_parts.append(f"PTMs {', '.join(clean_stats['inline_ptms'])}")
+    if max_loop_length > 0 and clean_stats.get("seqres_count", 0) == 0:
+        warn_msg = (
+            "--max-loop-length > 0 requested, but input contains no SEQRES records "
+            "(PDBFixer cannot rebuild missing loops without sequence metadata)"
+        )
+        warnings.append(warn_msg)
+        if verbose:
+            print_warn(warn_msg)
 
     fixer = PDBFixer(pdbfile=io.StringIO(cleaned_pdb_str))
     if replace_nonstandard:
@@ -1917,7 +2147,12 @@ def prepare_cleaned_solute(
         pos_nm_chk = np.array([[p.x, p.y, p.z] for p in raw_pos_nm], dtype=np.float64)
         split_before_res_indices: set[int] = set()
         split_nuc_first_indices: set[int] = set()
-        prot_check = PROTEIN_RESIDUES | NATIVE_PTM_RESIDUES | CHROMOPHORE_RESIDUES
+        prot_check = (
+            PROTEIN_RESIDUES
+            | NATIVE_PTM_RESIDUES
+            | CHROMOPHORE_RESIDUES
+            | clean_stats.get("polymer_chromophore_names", set())
+        )
         for chain in fixer.topology.chains():
             prev_r = None
             for r in chain.residues():

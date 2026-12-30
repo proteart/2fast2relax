@@ -487,6 +487,7 @@ def build_sample_interface_export(
                     "interface_dG": e["interface_ΔG"],
                     "interface_res_sum": e.get("interface_res_sum"),
                     "non_interface_reorg": e.get("non_interface_reorg"),
+                    "whole_body_residual": e.get("whole_body_residual"),
                     "size": e["size"],
                     "composition": comp,
                     "per_residue_dG": per_res_named,
@@ -624,12 +625,14 @@ def build_dock_export(
         )
 
     best = result.get("best_metrics")
+    best_clean = {k: v for k, v in best.items() if k != "pose"} if isinstance(best, dict) else best
+    ranked_clean = [{k: v for k, v in p.items() if k != "pose"} for p in ranked]
     json_obj = {
         "input_pdb": input_pdb,
         **({"output_pdb": output_pdb} if output_pdb is not None else {}),
-        "best_clone": best["clone"] if best else None,
-        "best_metrics": best,
-        "ranked_poses": ranked,
+        "best_clone": best_clean["clone"] if isinstance(best_clean, dict) else None,
+        "best_metrics": best_clean,
+        "ranked_poses": ranked_clean,
     }
     return rows, json_obj
 

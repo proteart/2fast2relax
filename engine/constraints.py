@@ -153,12 +153,16 @@ def get_interface_residues(
     group_a = [
         i
         for i in range(1, total + 1)
-        if chain_of(i) == chain_a_id and not is_water(pose.residue(i))
+        if chain_of(i) == chain_a_id
+        and not pose.residue(i).is_virtual_residue()
+        and not is_water(pose.residue(i))
     ]
     group_b = [
         i
         for i in range(1, total + 1)
-        if chain_of(i) == chain_b_id and not is_water(pose.residue(i))
+        if chain_of(i) == chain_b_id
+        and not pose.residue(i).is_virtual_residue()
+        and not is_water(pose.residue(i))
     ]
 
     a_coords, a_res_indices = _collect_coords(group_a)
@@ -775,16 +779,39 @@ def add_metal_coordination_constraints(
     ]
 
     for m_idx in metal_indices:
+        if m_idx > ref_pose.total_residue():
+            continue
+        pose_metal_res = pose.residue(m_idx)
         ref_metal_res = ref_pose.residue(m_idx)
-        metal_atom = 1
-        metal_xyz_ref = ref_metal_res.xyz(metal_atom)
-        metal_id = AtomID(metal_atom, m_idx)
+        if (
+            pose_metal_res.is_virtual_residue()
+            or not is_metal(pose_metal_res)
+            or pose_metal_res.natoms() < 1
+        ):
+            continue
+        if (
+            ref_metal_res.is_virtual_residue()
+            or not is_metal(ref_metal_res)
+            or ref_metal_res.natoms() < 1
+        ):
+            continue
+        metal_atom_name = ref_metal_res.atom_name(1).strip()
+        pose_metal_atom = (
+            pose_metal_res.atom_index(metal_atom_name) if pose_metal_res.has(metal_atom_name) else 1
+        )
+        metal_xyz_ref = ref_metal_res.xyz(1)
+        metal_id = AtomID(pose_metal_atom, m_idx)
         coordinating_donors = []
 
         for r_idx in range(1, pose.total_residue() + 1):
-            if r_idx == m_idx or pose.residue(r_idx).is_virtual_residue():
+            if (
+                r_idx == m_idx
+                or r_idx > ref_pose.total_residue()
+                or pose.residue(r_idx).is_virtual_residue()
+            ):
                 continue
 
+            pose_res = pose.residue(r_idx)
             ref_res = ref_pose.residue(r_idx)
             nbr_dist = ref_metal_res.nbr_atom_xyz().distance(ref_res.nbr_atom_xyz())
             max_prefilter = (
@@ -803,7 +830,11 @@ def add_metal_coordination_constraints(
                 if distance > distance_cutoff:
                     continue
 
-                donor_id = AtomID(atom_idx, r_idx)
+                donor_atom_name = ref_res.atom_name(atom_idx).strip()
+                if not pose_res.has(donor_atom_name):
+                    continue
+
+                donor_id = AtomID(pose_res.atom_index(donor_atom_name), r_idx)
                 dist_func = FlatHarmonicFunc(float(distance), stddev, tolerance)
                 pose.add_constraint(AtomPairConstraint(donor_id, metal_id, dist_func))
                 n_pair_constraints += 1
@@ -833,14 +864,22 @@ def add_metal_coordination_constraints(
 
     chi_stddev_rad = math.radians(chi_stddev_deg)
     for r_idx in coordinating_residues:
+        if r_idx > ref_pose.total_residue() or r_idx > pose.total_residue():
+            continue
         ref_res = ref_pose.residue(r_idx)
+        pose_res = pose.residue(r_idx)
+        if pose_res.name3().strip().upper() != ref_res.name3().strip().upper():
+            continue
         for chi_idx in range(1, ref_res.nchi() + 1):
             atom_indices = list(ref_res.chi_atoms(chi_idx))
             if len(atom_indices) != 4:
                 continue
             if not constrain_proton_chi and ref_res.atom_is_hydrogen(int(atom_indices[-1])):
                 continue
-            ids = [AtomID(int(a_idx), r_idx) for a_idx in atom_indices]
+            atom_names = [ref_res.atom_name(int(a_idx)).strip() for a_idx in atom_indices]
+            if not all(pose_res.has(an) for an in atom_names):
+                continue
+            ids = [AtomID(pose_res.atom_index(an), r_idx) for an in atom_names]
 
             ref_chi_rad = math.radians(ref_res.chi(chi_idx))
             func = CircularHarmonicFunc(ref_chi_rad, chi_stddev_rad)

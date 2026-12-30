@@ -42,6 +42,17 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
     cyz_path = get_cyz_params_path()
     text = cyz_path.read_text(encoding="utf-8")
 
+    if check and NEW_LINE not in text and OLD_LINE not in text:
+        raise RuntimeError(
+            f"Neither expected CB ICOOR line was found in {cyz_path}; "
+            "this PyRosetta release may already use updated parameters."
+        )
+    if not check and not revert and NEW_LINE not in text and OLD_LINE not in text:
+        raise RuntimeError(
+            f"Expected upstream CB ICOOR line not found in {cyz_path}; "
+            "this PyRosetta release may already use updated parameters."
+        )
+
     print_protocol_banner("CYZ-CORRECTION")
 
     def _finish(rows: list[tuple[str, str]], *, exit_code: int | None = None) -> None:
@@ -54,20 +65,15 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
         if NEW_LINE in text:
             _finish([("Status", "[OK] CYZ.params is patched"), ("Target", str(cyz_path))])
             return
-        if OLD_LINE in text:
-            _finish(
-                [
-                    (
-                        "Status",
-                        "[UNPATCHED] CYZ.params still has upstream N-CA-CB angle (102.76°)",
-                    ),
-                    ("Target", str(cyz_path)),
-                ],
-                exit_code=1,
-            )
-        raise RuntimeError(
-            f"Neither expected CB ICOOR line was found in {cyz_path}; "
-            "this PyRosetta release may already use updated parameters."
+        _finish(
+            [
+                (
+                    "Status",
+                    "[UNPATCHED] CYZ.params still has upstream N-CA-CB angle (102.76°)",
+                ),
+                ("Target", str(cyz_path)),
+            ],
+            exit_code=1,
         )
 
     if revert:
@@ -107,12 +113,6 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
         )
         return
 
-    if OLD_LINE not in text:
-        raise RuntimeError(
-            f"Expected upstream CB ICOOR line not found in {cyz_path}; "
-            "this PyRosetta release may already use updated parameters."
-        )
-
     bak_path = cyz_path.with_suffix(".params.bak")
     if not bak_path.exists():
         shutil.copy2(cyz_path, bak_path)
@@ -144,7 +144,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         apply_cyz_patch(revert=args.revert, check=args.check)
-    except RuntimeError as exc:
+    except (RuntimeError, OSError) as exc:
         print_warn(str(exc), stream=sys.stderr)
         sys.exit(1)
 

@@ -265,3 +265,200 @@ def test_batch_solvate_fixed_pose_opening_kv_and_spacing(
     assert "> Platform" in out
     assert "> Options" in out
     assert "\n\n\n" not in out
+
+
+def test_mmcif_entity_poly_seq_synthesizes_seqres_for_loop_rebuilding(tmp_path: Path) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+
+    from prep.reformat import _read_input_as_pdb_lines, prepare_cleaned_solute
+
+    # 3-residue entity (ALA-GLY-ALA) with middle GLY (seq 2) missing from _atom_site
+    cif_text = """data_test_loop
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 ALA
+1 2 GLY
+1 3 ALA
+#
+loop_
+_struct_asym.id
+_struct_asym.entity_id
+A 1
+#
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 N N . ALA A 1 1 ? 0.000 0.000 0.000 1.00 10.00 1 ALA A N 1
+ATOM 2 C CA . ALA A 1 1 ? 1.450 0.000 0.000 1.00 10.00 1 ALA A CA 1
+ATOM 3 C C . ALA A 1 1 ? 2.500 0.000 0.000 1.00 10.00 1 ALA A C 1
+ATOM 4 O O . ALA A 1 1 ? 2.500 1.200 0.000 1.00 10.00 1 ALA A O 1
+ATOM 5 C CB . ALA A 1 1 ? 1.950 -0.750 1.250 1.00 10.00 1 ALA A CB 1
+ATOM 6 N N . ALA A 1 3 ? 6.500 2.000 0.500 1.00 10.00 3 ALA A N 1
+ATOM 7 C CA . ALA A 1 3 ? 7.950 2.200 0.800 1.00 10.00 3 ALA A CA 1
+ATOM 8 C C . ALA A 1 3 ? 9.000 1.800 0.200 1.00 10.00 3 ALA A C 1
+ATOM 9 O O . ALA A 1 3 ? 9.000 3.000 0.200 1.00 10.00 3 ALA A O 1
+ATOM 10 C CB . ALA A 1 3 ? 8.450 1.450 2.050 1.00 10.00 3 ALA A CB 1
+#
+"""
+    cif_path = tmp_path / "gap.cif"
+    cif_path.write_text(cif_text, encoding="utf-8")
+
+    lines, is_cif = _read_input_as_pdb_lines(str(cif_path))
+    assert is_cif is True
+    seqres_lines = [ln for ln in lines if ln.startswith("SEQRES")]
+    assert len(seqres_lines) == 1
+    assert "ALA GLY ALA" in seqres_lines[0]
+
+    clean_log: dict = {}
+    modeller, _, _, _ = prepare_cleaned_solute(
+        input_pdb=str(cif_path),
+        max_loop_length=3,
+        add_h=False,
+        verbose=False,
+        log_out=clean_log,
+    )
+    res_names = [r.name.strip().upper() for r in modeller.topology.residues()]
+    assert res_names == ["ALA", "GLY", "ALA"]
+    assert any("loops rebuilt" in p for p in clean_log.get("repaired_parts", []))
+
+
+def test_invalid_renumber_mode_raises_value_error(tmp_path: Path) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+
+    from openmm import app, unit
+
+    from prep.reformat import standardize_solute_topology
+    from prep.solvate import solvate_fixed_pose
+
+    top = app.Topology()
+    c = top.addChain("A")
+    r = top.addResidue("ALA", c, "1")
+    top.addAtom("CA", app.element.carbon, r)
+    modeller = app.Modeller(top, [(0.0, 0.0, 0.0)] * unit.nanometers)
+
+    with pytest.raises(ValueError, match="renumber_mode"):
+        standardize_solute_topology(modeller, {}, renumber_mode="bogus")
+
+    dummy = _write_pdb(
+        tmp_path,
+        "dummy.pdb",
+        [_atom_line(1, "CA", "ALA", "A", 1, 0.0, 0.0, 0.0, elem="C")],
+    )
+    with pytest.raises(ValueError, match="--renumber"):
+        solvate_fixed_pose(dummy, renumber_mode="bogus", solvate=False, verbose=False)
+
+
+def test_find_non_structural_waters_retains_element_based_metal_waters() -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("scipy")
+
+    import openmm as mm
+    from openmm import app, unit
+
+    from prep.solvate import _find_non_structural_waters
+
+    # A heme-like ligand residue ('HEM') containing an Fe atom (element Fe, not in METAL_RESIDUES)
+    top = app.Topology()
+    c_lig = top.addChain("A")
+    r_hem = top.addResidue("HEM", c_lig, "1")
+    top.addAtom("FE", app.element.iron, r_hem)
+
+    c_wat = top.addChain("W")
+    r_close = top.addResidue("HOH", c_wat, "1")
+    top.addAtom("O", app.element.oxygen, r_close)
+    r_far = top.addResidue("HOH", c_wat, "2")
+    top.addAtom("O", app.element.oxygen, r_far)
+
+    positions = [
+        mm.Vec3(0.0, 0.0, 0.0),  # FE
+        mm.Vec3(0.21, 0.0, 0.0),  # close water O (2.1 Å <= 2.8 Å)
+        mm.Vec3(1.50, 0.0, 0.0),  # far water O (15 Å)
+    ] * unit.nanometers
+    modeller = app.Modeller(top, positions)
+
+    pruned = _find_non_structural_waters(modeller)
+    pruned_ids = {r.id for r in pruned}
+    assert "1" not in pruned_ids  # metal-coordinating water retained via Fe element symbol
+    assert "2" in pruned_ids  # distant bulk water pruned
+
+
+def test_sanitize_altloc_and_bad_atoms(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
+    from tests.fixtures.grid_nodes import build_mock_pdb
+
+    pdb_path = tmp_path / "altloc_bad.pdb"
+    pdb_path.write_text(build_mock_pdb(["altloc_and_bad_atoms"]), encoding="utf-8")
+
+    _, stats = sanitize_raw_pdb_fn(str(pdb_path))
+    assert stats["altloc_residues_resolved"] >= 1
+    assert stats["zero_occ_atoms_stripped"] >= 1
+    assert stats["nan_atoms_stripped"] >= 1
+
+
+def test_sanitize_buffer_stripping(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
+    from tests.fixtures.grid_nodes import build_mock_pdb
+
+    pdb_path = tmp_path / "buffer.pdb"
+    pdb_path.write_text(build_mock_pdb(["protein_iface", "buffer"]), encoding="utf-8")
+
+    _, stats = sanitize_raw_pdb_fn(str(pdb_path), strip_buffers=True)
+    assert stats["buffer_residues_stripped"]
+
+
+def test_sanitize_glycan_stripping(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
+    from tests.fixtures.grid_nodes import build_mock_pdb
+
+    pdb_path = tmp_path / "glycan.pdb"
+    pdb_path.write_text(build_mock_pdb(["protein_iface", "glycan"]), encoding="utf-8")
+
+    _, stats = sanitize_raw_pdb_fn(str(pdb_path), strip_glycans=True)
+    assert stats["glycans_stripped"]
+
+
+def test_sanitize_inline_chromophore(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
+    from tests.fixtures.grid_nodes import build_mock_pdb
+
+    pdb_path = tmp_path / "chromophore.pdb"
+    pdb_path.write_text(build_mock_pdb(["chromophore"]), encoding="utf-8")
+
+    _, stats = sanitize_raw_pdb_fn(str(pdb_path))
+    assert stats["polymer_chromophores"]
+
+
+def test_sanitize_dna_wc(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
+    from tests.fixtures.grid_nodes import build_mock_pdb
+
+    pdb_path = tmp_path / "dna_wc.pdb"
+    pdb_path.write_text(build_mock_pdb(["dna_wc"]), encoding="utf-8")
+
+    cleaned_pdb, stats = sanitize_raw_pdb_fn(str(pdb_path))
+    assert stats["five_prime_phosphates_stripped"] == 2
+    assert stats["chain_breaks_split"] == 0
+    resnames = {
+        line[17:20].strip()
+        for line in cleaned_pdb.splitlines()
+        if line.startswith(("ATOM  ", "HETATM"))
+    }
+    assert "DG" in resnames
+    assert "DC" in resnames

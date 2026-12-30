@@ -31,6 +31,7 @@ from core.cli import (
     add_smallshear_flag,
     add_tether_flags,
     add_verbosity_flags,
+    check_unique_output_paths,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
     infer_output_ext,
@@ -607,8 +608,12 @@ def define_protocol(
         if stage2_mobile_jump:
             raise ValueError("--stage2-mobile-jump requires --tether.")
     j_scale = float(jitter_scale)
-    if j_scale < 0.0:
-        raise ValueError(f"jitter_scale must be >= 0 (got {jitter_scale}).")
+    if not math.isfinite(j_scale) or j_scale < 0.0:
+        raise ValueError(f"jitter_scale must be >= 0 and finite (got {jitter_scale}).")
+    if shell_cutoff is not None and (
+        not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
     if is_tether_mode and full_relax:
         raise ValueError(
             "--relax full is only supported in default interface mode, not with --tether."
@@ -623,16 +628,21 @@ def define_protocol(
             "--mode pack cannot be combined with --tether "
             "(Stage 1 rigid-body docking requires torsion-space minimization)."
         )
+    if is_tether_mode and not eff_do_torsion:
+        raise ValueError(
+            "Tether docking (--tether) requires torsion-space minimization "
+            "(do_torsion=False is not supported with --tether)."
+        )
     if is_tether_mode and sidechain_only:
         raise ValueError(
             "--dof sidechain cannot be combined with --tether "
             "(Stage 1 rigid-body docking requires Partner B jump motion)."
         )
 
-    if float(translation_jitter) < 0.0:
-        raise ValueError(f"translation_jitter must be >= 0 (got {translation_jitter}).")
-    if float(rotation_jitter) < 0.0:
-        raise ValueError(f"rotation_jitter must be >= 0 (got {rotation_jitter}).")
+    if not math.isfinite(float(translation_jitter)) or float(translation_jitter) < 0.0:
+        raise ValueError(f"translation_jitter must be >= 0 and finite (got {translation_jitter}).")
+    if not math.isfinite(float(rotation_jitter)) or float(rotation_jitter) < 0.0:
+        raise ValueError(f"rotation_jitter must be >= 0 and finite (got {rotation_jitter}).")
     eff_trans_jitter = float(translation_jitter) * j_scale
     eff_rot_jitter = float(rotation_jitter) * j_scale
     show_detail = bool(verbose and detailed)
@@ -1015,6 +1025,15 @@ def run_protocol(
     prepared = prepare_pose(input_pdb, **prep_kw)
     if verbose and not is_batch:
         print_protocol_banner("DOCK", leading_blank=True)
+    proto_group_a = proto_kw.pop("group_a", None)
+    proto_group_b = proto_kw.pop("group_b", None)
+    if group_a is None:
+        group_a = proto_group_a
+    if group_b is None:
+        group_b = proto_group_b
+    if "dump_all" in proto_kw:
+        dump_all = dump_all or bool(proto_kw.pop("dump_all"))
+
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
     output_pdb_path = resolve_output_file(
@@ -1056,7 +1075,11 @@ def run_protocol(
         dumped_clones_msg = f"{pluralize(len(ranked), 'ranked clone pose')} -> {dump_dir}"
 
     export_summary: str | None = None
-    if output_csv is not None or output_json is not None or _exporter is not None:
+    if (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    ):
         csv_rows, json_obj = build_dock_export(
             dock_result,
             input_pdb=prepared.input_pdb_path,
@@ -1251,13 +1274,20 @@ def main() -> None:
         "verbose": not args.quiet,
     }
 
-    def _run_one(in_path: str, prep_kw: dict, exporter: BatchExporter) -> None:
-        out_path = resolve_output_file(
+    output_paths = [
+        resolve_output_file(
             in_path, args.output, args.output_directory, "_docked", output_format=args.output_format
         )
+        for in_path in input_files
+    ]
+    if len(output_paths) > 1:
+        check_unique_output_paths(output_paths)
+    out_map = dict(zip(input_files, output_paths, strict=True))
+
+    def _run_one(in_path: str, prep_kw: dict, exporter: BatchExporter) -> None:
         run_protocol(
             input_pdb=in_path,
-            output_pdb=out_path,
+            output_pdb=out_map[in_path],
             output_format=args.output_format,
             dump_all=args.dump_all,
             group_a=group_a,

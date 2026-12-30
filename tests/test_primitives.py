@@ -403,3 +403,109 @@ def test_build_score_export_ddg() -> None:
     assert [r["residue"] for r in rows_c] == ["A:10", "A:12", "A:50"]
     assert [r["ddg"] for r in rows_c] == [-0.5, -2.0, 1.2]
     assert "per_residue" in json_c
+
+
+def test_sinusoidal_ramp_returns_native_floats() -> None:
+    vals = sinusoidal_ramp(0, 1, 5)
+    assert all(type(v) is float for v in vals)
+    single = sinusoidal_ramp(0, 1, 1)
+    assert single == [1.0]
+    assert type(single[0]) is float
+
+
+def test_rank_dock_poses_nonfinite_and_all_nan() -> None:
+    import math
+
+    entries = [
+        {"clone": 1, "dSASA": float("nan"), "interface_energy": -50.0, "sc": 0.9},
+        {"clone": 2, "dSASA": 1000.0, "interface_energy": -20.0, "sc": 0.7},
+        {"clone": 3, "dSASA": 1200.0, "interface_energy": -30.0, "sc": 0.8},
+        {"clone": 4, "dSASA": 900.0, "interface_energy": float("inf"), "sc": 0.6},
+    ]
+    ranked = rank_dock_poses(entries)
+    # Finite entries sort before any non-finite entry, and all rank_scores are finite.
+    assert [r["clone"] for r in ranked[:2]] == [3, 2]
+    assert set(r["clone"] for r in ranked[2:]) == {1, 4}
+    assert all(math.isfinite(r["rank_score"]) for r in ranked)
+
+    all_nan = [
+        {"clone": 1, "dSASA": float("nan"), "interface_energy": float("nan"), "sc": float("nan")},
+        {"clone": 2, "dSASA": float("inf"), "interface_energy": float("-inf"), "sc": float("nan")},
+    ]
+    ranked_nan = rank_dock_poses(all_nan)
+    assert len(ranked_nan) == 2
+    assert all(r["rank_score"] == 0.0 for r in ranked_nan)
+
+
+def test_compute_dissociation_metrics_rejects_empty_inputs() -> None:
+    with pytest.raises(ValueError, match="clone_curves"):
+        compute_dissociation_metrics([], [0.0, 5.0])
+    with pytest.raises(ValueError, match="distances"):
+        compute_dissociation_metrics([{0.0: -10.0}], [])
+
+
+def test_build_dock_export_strips_pose_and_sample_export_includes_whole_body_residual() -> None:
+    fake_pose_obj = object()
+    entry1 = {
+        "clone": 1,
+        "interface_energy": -15.0,
+        "sc": 0.72,
+        "dSASA": 1100.0,
+        "nres_int": 22,
+        "hbond_bb": -2.0,
+        "fa_rep": 10.0,
+        "rmsd": 0.4,
+        "total_score": -200.0,
+        "rank_score": 0.9,
+        "pose": fake_pose_obj,
+    }
+    _d_rows, d_json = build_dock_export(
+        {"best_metrics": entry1, "ranked_poses": [entry1]},
+        input_pdb="complex.pdb",
+    )
+    assert "pose" not in d_json["best_metrics"]
+    assert all("pose" not in p for p in d_json["ranked_poses"])
+    assert "pose" in entry1  # original dict not mutated
+
+    fake_res = SimpleNamespace(
+        is_ligand=lambda: False,
+        is_metal=lambda: False,
+        is_chromophore=lambda: False,
+        is_virtual_residue=lambda: False,
+        is_water=lambda: False,
+        is_polymer=lambda: True,
+        is_DNA=lambda: False,
+        is_RNA=lambda: False,
+        is_carbohydrate=lambda: False,
+        has=lambda _a: True,
+        nheavyatoms=lambda: 5,
+        name1=lambda: "A",
+        name3=lambda: "ALA",
+    )
+    fake_pdb_info = SimpleNamespace(chain=lambda _i: "A", number=lambda i: i, icode=lambda _i: " ")
+    fake_pose = SimpleNamespace(pdb_info=lambda: fake_pdb_info, residue=lambda _i: fake_res)
+    clone_metrics = [
+        {
+            "iface_A_B": {
+                "chains": (["A"], ["B"]),
+                "complexed_score": -100.0,
+                "group_a_score_sep": -45.0,
+                "group_b_score_sep": -40.0,
+                "separated_score": -85.0,
+                "interface_ΔG": -15.0,
+                "interface_res_sum": -14.0,
+                "non_interface_reorg": -0.75,
+                "whole_body_residual": -0.25,
+                "size": 1,
+                "composition": {"hydrophobic": 1, "polar": 0, "charged": 0},
+                "per_residue_ΔG": {1: -14.0},
+                "per_residue_pair_ΔG": {1: -13.0},
+                "per_residue_reorg_ΔG": {1: -1.0},
+            }
+        }
+    ]
+    _s_rows, s_json = build_sample_interface_export(
+        fake_pose, clone_metrics, input_pdb="complex.pdb"
+    )
+    clone_rec = s_json["interfaces"]["iface_A_B"]["clones"][0]
+    assert clone_rec["whole_body_residual"] == pytest.approx(-0.25)

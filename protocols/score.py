@@ -289,6 +289,13 @@ def run_protocol(
     if verbose and not is_batch:
         print_protocol_banner("SCORE", leading_blank=True)
 
+    proto_group_a = proto_kw.pop("group_a", None)
+    proto_group_b = proto_kw.pop("group_b", None)
+    if group_a is None:
+        group_a = proto_group_a
+    if group_b is None:
+        group_b = proto_group_b
+
     result = define_protocol(
         prepared_wt,
         prepared_mut=prepared_mut,
@@ -298,7 +305,11 @@ def run_protocol(
     )
 
     export_summary: str | None = None
-    if output_csv is not None or output_json is not None or _exporter is not None:
+    if (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    ):
         csv_rows, json_obj = build_score_export(
             result,
             input_pdb=prepared_wt.input_pdb_path,

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 from typing import TYPE_CHECKING
-
-import numpy as np
 
 from core.cli import validate_relax_scale
 from core.constants import (
@@ -97,9 +96,9 @@ def _residue_display_label(res, resnum: int, icode: str) -> str:
 def sinusoidal_ramp(start: float, end: float, n_steps: int) -> list[float]:
     """Generate sinusoidal ramp values from start to end."""
     if n_steps < 2:
-        return [end] * max(n_steps, 0)
+        return [float(end)] * max(n_steps, 0)
     return [
-        start + (end - start) * 0.5 * (1 - np.cos(np.pi * i / (n_steps - 1)))
+        float(start + (end - start) * 0.5 * (1.0 - math.cos(math.pi * i / (n_steps - 1))))
         for i in range(n_steps)
     ]
 
@@ -152,6 +151,11 @@ def compute_dissociation_metrics(
     distances: list[float],
 ) -> tuple[list[dict], dict[str, float]]:
     """Aggregate per-distance ΔG replicates and compute pure-REU gradient affinity metrics."""
+    if not clone_curves:
+        raise ValueError("clone_curves must not be empty.")
+    if not distances:
+        raise ValueError("distances must not be empty.")
+
     sorted_dists = sorted(distances)
     per_distance: list[dict] = []
     for dist in sorted_dists:
@@ -202,26 +206,50 @@ def rank_dock_poses(
     if not dock_entries:
         return []
 
-    dsasa_vals = [e["dSASA"] for e in dock_entries]
-    ie_vals = [e["interface_energy"] for e in dock_entries]
-    sc_vals = [e["sc"] for e in dock_entries]
+    def _finite_bounds(vals: list[float]) -> tuple[float, float] | None:
+        finite = [v for v in vals if math.isfinite(v)]
+        if not finite:
+            return None
+        return min(finite), max(finite)
 
-    min_dsasa, max_dsasa = min(dsasa_vals), max(dsasa_vals)
-    min_ie, max_ie = min(ie_vals), max(ie_vals)
-    min_sc, max_sc = min(sc_vals), max(sc_vals)
+    dsasa_bounds = _finite_bounds([e["dSASA"] for e in dock_entries])
+    ie_bounds = _finite_bounds([e["interface_energy"] for e in dock_entries])
+    sc_bounds = _finite_bounds([e["sc"] for e in dock_entries])
 
     def _norm(val: float, lo: float, hi: float) -> float:
         return (val - lo) / (hi - lo + 1e-8)
 
     ranked: list[dict] = []
     for entry in dock_entries:
-        dsasa_n = _norm(entry["dSASA"], min_dsasa, max_dsasa)
-        ie_n = 1.0 - _norm(entry["interface_energy"], min_ie, max_ie)
-        sc_n = _norm(entry["sc"], min_sc, max_sc)
+        dsasa = entry["dSASA"]
+        ie = entry["interface_energy"]
+        sc = entry["sc"]
+        dsasa_n = (
+            _norm(dsasa, *dsasa_bounds)
+            if (dsasa_bounds is not None and math.isfinite(dsasa))
+            else 0.0
+        )
+        ie_n = (
+            (1.0 - _norm(ie, *ie_bounds)) if (ie_bounds is not None and math.isfinite(ie)) else 0.0
+        )
+        sc_n = _norm(sc, *sc_bounds) if (sc_bounds is not None and math.isfinite(sc)) else 0.0
         composite = weight_dsasa * dsasa_n + weight_ie * ie_n + weight_sc * sc_n
         ranked.append({**entry, "rank_score": composite})
 
-    ranked.sort(key=lambda e: (-e["rank_score"], e["interface_energy"]))
+    def _sort_key(e: dict) -> tuple[bool, float, float]:
+        has_nonfinite = not (
+            math.isfinite(e["dSASA"])
+            and math.isfinite(e["interface_energy"])
+            and math.isfinite(e["sc"])
+        )
+        ie_val = e["interface_energy"]
+        return (
+            has_nonfinite,
+            -e["rank_score"],
+            ie_val if math.isfinite(ie_val) else float("inf"),
+        )
+
+    ranked.sort(key=_sort_key)
     return ranked
 
 

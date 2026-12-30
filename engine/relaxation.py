@@ -1149,6 +1149,12 @@ def run_local_relax(
         )
         return None
 
+    if (movemap_torsion is None) != (movemap_cartesian is None) and mut_indices is None:
+        raise ValueError(
+            "run_local_relax requires both movemap_torsion and movemap_cartesian "
+            "when mut_indices is not provided."
+        )
+
     if mut_indices is None:
         raise ValueError("run_local_relax requires either explicit MoveMaps or mut_indices.")
 
@@ -1257,6 +1263,7 @@ def run_local_relax(
         movemap_cartesian=mm_cartesian,
         repack_residues=shell_residues,
         fixed_packer_residues=local_fixed_packer,
+        interface_residues_dict=interface_residues_dict,
         verbose_constraints_once=verbose_constraints_once,
         verbose=verbose,
         detailed=detailed,

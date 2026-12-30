@@ -107,6 +107,8 @@ def parse_chain_group(entries: list[str] | None) -> list[str]:
                         chains.append(ch)
             elif tok not in chains:
                 chains.append(tok)
+    if not chains:
+        raise ValueError(f"No valid chain IDs parsed from {entries!r}.")
     return chains
 
 
@@ -120,6 +122,8 @@ def parse_residue_labels(entries: list[str] | None) -> list[str]:
             t = tok.strip()
             if t and t not in labels:
                 labels.append(t)
+    if not labels:
+        raise ValueError(f"No valid residue labels parsed from {entries!r}.")
     return labels
 
 
@@ -141,22 +145,24 @@ def parse_ligand_params(entries: list[str] | None) -> dict[str, str]:
     result = {}
     for entry in entries or []:
         stripped = entry.strip()
-        if "=" in stripped and not os.path.exists(windows_to_wsl_path(stripped)):
+        if "=" in stripped and not os.path.isfile(windows_to_wsl_path(stripped)):
             resname, path = stripped.split("=", 1)
             res_key = resname.strip().upper()
             norm_path = windows_to_wsl_path(path.strip())
             if not res_key:
                 raise ValueError(f"Invalid --ligand-params '{entry}'. Expected format: [RES=]PATH")
-            if not os.path.exists(norm_path):
+            if not os.path.isfile(norm_path):
                 raise FileNotFoundError(
                     f"Rosetta .params file not found for {res_key}: {norm_path}"
                 )
             result[res_key] = norm_path
         else:
+            norm_path = windows_to_wsl_path(stripped)
+            if not os.path.isfile(norm_path):
+                raise FileNotFoundError(f"Rosetta .params file not found: {norm_path}")
             # Lazy import keeps OpenMM/NumPy out of PyRosetta-only CLI startup
             from prep.params import parse_rosetta_params
 
-            norm_path = windows_to_wsl_path(stripped)
             pdata = parse_rosetta_params(norm_path)
             result[pdata["name3"]] = norm_path
     return result
@@ -808,6 +814,24 @@ def resolve_output_file(
     return os.path.splitext(stem)[0] + eff_suffix
 
 
+def check_unique_output_paths(paths: list[str]) -> None:
+    """Reject duplicate resolved output paths across a batch before starting work."""
+    seen: dict[str, str] = {}
+    duplicates: list[str] = []
+    for p in paths:
+        key = os.path.normcase(os.path.abspath(p))
+        if key in seen:
+            if p not in duplicates:
+                duplicates.append(p)
+        else:
+            seen[key] = p
+    if duplicates:
+        raise ValueError(
+            f"Batch output path collision detected: {', '.join(duplicates)}. "
+            "Rename colliding input files (e.g. foo.pdb and foo.pdb.gz) or process them separately."
+        )
+
+
 def extract_prepare_kwargs(args: argparse.Namespace) -> dict:
     waters = str(getattr(args, "waters", "structural")).strip().lower()
     if waters not in ("structural", "all", "none"):
@@ -960,6 +984,10 @@ def normalize_prepare_kwargs(prepare_kwargs: dict | None) -> dict:
 
 def validate_relax_cli_args(args: argparse.Namespace) -> None:
     """Validate common numeric CLI arguments across PyRosetta protocol scripts."""
+    shell_cutoff = getattr(args, "shell_cutoff", None)
+    if shell_cutoff is not None and not math.isfinite(float(shell_cutoff)):
+        raise ValueError(f"--shell-cutoff must be a finite number (got {shell_cutoff}).")
+
     interface_cutoff = getattr(args, "interface_cutoff", None)
     if interface_cutoff is not None and (
         not math.isfinite(float(interface_cutoff)) or float(interface_cutoff) <= 0.0

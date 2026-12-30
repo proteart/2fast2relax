@@ -1,4 +1,4 @@
-"""Pure-Python unit tests and opt-in live 1ATP integration test for protocols.stresstest."""
+"""Pure-Python unit tests and opt-in end-to-end integration test for protocols.stresstest."""
 
 from __future__ import annotations
 
@@ -481,13 +481,13 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         banner_name: str = "",
         total_steps: int = 9,
     ) -> tuple[int, str]:
-        del log_path, quiet, banner_name, total_steps
+        del log_path, banner_name, total_steps
         mod = cmd[cmd.index("-m") + 1]
         seen_steps.append((step_index, mod))
         if mod == "protocols.process":
             (out2 / "1ATP_processed.cif").write_text("data_1ATP\n", encoding="utf-8")
             (out2 / "1ATP_processed_ATP.params").write_text("NAME ATP\n", encoding="utf-8")
-            return 0, _good_log("process")
+            return 0, ("" if quiet else _good_log("process"))
         if mod == "protocols.relax":
             return 2, "relax failed"
         return 0, "patched"
@@ -531,30 +531,30 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         if step == "process":
             (out3 / "1ATP_processed.cif").write_text("data_1ATP\n", encoding="utf-8")
             (out3 / "1ATP_processed_ATP.params").write_text("NAME ATP\n", encoding="utf-8")
-            return 0, _good_log("process")
+            return 0, ("" if quiet else _good_log("process"))
         if step == "relax":
             (out3 / "1ATP_processed_relaxed.cif").write_text("data_1ATP\n", encoding="utf-8")
             _write_fake_exports(out3, "03_relax", payloads["relax"])
-            return 0, _good_log("relax")
+            return 0, ("" if quiet else _good_log("relax"))
         if step == "score":
             _write_fake_exports(out3, "04_score", payloads["score"])
-            return 0, _good_log("score")
+            return 0, ("" if quiet else _good_log("score"))
         if step == "mutate":
             mut_dir = out3 / "1ATP_processed_relaxed_mutants"
             mut_dir.mkdir(exist_ok=True)
             (mut_dir / "1ATP_processed_relaxed_A_S100A.cif").write_text("data_\n", encoding="utf-8")
             _write_fake_exports(out3, "05_mutate", payloads["mutate"])
-            return 0, _good_log("mutate")
+            return 0, ("" if quiet else _good_log("mutate"))
         if step == "sample":
             _write_fake_exports(out3, "06_sample", payloads["sample"])
-            return 0, _good_log("sample")
+            return 0, ("" if quiet else _good_log("sample"))
         if step == "dock":
             (out3 / "1ATP_processed_relaxed_docked.cif").write_text("data_1ATP\n", encoding="utf-8")
             _write_fake_exports(out3, "07_dock", payloads["dock"])
-            return 0, _good_log("dock")
+            return 0, ("" if quiet else _good_log("dock"))
         if step == "dissociate":
             _write_fake_exports(out3, "08_dissociate", payloads["dissociate"])
-            return 0, _good_log("dissociate")
+            return 0, ("" if quiet else _good_log("dissociate"))
         return 0, "patched"
 
     monkeypatch.setattr(st, "_run_streaming_step", _pass_all)
@@ -676,7 +676,7 @@ def test_stresstest_opening_banner_flags(
 @pytest.mark.stresstest
 @pytest.mark.openmm
 @pytest.mark.pyrosetta
-def test_stresstest_live_1atp(request: pytest.FixtureRequest) -> None:
+def test_stresstest(request: pytest.FixtureRequest) -> None:
     pytest.importorskip("openmm")
     pytest.importorskip("pyrosetta")
     out_dir = request.config.getoption("--stresstest-out")
@@ -1522,3 +1522,144 @@ def test_run_stresstest_offline_verbose_forwarding(
     assert len(quiet_cmds) == 1
     assert "--verbose" not in quiet_cmds[0]
     assert "--quiet" in quiet_cmds[0]
+
+
+def test_grid_nodes_geometry_and_clearance() -> None:
+    import math
+
+    from core.grid_nodes import NODES, AtomTuple, build_mock_pdb
+
+    def _min_group_distance(atoms_a: list[AtomTuple], atoms_b: list[AtomTuple]) -> float:
+        best = float("inf")
+        for a in atoms_a:
+            if not (math.isfinite(a[5]) and math.isfinite(a[6]) and math.isfinite(a[7])):
+                continue
+            for b in atoms_b:
+                if not (math.isfinite(b[5]) and math.isfinite(b[6]) and math.isfinite(b[7])):
+                    continue
+                d = math.dist((a[5], a[6], a[7]), (b[5], b[6], b[7]))
+                if d < best:
+                    best = d
+        return best
+
+    required_nodes = (
+        "protein_iface",
+        "bridge_water",
+        "metal_cys_his",
+        "metal_water",
+        "ligand_ethanol",
+        "ligand",
+        "buffer",
+        "glycan",
+        "dna_wc",
+        "chromophore",
+        "bulk_water",
+    )
+    for name in required_nodes:
+        assert name in NODES, f"Missing expected node {name!r} in NODES"
+
+    spatial_groups: dict[str, list[AtomTuple]] = {
+        "iface": NODES["protein_iface"] + NODES["bridge_water"],
+        "metal": NODES["metal_cys_his"] + NODES["metal_water"],
+        "ligand_ethanol": NODES["ligand_ethanol"],
+        "ligand": NODES["ligand"],
+        "buffer": NODES["buffer"],
+        "glycan": NODES["glycan"],
+        "dna_wc": NODES["dna_wc"],
+        "chromophore": NODES["chromophore"],
+        "bulk_water": NODES["bulk_water"],
+    }
+
+    group_names = list(spatial_groups)
+    for i, name_a in enumerate(group_names):
+        for name_b in group_names[i + 1 :]:
+            min_dist = _min_group_distance(spatial_groups[name_a], spatial_groups[name_b])
+            assert min_dist >= 14.0, (
+                f"Spatial groups {name_a!r} and {name_b!r} are too close: "
+                f"{min_dist:.2f} Å (expected >= 14.0 Å)"
+            )
+
+    pdb_text = build_mock_pdb(["altloc_and_bad_atoms", "buffer"])
+    assert "0.30" in pdb_text
+    assert "0.70" in pdb_text
+    assert "0.00" in pdb_text
+    assert "nan" in pdb_text
+    assert pdb_text.endswith("END\n")
+
+
+def test_run_stresstest_all_modes_and_quiet_forwarding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1. validate_log_contracts in quiet_mode enforces 0 stdout bytes
+    assert st.validate_log_contracts("process", "", quiet_mode=True) == []
+    assert st.validate_log_contracts("process", "unexpected\n", quiet_mode=True)
+
+    # 2. verbosity="all" runs quiet, default, verbose with a single 1ATP fetch in online mode
+    seen_calls: list[tuple[str, str, str | None, int | None]] = []
+    fetch_count = 0
+    orig_run = st.run_stresstest
+
+    def _fake_fetch(dest: Path) -> Path:
+        nonlocal fetch_count
+        fetch_count += 1
+        dest.write_bytes(gzip.compress(b"data_1ATP\n"))
+        return dest
+
+    def _spy_run(**kwargs):
+        if kwargs["verbosity"] == "all":
+            return orig_run(**kwargs)
+        seen_calls.append(
+            (kwargs["mode"], kwargs["verbosity"], kwargs["input_path"], kwargs["seed"])
+        )
+        return (
+            True,
+            [
+                st.StepResult(
+                    index=1,
+                    name="cyz_check",
+                    status="PASS",
+                    elapsed_s=0.01,
+                    detail="patched",
+                )
+            ],
+            kwargs["output_dir"],
+        )
+
+    monkeypatch.setattr(st, "fetch_1atp_cif", _fake_fetch)
+    monkeypatch.setattr(st, "run_stresstest", _spy_run)
+
+    out_dir = tmp_path / "all_online"
+    ok, results, kept = orig_run(
+        mode="online",
+        verbosity="all",
+        output_dir=str(out_dir),
+        seed=42,
+    )
+    assert ok
+    assert fetch_count == 1
+    assert kept == str(out_dir.resolve())
+    assert [c[1] for c in seen_calls] == ["quiet", "default", "verbose"]
+    assert all(c[3] == 42 for c in seen_calls)
+    assert [r.name for r in results] == [
+        "quiet:cyz_check",
+        "default:cyz_check",
+        "verbose:cyz_check",
+    ]
+    out_text = capsys.readouterr().out
+    assert "STRESS TEST ALL-MODES SUMMARY" in out_text
+
+    # 3. CLI --all flag dispatches verbosity="all"
+    seen_cli: list[dict] = []
+    monkeypatch.setattr(
+        st,
+        "run_stresstest",
+        lambda **kw: seen_cli.append(kw) or (True, [], None),
+    )
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-stresstest", "--offline", "--all"])
+    with pytest.raises(SystemExit) as exc_info:
+        st.main()
+    assert exc_info.value.code == 0
+    assert seen_cli[-1]["mode"] == "offline"
+    assert seen_cli[-1]["verbosity"] == "all"

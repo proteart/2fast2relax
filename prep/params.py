@@ -457,7 +457,12 @@ def _is_bond_in_ring(u: str, v: str, adj: dict[str, list[str]]) -> bool:
     return False
 
 
-def _params_to_rdkit_mol(params_data: dict, coords_ang_by_name: dict[str, np.ndarray]):
+def _params_to_rdkit_mol(
+    params_data: dict,
+    coords_ang_by_name: dict[str, np.ndarray],
+    *,
+    verbose: bool = True,
+):
     """
     Construct an RDKit Mol (with 3D conformer, _pdb_name, and partial charges)
     from parsed .params data.
@@ -476,6 +481,11 @@ def _params_to_rdkit_mol(params_data: dict, coords_ang_by_name: dict[str, np.nda
         try:
             rd_atom = Chem.Atom(elem)
         except Exception:
+            if verbose:
+                print_warn(
+                    f"Unknown element {elem!r} for atom {a['name']} in "
+                    f"{params_data['name3']}; falling back to Carbon"
+                )
             rd_atom = Chem.Atom(6)
         rd_atom.SetNoImplicit(True)
         rd_atom.SetNumExplicitHs(0)
@@ -1542,6 +1552,8 @@ def fetch_ccd_template_mol(resname: str):
 def _sync_ligand_topology_from_mols(
     modeller: app.Modeller,
     resolved_mols_by_res_index: dict[int, Chem.Mol],
+    *,
+    verbose: bool = True,
 ) -> tuple[app.Modeller, int, int]:
     """
     Synchronize ligand residues in an OpenMM Modeller against resolved 3D RDKit Mols:
@@ -1607,7 +1619,15 @@ def _sync_ligand_topology_from_mols(
                     try:
                         elem = app.Element.getBySymbol(sym)
                     except Exception:
-                        elem = app.element.hydrogen if sym == "H" else app.element.carbon
+                        if sym == "H":
+                            elem = app.element.hydrogen
+                        else:
+                            if verbose:
+                                print_warn(
+                                    f"Unknown element {sym!r} for atom {aname} in "
+                                    f"{res.name}; falling back to Carbon"
+                                )
+                            elem = app.element.carbon
                     new_a = new_top.addAtom(aname, elem, new_res)
                     orig_name = (
                         rd_atom.GetProp("_orig_pdb_name").strip().upper()[:4]
@@ -1975,6 +1995,7 @@ def _build_tier3_frozen_ligand_xml(
     deferred_bonds: list[str] | None = None,
     deferred_angles: list[str] | None = None,
     template_name: str | None = None,
+    verbose: bool = True,
 ) -> str:
     """
     Build a Tier-3 OpenMM ForceField XML for an exotic ligand or fixed polymer chromophore.
@@ -1998,7 +2019,15 @@ def _build_tier3_frozen_ligand_xml(
 
     for i, ((aname, elem), q) in enumerate(zip(res_atoms, charges, strict=True)):
         elem_norm = elem.strip().capitalize() if elem else "C"
-        sigma, eps, mass = ELEMENT_LJ_PARAMS.get(elem_norm, ELEMENT_LJ_PARAMS["C"])
+        if elem_norm not in ELEMENT_LJ_PARAMS:
+            if verbose:
+                print_warn(
+                    f"Unknown element {elem!r} for atom {aname} in {resname}; "
+                    "falling back to Carbon LJ parameters"
+                )
+            sigma, eps, mass = ELEMENT_LJ_PARAMS["C"]
+        else:
+            sigma, eps, mass = ELEMENT_LJ_PARAMS[elem_norm]
         tname = _xesc(f"T3_{tmpl_raw}_{i}")
         cname = cls_h if elem_norm == "H" else cls_hvy
         a_esc = _xesc(aname)
@@ -2187,6 +2216,8 @@ def _resolve_ligand_mol(
     parsed_user_params: dict[str, dict],
     ligand_smiles: dict[str, str],
     ccd_cache: dict,
+    *,
+    add_h: bool = True,
     verbose: bool = True,
 ) -> tuple:
     """Build a protonated, PDB-named RDKit Mol for a non-standard residue (Tier 1/2/fallback)."""
@@ -2203,7 +2234,7 @@ def _resolve_ligand_mol(
         full_xyz_ang = _build_missing_atoms_from_params(known_xyz_ang, pdata)
         full_xyz_ang.pop("LOWER", None)
         full_xyz_ang.pop("UPPER", None)
-        mol, is_sanitized = _params_to_rdkit_mol(pdata, full_xyz_ang)
+        mol, is_sanitized = _params_to_rdkit_mol(pdata, full_xyz_ang, verbose=verbose)
     else:
         sub_mod = app.Modeller(modeller.topology, modeller.positions)
         to_del = [r for r in sub_mod.topology.residues() if r.index != res.index]
@@ -2266,13 +2297,51 @@ def _resolve_ligand_mol(
                         assigned.GetAtomWithIdx(i_h).SetProp(
                             "_pdb_name", heavy_mol.GetAtomWithIdx(i_h).GetProp("_pdb_name")
                         )
-                if poly_conn is not None and resname in NATIVE_PTM_RESIDUES:
-                    assigned = _adjust_ptm_protonation_ph74(assigned, resname, poly_conn)
-                mol = (
-                    _add_hs_with_polymer_caps(assigned, poly_conn)
-                    if poly_conn is not None
-                    else Chem.AddHs(assigned, addCoords=True)
-                )
+                if add_h:
+                    if poly_conn is not None and resname in NATIVE_PTM_RESIDUES:
+                        assigned = _adjust_ptm_protonation_ph74(assigned, resname, poly_conn)
+                    mol = (
+                        _add_hs_with_polymer_caps(assigned, poly_conn)
+                        if poly_conn is not None
+                        else Chem.AddHs(assigned, addCoords=True)
+                    )
+                elif has_input_hs:
+                    heavy_indices = [
+                        idx_a
+                        for idx_a in range(mol.GetNumAtoms())
+                        if mol.GetAtomWithIdx(idx_a).GetSymbol() != "H"
+                    ]
+                    if len(heavy_indices) == assigned.GetNumAtoms():
+                        rw_keep = Chem.RWMol(mol)
+                        for i_h, orig_idx in enumerate(heavy_indices):
+                            src_a = assigned.GetAtomWithIdx(i_h)
+                            dst_a = rw_keep.GetAtomWithIdx(orig_idx)
+                            dst_a.SetFormalCharge(src_a.GetFormalCharge())
+                            dst_a.SetIsAromatic(src_a.GetIsAromatic())
+                        for b in assigned.GetBonds():
+                            u_orig = heavy_indices[b.GetBeginAtomIdx()]
+                            v_orig = heavy_indices[b.GetEndAtomIdx()]
+                            dst_b = rw_keep.GetBondBetweenAtoms(u_orig, v_orig)
+                            if dst_b is not None:
+                                dst_b.SetBondType(b.GetBondType())
+                                dst_b.SetIsAromatic(b.GetIsAromatic())
+                        cand_mol = rw_keep.GetMol()
+                        try:
+                            Chem.SanitizeMol(cand_mol)
+                            mol = cand_mol
+                            is_sanitized = True
+                        except Exception:
+                            mol.UpdatePropertyCache(strict=False)
+                            is_sanitized = False
+                    else:
+                        try:
+                            Chem.SanitizeMol(mol)
+                            is_sanitized = True
+                        except Exception:
+                            mol.UpdatePropertyCache(strict=False)
+                            is_sanitized = False
+                else:
+                    mol = assigned
             except Exception as exc:
                 if verbose:
                     print_warn(
@@ -2309,7 +2378,7 @@ def _resolve_ligand_mol(
                 except Exception:
                     mol.UpdatePropertyCache(strict=False)
                     is_sanitized = False
-                if not has_input_hs and is_sanitized:
+                if add_h and not has_input_hs and is_sanitized:
                     mol = (
                         _add_hs_with_polymer_caps(mol, poly_conn)
                         if poly_conn is not None
@@ -2456,6 +2525,7 @@ def _register_forcefield_template(
             deferred_bonds=t3_deferred_bonds,
             deferred_angles=t3_deferred_angles,
             template_name=xml_tmpl_name,
+            verbose=verbose,
         )
         forcefield.loadFile(io.StringIO(t3_xml))
         if xml_tmpl_name not in tier3_registered:
@@ -2532,6 +2602,7 @@ def register_unknown_ligands(
     emit_params: bool = True,
     params_prefix: str | None = None,
     ph: float = 7.4,
+    add_h: bool = True,
     verbose: bool = True,
     log_out: dict | None = None,
     keep_het: set[str] | None = None,
@@ -2644,16 +2715,29 @@ def register_unknown_ligands(
     try:
         from openff.toolkit import Molecule
         from openmmforcefields.generators import GAFFTemplateGenerator
-    except ImportError:
+    except ImportError as exc:
         has_gaff2 = False
         Molecule = None
         GAFFTemplateGenerator = None
+        if verbose:
+            print_warn(
+                f"openff/openmmforcefields unavailable ({exc}); "
+                "falling back to Tier-3 frozen-solute XML for non-standard ligands"
+            )
 
     ligand_smiles = {k.upper(): v for k, v in (ligand_smiles or {}).items()}
     parsed_user_params: dict[str, dict] = {}
     for key_res, p_path in (ligand_params or {}).items():
         pdata = parse_rosetta_params(p_path)
-        res_key = key_res.strip().upper() if key_res and key_res != "*" else pdata["name3"]
+        if key_res and key_res != "*":
+            res_key = key_res.strip().upper()
+            if res_key != pdata["name3"]:
+                raise ValueError(
+                    f"--ligand-params residue code '{res_key}' does not match "
+                    f"NAME/IO_STRING '{pdata['name3']}' in {p_path}."
+                )
+        else:
+            res_key = pdata["name3"]
         parsed_user_params[res_key] = pdata
 
     pos_nm = np.array(
@@ -2685,6 +2769,7 @@ def register_unknown_ligands(
             parsed_user_params,
             ligand_smiles,
             ccd_cache,
+            add_h=add_h,
             verbose=verbose,
         )
 
@@ -2699,7 +2784,7 @@ def register_unknown_ligands(
         resolved_mols_by_res_index[res.index] = mol
 
     modeller, added_atoms, added_bonds = _sync_ligand_topology_from_mols(
-        modeller, resolved_mols_by_res_index
+        modeller, resolved_mols_by_res_index, verbose=verbose
     )
 
     coulomb14, lj14 = _get_nonbonded_14_scales(forcefield)

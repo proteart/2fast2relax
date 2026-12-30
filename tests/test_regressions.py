@@ -1091,3 +1091,618 @@ def test_compute_dock_metrics_non_protein_finite_rmsd(tmp_path: Path) -> None:
     )
     assert math.isfinite(metrics["rmsd"])
     assert metrics["rmsd"] >= 0.0
+
+
+def test_get_mutation_wt_baseline_local_relax_cache_key_never_collides_with_default(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    mut_mod = import_with_pyrosetta_stub("engine.mutagenesis")
+
+    calls: list[tuple] = []
+
+    def _fake_local_relax(_prepared, _wt_pose, mut_indices, *, shell_residues=None, **_kw):
+        calls.append((list(mut_indices), shell_residues))
+
+    monkeypatch.setattr(mut_mod, "run_local_relax", _fake_local_relax)
+
+    fake_prepared = SimpleNamespace(
+        pose=SimpleNamespace(clone=lambda: SimpleNamespace(tag="wt_clone")),
+        score_waters=False,
+    )
+    cache: dict[tuple, tuple] = {}
+
+    mut_mod.get_mutation_wt_baseline(fake_prepared, cache, [10], shell_residues=None)
+    assert ("default",) in cache
+    assert len(calls) == 0
+
+    mut_mod.get_mutation_wt_baseline(
+        fake_prepared, cache, [10], shell_residues=None, local_relax=True
+    )
+    assert ("local_relax", frozenset({10}), None) in cache
+    assert len(calls) == 1
+
+    # Cache hit on second call with identical key
+    mut_mod.get_mutation_wt_baseline(
+        fake_prepared, cache, [10], shell_residues=None, local_relax=True
+    )
+    assert len(calls) == 1
+
+    # Distinct shell_residues gets distinct key
+    mut_mod.get_mutation_wt_baseline(
+        fake_prepared, cache, [10], shell_residues={10, 11}, local_relax=True
+    )
+    assert ("local_relax", frozenset({10}), frozenset({10, 11})) in cache
+    assert len(calls) == 2
+
+
+def test_run_local_relax_forwards_interface_residues_dict_and_rejects_single_movemap(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    relax_mod = import_with_pyrosetta_stub("engine.relaxation")
+
+    captured: dict = {}
+
+    def _fake_run_constrained_relax(_prepared, **kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(relax_mod, "run_constrained_relax", _fake_run_constrained_relax)
+    monkeypatch.setattr(relax_mod, "build_movemap", lambda **_kw: SimpleNamespace())
+    monkeypatch.setattr(relax_mod, "select_jumps", lambda *_a, **_kw: set())
+
+    fake_prepared = SimpleNamespace(
+        virtual_root=5,
+        chromophore_res_indices=set(),
+        coordinating_res_indices=set(),
+    )
+    fake_pose = SimpleNamespace()
+    iface_dict = {"interface_A_B": {"residues": [1, 2], "chains": ("A", "B")}}
+
+    # Only one MoveMap without mut_indices -> ValueError
+    with pytest.raises(ValueError, match="both movemap_torsion and movemap_cartesian"):
+        relax_mod.run_local_relax(
+            fake_prepared,
+            fake_pose,
+            mut_indices=None,
+            movemap_torsion=SimpleNamespace(),
+            movemap_cartesian=None,
+        )
+
+    # Mutation-shell branch forwards interface_residues_dict
+    res_sets = {
+        "all": {1, 2, 3},
+        "virtual": set(),
+        "water": set(),
+        "metal": set(),
+        "ligand": set(),
+        "chromophore": set(),
+    }
+    shell = relax_mod.run_local_relax(
+        fake_prepared,
+        fake_pose,
+        mut_indices=[1],
+        shell_residues={1, 2},
+        res_sets=res_sets,
+        jump_map={},
+        interface_residues_dict=iface_dict,
+    )
+    assert shell == {1, 2}
+    assert captured["interface_residues_dict"] is iface_dict
+
+
+def test_resolve_mobility_selection_rejects_nan_and_inf_shell_cutoff(
+    import_with_pyrosetta_stub,
+) -> None:
+    ops_mod = import_with_pyrosetta_stub("engine.operations")
+    fake_pose = SimpleNamespace()
+
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="finite and > 0"):
+            ops_mod.resolve_mobility_selection(fake_pose, relax_shell=bad)
+
+
+def test_pdb_labels_to_indices_prefers_wt_hint_over_water_chain_and_warns_empty_range(
+    capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
+) -> None:
+    ops_mod = import_with_pyrosetta_stub("engine.operations")
+
+    class _FakeRes:
+        def __init__(self, name1: str, name3: str, *, water: bool = False) -> None:
+            self._name1 = name1
+            self._name3 = name3
+            self._water = water
+
+        def is_virtual_residue(self) -> bool:
+            return False
+
+        def is_water(self) -> bool:
+            return self._water
+
+        def is_metal(self) -> bool:
+            return False
+
+        def is_ligand(self) -> bool:
+            return False
+
+        def is_polymer(self) -> bool:
+            return not self._water
+
+        def is_protein(self) -> bool:
+            return not self._water
+
+        def is_DNA(self) -> bool:
+            return False
+
+        def is_RNA(self) -> bool:
+            return False
+
+        def is_carbohydrate(self) -> bool:
+            return False
+
+        def has(self, _atom: str) -> bool:
+            return not self._water
+
+        def nheavyatoms(self) -> int:
+            return 1 if self._water else 5
+
+        def name1(self) -> str:
+            return self._name1
+
+        def name3(self) -> str:
+            return self._name3
+
+    # Single solute chain 'A' (W42 at idx 1, A43 at idx 2) + water chain 'W' (HOH 42 at idx 3, HOH 43 at idx 4)
+    residues = {
+        1: _FakeRes("W", "TRP"),
+        2: _FakeRes("A", "ALA"),
+        3: _FakeRes("w", "HOH", water=True),
+        4: _FakeRes("w", "HOH", water=True),
+    }
+    meta = {
+        1: ("A", 42),
+        2: ("A", 43),
+        3: ("W", 42),
+        4: ("W", 43),
+    }
+    lookup = {(c, n): idx for idx, (c, n) in meta.items()}
+
+    pdb_info = SimpleNamespace(
+        chain=lambda i: meta[i][0],
+        number=lambda i: meta[i][1],
+        pdb2pose=lambda c, n, _ic=" ": lookup.get((c, n), 0),
+    )
+    fake_pose = SimpleNamespace(
+        total_residue=lambda: len(residues),
+        residue=lambda i: residues[i],
+        pdb_info=lambda: pdb_info,
+    )
+
+    # W42 matches TRP at A:42 -> prefer solute residue (idx 1) over water W:42
+    assert ops_mod.pdb_labels_to_indices(fake_pose, ["W42"], verbose=False) == [1]
+    # W43 does NOT match ALA at A:43 -> fall back to water chain W:43 (idx 4)
+    assert ops_mod.pdb_labels_to_indices(fake_pose, ["W43"], verbose=False) == [4]
+
+    # Empty range emits warning when verbose=True
+    assert ops_mod.pdb_labels_to_indices(fake_pose, ["A:900-910"], verbose=True) == []
+    out = capsys.readouterr().out
+    assert "A:900-910" in out
+
+
+def test_get_interface_residues_excludes_virtual_root_on_same_chain(
+    import_with_pyrosetta_stub,
+) -> None:
+    cstr_mod = import_with_pyrosetta_stub("engine.constraints")
+
+    class _Vec3:
+        def __init__(self, x: float, y: float, z: float) -> None:
+            self.x, self.y, self.z = x, y, z
+
+    class _FakeRes:
+        def __init__(self, coord: tuple[float, float, float], *, virtual: bool = False) -> None:
+            self._v = _Vec3(*coord)
+            self._virtual = virtual
+
+        def is_virtual_residue(self) -> bool:
+            return self._virtual
+
+        def is_water(self) -> bool:
+            return False
+
+        def is_metal(self) -> bool:
+            return False
+
+        def is_ligand(self) -> bool:
+            return False
+
+        def is_polymer(self) -> bool:
+            return not self._virtual
+
+        def is_protein(self) -> bool:
+            return not self._virtual
+
+        def is_DNA(self) -> bool:
+            return False
+
+        def is_RNA(self) -> bool:
+            return False
+
+        def is_carbohydrate(self) -> bool:
+            return False
+
+        def name3(self) -> str:
+            return "VRT" if self._virtual else "ALA"
+
+        def has(self, atom: str) -> bool:
+            return atom in ("CA", "ORIG")
+
+        def nheavyatoms(self) -> int:
+            return 1
+
+        def atom_name(self, _k: int) -> str:
+            return "ORIG" if self._virtual else "CA"
+
+        def nbr_atom(self) -> int:
+            return 1
+
+        def xyz(self, _atom) -> _Vec3:
+            return self._v
+
+    # Residue 1 (chain A) at (0,0,0); Residue 2 (chain B) at (3,0,0);
+    # Virtual root (idx 3) on chain B at (0,0,0) right next to chain A.
+    residues = {
+        1: _FakeRes((0.0, 0.0, 0.0)),
+        2: _FakeRes((3.0, 0.0, 0.0)),
+        3: _FakeRes((0.0, 0.0, 0.0), virtual=True),
+    }
+    chains = {1: "A", 2: "B", 3: "B"}
+    fake_pose = SimpleNamespace(
+        total_residue=lambda: 3,
+        residue=lambda i: residues[i],
+        pdb_info=lambda: SimpleNamespace(chain=lambda i: chains[i]),
+    )
+    iface = cstr_mod.get_interface_residues(fake_pose, [1, 2], cutoff=5.0)
+    assert iface == {1, 2}
+    assert 3 not in iface
+
+
+@pytest.mark.parametrize(
+    ("proto_name", "builder_name"),
+    [
+        ("relax", "build_relax_export"),
+        ("score", "build_score_export"),
+        ("mutate", "build_mutate_export"),
+        ("sample", "build_sample_interface_export"),
+        ("dissociate", "build_dissociate_export"),
+        ("dock", "build_dock_export"),
+    ],
+)
+def test_protocols_skip_export_builder_when_exporter_disabled(
+    proto_name: str,
+    builder_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    from engine.export import BatchExporter
+
+    mod = import_with_pyrosetta_stub(f"protocols.{proto_name}")
+    in_pdb = tmp_path / "in.pdb"
+    in_pdb.write_text("END\n", encoding="utf-8")
+
+    fake_prepared = SimpleNamespace(
+        pose=SimpleNamespace(),
+        input_pdb_path=str(in_pdb),
+        chain_ids=["A", "B"],
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        pmm=None,
+        prep_summary={},
+        relax_history=[],
+    )
+    monkeypatch.setattr(mod, "prepare_pose", lambda *_a, **_kw: fake_prepared)
+    if hasattr(mod, "resolve_interface_chains"):
+        monkeypatch.setattr(mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    if hasattr(mod, "dump_prepared_pose"):
+        monkeypatch.setattr(mod, "dump_prepared_pose", lambda _p, out, **_kw: out)
+    if hasattr(mod, "init_pyrosetta"):
+        monkeypatch.setattr(mod, "init_pyrosetta", lambda *_a, **_kw: None)
+    if hasattr(mod, "discover_rosetta_params"):
+        monkeypatch.setattr(mod, "discover_rosetta_params", lambda *_a, **_kw: [])
+
+    fake_results = {
+        "relax": fake_prepared.pose,
+        "score": {"mode": "single"},
+        "mutate": {"variants": []},
+        "sample": [],
+        "dissociate": {"dumped_count": 0},
+        "dock": {"ranked_poses": []},
+    }
+    monkeypatch.setattr(mod, "define_protocol", lambda *_a, **_kw: fake_results[proto_name])
+
+    def _boom(*_a, **_kw):
+        raise AssertionError(f"{builder_name} must not be called when _exporter.enabled is False")
+
+    monkeypatch.setattr(mod, builder_name, _boom)
+
+    disabled_exporter = BatchExporter(output_csv=None, output_json=None, is_batch=False)
+    assert disabled_exporter.enabled is False
+
+    extra_kw: dict = {
+        "prepare_kwargs": {"verbose": False, "init_rosetta": False},
+        "protocol_kwargs": {"verbose": False},
+        "_exporter": disabled_exporter,
+    }
+    if proto_name == "mutate":
+        extra_kw["dump"] = False
+    mod.run_protocol(str(in_pdb), **extra_kw)
+
+
+def test_mutate_main_fail_fast_output_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    import sys
+
+    mod = import_with_pyrosetta_stub("protocols.mutate")
+    in_pdb = tmp_path / "in.pdb"
+    in_pdb.write_text("END\n", encoding="utf-8")
+
+    # .gz rejected for single variant
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["2fast2relax-mutate", str(in_pdb), "--mutate", "A1G", "--output", "out.pdb.gz"],
+    )
+    with pytest.raises(ValueError, match=r"\.gz"):
+        mod.main()
+
+    # Structure file extension rejected for multi-variant --mutate
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["2fast2relax-mutate", str(in_pdb), "--mutate", "A1G,", "A2G", "--output", "out.pdb"],
+    )
+    with pytest.raises(ValueError, match="directory path"):
+        mod.main()
+
+    # Structure file extension rejected for --saturate
+    monkeypatch.setattr(
+        sys, "argv", ["2fast2relax-mutate", str(in_pdb), "--saturate", "A1", "--output", "out.cif"]
+    )
+    with pytest.raises(ValueError, match="directory path"):
+        mod.main()
+
+
+def test_dock_define_protocol_rejects_do_torsion_false_in_tether_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    mod = import_with_pyrosetta_stub("protocols.dock")
+    monkeypatch.setattr(mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    fake_prepared = SimpleNamespace(pose=SimpleNamespace(), chain_ids=["A", "B"])
+
+    with pytest.raises(ValueError, match="do_torsion=False"):
+        mod.define_protocol(
+            fake_prepared,
+            group_a=["A"],
+            group_b=["B"],
+            tether_residues=["A10"],
+            do_torsion=False,
+        )
+
+
+def test_interface_protocols_reject_non_finite_numeric_args(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    fake_prepared = SimpleNamespace(pose=SimpleNamespace(), chain_ids=["A", "B"])
+    nan = float("nan")
+    inf = float("inf")
+
+    sample_mod = import_with_pyrosetta_stub("protocols.sample")
+    monkeypatch.setattr(sample_mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    for kw in (
+        {"separation_distance": nan},
+        {"jitter_scale": inf},
+        {"translation_jitter": nan},
+        {"rotation_jitter": inf},
+        {"shell_cutoff": nan},
+    ):
+        with pytest.raises(ValueError, match="finite"):
+            sample_mod.define_protocol(fake_prepared, group_a=["A"], group_b=["B"], **kw)
+
+    diss_mod = import_with_pyrosetta_stub("protocols.dissociate")
+    monkeypatch.setattr(diss_mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    for kw in (
+        {"distance_scale": nan},
+        {"jitter_scale": inf},
+        {"translation_jitter": nan},
+        {"rotation_jitter": inf},
+        {"ref_distance": inf},
+        {"distances": [1.0, nan]},
+        {"shell_cutoff": inf},
+    ):
+        with pytest.raises(ValueError, match="finite"):
+            diss_mod.define_protocol(fake_prepared, group_a=["A"], group_b=["B"], **kw)
+
+    dock_mod = import_with_pyrosetta_stub("protocols.dock")
+    monkeypatch.setattr(dock_mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    for kw in (
+        {"jitter_scale": nan},
+        {"translation_jitter": inf},
+        {"rotation_jitter": nan},
+        {"shell_cutoff": inf},
+    ):
+        with pytest.raises(ValueError, match="finite"):
+            dock_mod.define_protocol(fake_prepared, group_a=["A"], group_b=["B"], **kw)
+
+
+def test_stresstest_validates_input_before_mkdtemp_and_cleans_early_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tempfile
+
+    from protocols import stresstest
+
+    mkdtemp_called = False
+    orig_mkdtemp = tempfile.mkdtemp
+
+    def _spy_mkdtemp(*args, **kwargs):
+        nonlocal mkdtemp_called
+        mkdtemp_called = True
+        return orig_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", _spy_mkdtemp)
+    with pytest.raises(RuntimeError, match="Input file not found"):
+        stresstest.run_stresstest(
+            mode="online",
+            verbosity="quiet",
+            input_path=str(tmp_path / "missing.cif"),
+            keep_files=True,
+        )
+    assert not mkdtemp_called
+
+    # Early 0-step failure (fetch_1atp_cif fails) must still clean auto-created temp dir
+    # even when keep_files=True
+    created_dirs: list[Path] = []
+
+    def _track_mkdtemp(*args, **kwargs):
+        d = orig_mkdtemp(*args, **kwargs)
+        created_dirs.append(Path(d))
+        return d
+
+    monkeypatch.setattr(tempfile, "mkdtemp", _track_mkdtemp)
+    monkeypatch.setattr(
+        stresstest, "fetch_1atp_cif", lambda _dest: (_ for _ in ()).throw(RuntimeError("net err"))
+    )
+    with pytest.raises(RuntimeError, match="net err"):
+        stresstest.run_stresstest(mode="online", verbosity="quiet", keep_files=True)
+    assert len(created_dirs) == 1
+    assert not created_dirs[0].exists()
+
+
+def test_cyzpatch_main_catches_permission_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import sys
+
+    from protocols import cyzpatch
+
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction"])
+    monkeypatch.setattr(
+        cyzpatch,
+        "apply_cyz_patch",
+        lambda **_kw: (_ for _ in ()).throw(PermissionError("Read-only database")),
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        cyzpatch.main()
+    assert exc_info.value.code == 1
+    assert "Read-only database" in capsys.readouterr().err
+
+
+@pytest.mark.openmm
+@pytest.mark.pyrosetta
+def test_dna_basepair_and_chromophore_restraint_plumbing(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+    pytest.importorskip("pyrosetta")
+
+    from core.grid_nodes import build_mock_pdb
+
+    def _run_proto(proto: str, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", f"protocols.{proto}", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    in_pdb = tmp_path / "dna_cro.pdb"
+    in_pdb.write_text(build_mock_pdb(["dna_wc", "chromophore"]), encoding="utf-8")
+    proc_cif = tmp_path / "dna_cro_processed.cif"
+
+    proc_res = _run_proto(
+        "process",
+        [str(in_pdb), "--output", str(proc_cif), "--solvation", "off", "--quiet"],
+    )
+    assert proc_res.returncode == 0, (
+        f"process failed:\nSTDOUT:\n{proc_res.stdout}\nSTDERR:\n{proc_res.stderr}"
+    )
+    assert proc_cif.is_file()
+    proc_text = proc_cif.read_text(encoding="utf-8")
+    assert "REMARK   3 FIXED_CHROMOPHORE" in proc_text
+    assert list(tmp_path.glob("*_CRO.params")), "Expected *_CRO.params output file"
+
+    relaxed_cif = tmp_path / "dna_cro_relaxed.cif"
+    relax_res = _run_proto(
+        "relax",
+        [
+            str(proc_cif),
+            "--output",
+            str(relaxed_cif),
+            "--relax-scale",
+            "1",
+            "--torsion-iterations",
+            "1",
+            "--cartesian-iterations",
+            "1",
+            "--seed",
+            "42",
+            "--verbose",
+        ],
+    )
+    assert relax_res.returncode == 0, (
+        f"relax failed:\nSTDOUT:\n{relax_res.stdout}\nSTDERR:\n{relax_res.stderr}"
+    )
+    assert "Base-pairing -" in relax_res.stdout
+    assert "Chromophore links -" in relax_res.stdout
+    assert relaxed_cif.is_file()
+    assert "REMARK   3 FIXED_CHROMOPHORE" in relaxed_cif.read_text(encoding="utf-8")
+
+    score_res = _run_proto("score", [str(proc_cif)])
+    assert score_res.returncode == 0, (
+        f"score failed:\nSTDOUT:\n{score_res.stdout}\nSTDERR:\n{score_res.stderr}"
+    )
+    assert "=== 2FAST2RELAX : SCORE ===" in score_res.stdout
+    assert "chromophore CRO A:2" in score_res.stdout
+    assert "parameters dna_cro_processed_CRO.params" in score_res.stdout
+
+    mut_cif = tmp_path / "dna_cro_A_L1A.cif"
+    mut_res = _run_proto(
+        "mutate",
+        [
+            str(proc_cif),
+            "--mutate",
+            "A:1A",
+            "--relax",
+            "local",
+            "--relax-scale",
+            "1",
+            "--torsion-iterations",
+            "1",
+            "--cartesian-iterations",
+            "1",
+            "--seed",
+            "42",
+            "--output",
+            str(mut_cif),
+            "--verbose",
+        ],
+    )
+    assert mut_res.returncode == 0, (
+        f"mutate failed:\nSTDOUT:\n{mut_res.stdout}\nSTDERR:\n{mut_res.stderr}"
+    )
+    assert "=== 2FAST2RELAX : MUTATE ===" in mut_res.stdout
+    assert "chromophore CRO A:2" in mut_res.stdout
+    assert "Base-pairing -" in mut_res.stdout
+    assert "Chromophore links -" in mut_res.stdout
+    assert mut_cif.is_file()
+    assert "REMARK   3 FIXED_CHROMOPHORE" in mut_cif.read_text(encoding="utf-8")

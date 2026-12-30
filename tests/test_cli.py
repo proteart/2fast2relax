@@ -505,3 +505,49 @@ class TestAuditHardeningCLI:
             setattr(ns, attr, bad_float)
             with pytest.raises(ValueError, match="finite"):
                 extract_constraint_kwargs(ns)
+
+    def test_parse_chain_group_and_residue_labels_reject_punctuation_only(self) -> None:
+        from core.cli import parse_chain_group, parse_residue_labels
+
+        assert parse_chain_group(None) == []
+        assert parse_chain_group([]) == []
+        assert parse_residue_labels(None) == []
+        assert parse_residue_labels([]) == []
+
+        for bad in ([","], [" , , "], [""]):
+            with pytest.raises(ValueError, match="No valid chain IDs"):
+                parse_chain_group(bad)
+            with pytest.raises(ValueError, match="No valid residue labels"):
+                parse_residue_labels(bad)
+
+    def test_parse_ligand_params_rejects_directory(self, tmp_path: Path) -> None:
+        sub = tmp_path / "subdir"
+        sub.mkdir()
+        with pytest.raises(FileNotFoundError, match="not found"):
+            parse_ligand_params([f"LIG={sub}"])
+        with pytest.raises(FileNotFoundError, match="not found"):
+            parse_ligand_params([str(sub)])
+
+    @pytest.mark.parametrize("bad_float", [float("nan"), float("inf"), float("-inf")])
+    def test_validate_relax_cli_args_rejects_non_finite_shell_cutoff(
+        self, bad_float: float
+    ) -> None:
+        import argparse
+
+        from core.cli import validate_relax_cli_args
+
+        ns = argparse.Namespace(shell_cutoff=bad_float)
+        with pytest.raises(ValueError, match="--shell-cutoff"):
+            validate_relax_cli_args(ns)
+
+    def test_check_unique_output_paths(self, tmp_path: Path) -> None:
+        from core.cli import check_unique_output_paths
+
+        p1 = str(tmp_path / "a_relaxed.pdb")
+        p2 = str(tmp_path / "b_relaxed.pdb")
+        check_unique_output_paths([p1, p2])
+
+        dup1 = resolve_output_file(str(tmp_path / "foo.pdb"), None, None, "_relaxed")
+        dup2 = resolve_output_file(str(tmp_path / "foo.pdb.gz"), None, None, "_relaxed")
+        with pytest.raises(ValueError, match="collision"):
+            check_unique_output_paths([dup1, dup2])

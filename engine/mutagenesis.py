@@ -379,8 +379,12 @@ def get_mutation_wt_baseline(
     if full_relax:
         unfixed_mut = frozenset(set(mut_indices) & fixed_pack)
         key: tuple = ("full_relax", unfixed_mut)
-    elif local_relax and shell_residues is not None:
-        key = ("local_relax", frozenset(mut_indices), frozenset(shell_residues))
+    elif local_relax:
+        key = (
+            "local_relax",
+            frozenset(mut_indices),
+            frozenset(shell_residues) if shell_residues is not None else None,
+        )
     else:
         key = ("default",)
 

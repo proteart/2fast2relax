@@ -88,3 +88,47 @@ def test_sanitize_cif_omits_empty_struct_conn_loop(sanitize_openmm_cif_lines) ->
     out = sanitize_openmm_cif_lines(lines)
     joined = "".join(out)
     assert "_struct_conn." not in joined
+
+
+def test_sanitize_cif_numeric_zero_occupancy_and_signed_struct_conn(
+    sanitize_openmm_cif_lines,
+) -> None:
+    lines = [
+        "data_test\n",
+        "loop_\n",
+        "_atom_site.group_PDB\n",
+        "_atom_site.id\n",
+        "_atom_site.occupancy\n",
+        "ATOM 1 0\n",
+        "ATOM 2 0.000\n",
+        "ATOM 3 -0.0\n",
+        "ATOM 4 0.750\n",
+        "#\n",
+        "loop_\n",
+        "_struct_conn.id\n",
+        "_struct_conn.ptnr1_label_asym_id\n",
+        "_struct_conn.ptnr1_label_seq_id\n",
+        "_struct_conn.ptnr1_label_atom_id\n",
+        "_struct_conn.ptnr2_label_asym_id\n",
+        "_struct_conn.ptnr2_label_seq_id\n",
+        "_struct_conn.ptnr2_label_atom_id\n",
+        # Negative adjacent inline peptide (--renumber keep) -> drop
+        "covale_neg1 A -2 C A -1 N\n",
+        # Non-canonical inline peptide connector (C -> N2 on adjacent res) -> drop
+        "covale_nc1 A -1 C A 0 N2\n",
+        # Genuine disulfide across negative residues -> keep
+        "disulf_neg A -5 SG A 10 SG\n",
+        "#\n",
+    ]
+    out = sanitize_openmm_cif_lines(lines)
+    atom_rows = [ln.strip() for ln in out if ln.startswith(("ATOM", "HETATM"))]
+    assert atom_rows == [
+        "ATOM 1 1.00",
+        "ATOM 2 1.00",
+        "ATOM 3 1.00",
+        "ATOM 4 0.750",
+    ]
+    joined = "".join(out)
+    assert "covale_neg1" not in joined
+    assert "covale_nc1" not in joined
+    assert "disulf_neg A -5 SG A 10 SG" in joined

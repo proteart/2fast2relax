@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 
@@ -205,8 +206,8 @@ def define_protocol(
     )
     scorefxn_clean = ScoreFunctionFactory.create_score_function(eff_scorefxn_name)
 
-    if float(shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 (got {shell_cutoff}).")
+    if not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0:
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
     if local_relax and full_relax:
         raise ValueError("Cannot specify both local_relax and full_relax.")
 
@@ -743,6 +744,15 @@ def run_protocol(
     prepared = prepare_pose(input_pdb, **prep_kw)
     if verbose and not is_batch:
         print_protocol_banner("MUTATE", leading_blank=True)
+    proto_group_a = proto_kw.pop("group_a", None)
+    proto_group_b = proto_kw.pop("group_b", None)
+    if group_a is None:
+        group_a = proto_group_a
+    if group_b is None:
+        group_b = proto_group_b
+    if "dump" in proto_kw:
+        proto_kw.pop("dump")
+
     result = define_protocol(
         prepared,
         group_a=group_a,
@@ -799,7 +809,11 @@ def run_protocol(
     result["dumped_paths"] = dumped_paths
 
     export_summary: str | None = None
-    if output_csv is not None or output_json is not None or _exporter is not None:
+    if (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    ):
         csv_rows, json_obj = build_mutate_export(
             result,
             input_pdb=prepared.input_pdb_path,
@@ -987,8 +1001,23 @@ def main() -> None:
     validate_relax_cli_args(args)
     if not (args.mutate or args.saturate):
         raise ValueError("Specify at least one of --mutate or --saturate.")
-    if float(args.shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
+    if not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0:
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
+    if args.output is not None:
+        out_low = windows_to_wsl_path(args.output).lower()
+        if out_low.endswith(".gz"):
+            raise ValueError(
+                f"Compressed .gz output paths are not supported (got {args.output!r}); "
+                "use .pdb or .cif."
+            )
+        is_multi_variant = bool(args.saturate) or (
+            bool(args.mutate) and len(parse_mutate_variants(args.mutate)) > 1
+        )
+        if is_multi_variant and out_low.endswith((".pdb", ".cif", ".mmcif")):
+            raise ValueError(
+                f"--output must be a directory path (not a structure file like {args.output!r}) "
+                "when generating multiple variants."
+            )
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

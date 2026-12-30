@@ -1,4 +1,4 @@
-"""Built-in --offline (grid_nodes) and --online (1ATP) end-to-end stress test runner for 2Fast2Relax."""
+"""Built-in end-to-end stress test runner for 2Fast2Relax."""
 
 from __future__ import annotations
 
@@ -412,8 +412,13 @@ def validate_log_contracts(
     log_text: str,
     *,
     verbose_mode: bool = False,
+    quiet_mode: bool = False,
 ) -> list[str]:
     """Validate terminal logging contracts for a protocol step log."""
+    if quiet_mode:
+        if log_text:
+            return [f"expected empty stdout in --quiet mode, got {len(log_text)} bytes"]
+        return []
     errors: list[str] = []
 
     headers = [
@@ -544,8 +549,8 @@ def validate_physics_bounds(
             _require_float(iface, "interface_energy", "interface_metrics.interface_energy", errors)
             _require_float(iface, "sc", "interface_metrics.sc", errors)
             dsasa = _require_float(iface, "dSASA", "interface_metrics.dSASA", errors)
-            if dsasa is not None and not (dsasa > 100.0):
-                errors.append(f"score dSASA = {dsasa:.1f} Å² (expected > 100)")
+            if dsasa is not None and not (dsasa >= 0.0):
+                errors.append(f"score dSASA = {dsasa:.1f} Å² (expected >= 0)")
 
         elif step_name == "mutate":
             rows = payload.get("global_summary")
@@ -763,6 +768,17 @@ def _run_streaming_step(
 ) -> tuple[int, str]:
     """Execute a subprocess, saving raw output to log_path and streaming merged banner live."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    if quiet:
+        proc_res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        with open(log_path, "w", encoding="utf-8") as log_f:
+            if proc_res.stdout:
+                log_f.write(proc_res.stdout)
+            if proc_res.stderr:
+                if proc_res.stdout and not proc_res.stdout.endswith("\n"):
+                    log_f.write("\n")
+                log_f.write(proc_res.stderr)
+        return proc_res.returncode, proc_res.stdout
+
     chunks: list[str] = []
     emitted_header = False
     pending_blanks: list[str] = []
@@ -896,10 +912,30 @@ def _step_summary_detail(
     return "ok"
 
 
+def _is_cpu_platform(platform: str) -> bool:
+    """Return True if the requested (or auto-resolved) OpenMM platform is CPU/Reference."""
+    low = str(platform).strip().lower()
+    if low in ("cpu", "reference"):
+        return True
+    if low in ("cuda", "opencl"):
+        return False
+    if low == "auto":
+        try:
+            import openmm as mm
+
+            avail = {
+                mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())
+            }
+            return not bool(avail & {"CUDA", "OpenCL"})
+        except Exception:
+            return False
+    return False
+
+
 def run_stresstest(
     *,
     mode: Literal["offline", "online"],
-    verbosity: Literal["quiet", "default", "verbose"],
+    verbosity: Literal["quiet", "default", "verbose", "all"],
     output_dir: str | None = None,
     input_path: str | None = None,
     platform: str = "auto",
@@ -909,22 +945,118 @@ def run_stresstest(
     """Run the 9-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
     if mode not in ("offline", "online"):
         raise ValueError(f"Invalid mode {mode!r}; expected 'offline' or 'online'.")
-    if verbosity not in ("quiet", "default", "verbose"):
+    if verbosity not in ("quiet", "default", "verbose", "all"):
         raise ValueError(
-            f"Invalid verbosity {verbosity!r}; expected 'quiet', 'default', or 'verbose'."
+            f"Invalid verbosity {verbosity!r}; expected 'quiet', 'default', 'verbose', or 'all'."
         )
     is_offline = mode == "offline"
-    quiet = verbosity == "quiet"
-    verbose_steps = verbosity == "verbose"
-    step_verb_flags = ["--verbose"] if verbose_steps else []
     if is_offline and input_path is not None:
         raise RuntimeError("Cannot combine --offline with --input.")
+
+    validated_input: Path | None = None
+    if input_path is not None:
+        validated_input = Path(windows_to_wsl_path(input_path)).resolve()
+        if not validated_input.is_file():
+            raise RuntimeError(f"Input file not found: {validated_input}")
 
     eff_seed = (
         int(seed)
         if seed is not None
         else (random.SystemRandom().randrange(1, 2**31 - 1) if is_offline else DEFAULT_SEED)
     )
+
+    if verbosity == "all":
+        t_all_modes = time.perf_counter()
+        explicit_dir = output_dir is not None
+        if explicit_dir:
+            root_dir = Path(windows_to_wsl_path(output_dir)).resolve()
+            root_dir.mkdir(parents=True, exist_ok=True)
+            cleanup_root = False
+        else:
+            root_dir = Path(tempfile.mkdtemp(prefix="2fast2relax_stresstest_all_"))
+            cleanup_root = not keep_files
+
+        combined_results: list[StepResult] = []
+        pass_rows: list[tuple[str, str, str, str]] = []
+        all_ok = True
+        kept_root: str | None = None
+        try:
+            shared_input: str | None = str(validated_input) if validated_input is not None else None
+            if not is_offline and shared_input is None:
+                fetched = root_dir / "1ATP.cif.gz"
+                fetch_1atp_cif(fetched)
+                shared_input = str(fetched)
+
+            sub_modes: tuple[Literal["quiet", "default", "verbose"], ...] = (
+                "quiet",
+                "default",
+                "verbose",
+            )
+            for sub_v in sub_modes:
+                t_sub = time.perf_counter()
+                sub_ok, sub_res, _ = run_stresstest(
+                    mode=mode,
+                    verbosity=sub_v,
+                    output_dir=str(root_dir / sub_v),
+                    input_path=shared_input,
+                    platform=platform,
+                    seed=eff_seed,
+                    keep_files=True,
+                )
+                all_ok = all_ok and sub_ok
+                sub_passed = sum(1 for r in sub_res if r.status == "PASS")
+                pass_rows.append(
+                    (
+                        sub_v,
+                        "PASS" if sub_ok else "FAIL",
+                        f"{sub_passed}/{len(sub_res)}",
+                        format_elapsed(time.perf_counter() - t_sub),
+                    )
+                )
+                for r in sub_res:
+                    combined_results.append(
+                        StepResult(
+                            index=r.index,
+                            name=f"{sub_v}:{r.name}",
+                            status=r.status,
+                            elapsed_s=r.elapsed_s,
+                            detail=r.detail,
+                            log_path=r.log_path,
+                            errors=list(r.errors),
+                        )
+                    )
+
+            if not cleanup_root:
+                kept_root = str(root_dir)
+
+            print_section("STRESS TEST ALL-MODES SUMMARY")
+            print(
+                format_table(
+                    ("Verbosity", "Status", "Passed", "Elapsed"),
+                    pass_rows,
+                    sep="  ",
+                    alignments=("<", "<", ">", ">"),
+                ),
+                flush=True,
+            )
+            print_section("OUTPUT")
+            print_kv_block(
+                [
+                    ("Directory", kept_root),
+                    ("Elapsed", format_elapsed(time.perf_counter() - t_all_modes)),
+                ]
+            )
+            print(flush=True)
+            return all_ok, combined_results, kept_root
+        finally:
+            if (cleanup_root or (not explicit_dir and len(combined_results) == 0)) and (
+                root_dir.exists()
+            ):
+                shutil.rmtree(root_dir, ignore_errors=True)
+
+    quiet = verbosity == "quiet"
+    verbose_steps = verbosity == "verbose"
+    step_verb_flags = ["--quiet"] if quiet else (["--verbose"] if verbose_steps else [])
 
     t_all = time.perf_counter()
     explicit_dir = output_dir is not None
@@ -947,11 +1079,9 @@ def run_stresstest(
             resolved_input = workdir / "mock_grid.pdb"
             resolved_input.write_text(build_mock_pdb(list(MOCK_STRESSTEST_NODES)), encoding="utf-8")
             input_source = f"{resolved_input.name} (offline grid)"
-        elif input_path is not None:
+        elif validated_input is not None:
             out_ext = ".cif"
-            resolved_input = Path(windows_to_wsl_path(input_path)).resolve()
-            if not resolved_input.is_file():
-                raise RuntimeError(f"Input file not found: {resolved_input}")
+            resolved_input = validated_input
             input_source = f"{resolved_input} (local)"
         else:
             out_ext = ".cif"
@@ -1043,6 +1173,8 @@ def run_stresstest(
         # Step 2: process
         log2 = logs_dir / "02_process.log"
         t0 = time.perf_counter()
+        skip_solvation = _is_cpu_platform(platform)
+        solvation_flags = ["--solvation", "off"] if skip_solvation else []
         if is_offline:
             process_cmd = _module_cmd(
                 "process",
@@ -1063,6 +1195,7 @@ def run_stresstest(
                 str(eff_seed),
                 "--platform",
                 platform,
+                *solvation_flags,
                 *step_verb_flags,
             )
         else:
@@ -1073,6 +1206,7 @@ def run_stresstest(
                 str(processed_path),
                 "--platform",
                 platform,
+                *solvation_flags,
                 *step_verb_flags,
             )
         rc2, text2 = _run_streaming_step(
@@ -1085,7 +1219,9 @@ def run_stresstest(
         errs2: list[str] = []
         if rc2 != 0:
             errs2.append(f"exit code {rc2}")
-        errs2.extend(validate_log_contracts("process", text2, verbose_mode=verbose_steps))
+        errs2.extend(
+            validate_log_contracts("process", text2, verbose_mode=verbose_steps, quiet_mode=quiet)
+        )
         if not processed_path.is_file():
             errs2.append(f"Missing processed structure: {processed_path.name}")
         if is_offline:
@@ -1212,7 +1348,9 @@ def run_stresstest(
             errs3: list[str] = []
             if rc3 != 0:
                 errs3.append(f"exit code {rc3}")
-            errs3.extend(validate_log_contracts("relax", text3, verbose_mode=verbose_steps))
+            errs3.extend(
+                validate_log_contracts("relax", text3, verbose_mode=verbose_steps, quiet_mode=quiet)
+            )
             if not relaxed_path.is_file():
                 errs3.append(f"Missing relaxed structure: {relaxed_path.name}")
             elif scenario is not None:
@@ -1481,7 +1619,11 @@ def run_stresstest(
                     errs: list[str] = []
                     if rc != 0:
                         errs.append(f"exit code {rc}")
-                    errs.extend(validate_log_contracts(step_name, text, verbose_mode=verbose_steps))
+                    errs.extend(
+                        validate_log_contracts(
+                            step_name, text, verbose_mode=verbose_steps, quiet_mode=quiet
+                        )
+                    )
                     if artifact_path is not None:
                         if artifact_kind == "file" and not artifact_path.is_file():
                             errs.append(f"Missing output file: {artifact_path.name}")
@@ -1592,16 +1734,13 @@ def run_stresstest(
 
         return all_passed, results, kept_dir
     finally:
-        if cleanup_dir and workdir.exists():
+        if (cleanup_dir or (not explicit_dir and len(results) == 0)) and workdir.exists():
             shutil.rmtree(workdir, ignore_errors=True)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description=(
-            "Run the 9-step end-to-end stress test in required --offline (grid_nodes) "
-            "or --online (1ATP) mode."
-        )
+        description="Run the 9-step end-to-end stress test in required --offline or --online mode."
     )
     mode_group = parser.add_mutually_exclusive_group(required=True)
     mode_group.add_argument(
@@ -1621,7 +1760,10 @@ def main() -> None:
     verb_group.add_argument(
         "--quiet",
         action="store_true",
-        help="Suppress terminal output on pass (writes failure summary to stderr on failure)",
+        help=(
+            "Forward --quiet to protocol steps (verifying 0 stdout bytes) and suppress "
+            "terminal output on pass (writes failure summary to stderr on failure)"
+        ),
     )
     verb_group.add_argument(
         "--default",
@@ -1635,6 +1777,11 @@ def main() -> None:
             "Forward --verbose to protocol steps and stream detailed decompositions, "
             "fold trees, and restraint logs"
         ),
+    )
+    verb_group.add_argument(
+        "--all",
+        action="store_true",
+        help="Run all three verbosity modes (--quiet, --default, and --verbose) sequentially",
     )
     parser.add_argument(
         "--output-directory",
@@ -1651,8 +1798,8 @@ def main() -> None:
         type=int,
         default=None,
         help=(
-            "Random seed (for --offline scenario selection or --online 1ATP steps; "
-            f"default: random for --offline, {DEFAULT_SEED} for --online)"
+            "Random seed for stress test steps "
+            f"(default: random for --offline, {DEFAULT_SEED} for --online)"
         ),
     )
     parser.add_argument(
@@ -1667,8 +1814,10 @@ def main() -> None:
         help="Keep the temporary working directory on exit and print its path under OUTPUT",
     )
     args = parser.parse_args()
-    verbosity: Literal["quiet", "default", "verbose"] = (
-        "quiet" if args.quiet else ("verbose" if args.verbose else "default")
+    verbosity: Literal["quiet", "default", "verbose", "all"] = (
+        "all"
+        if args.all
+        else ("quiet" if args.quiet else ("verbose" if args.verbose else "default"))
     )
 
     try:

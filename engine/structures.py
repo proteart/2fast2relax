@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from pyrosetta.rosetta.core.pose import Pose
 
 from core.cli import format_elapsed, is_cif_path, windows_to_wsl_path
-from core.console import print_kv_block
+from core.console import print_kv_block, print_warn
 
 
 def strip_virtual_root(pose: Pose) -> Pose:
@@ -30,6 +30,7 @@ def discover_rosetta_params(
     input_pdb_paths: str | Iterable[str],
     *,
     require_exists: bool = True,
+    verbose: bool = False,
 ) -> list[str]:
     """Read REMARK   3 ROSETTA_PARAMS entries from PDB or mmCIF (# REMARK   3) inputs."""
     paths = [input_pdb_paths] if isinstance(input_pdb_paths, str) else list(input_pdb_paths)
@@ -50,7 +51,11 @@ def discover_rosetta_params(
                         if os.path.isabs(pname)
                         else os.path.abspath(os.path.join(pdb_dir, pname))
                     )
-                    if (not require_exists or os.path.exists(ppath)) and ppath not in extra_params:
+                    if require_exists and not os.path.exists(ppath):
+                        if verbose:
+                            print_warn(f"Skipping missing REMARK 3 ROSETTA_PARAMS file: {ppath}")
+                        continue
+                    if ppath not in extra_params:
                         extra_params.append(ppath)
 
     return extra_params

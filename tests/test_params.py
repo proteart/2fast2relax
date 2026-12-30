@@ -136,3 +136,158 @@ ICOOR_INTERNAL H1   0.000000  70.500000 0.960000 O1 C1 H1
 
     with pytest.raises(FileNotFoundError):
         params_mod.parse_rosetta_params(str(tmp_path / "missing.params"))
+
+
+def test_register_unknown_ligands_rejects_mismatched_res_code(params_mod, tmp_path: Path) -> None:
+    import openmm as mm
+    from openmm import app, unit
+
+    params_text = """
+NAME LIG
+IO_STRING LIG Z
+TYPE LIGAND
+ATOM C1   CH3  CT3  -0.18
+ATOM O1   OH   OH1  -0.65
+ATOM H1   Hpol H     0.43
+BOND C1 O1
+BOND O1 H1
+"""
+    pfile = tmp_path / "lig.params"
+    pfile.write_text(params_text, encoding="utf-8")
+
+    top = app.Topology()
+    c = top.addChain("A")
+    r = top.addResidue("FOO", c, "1")
+    a_c = top.addAtom("C1", app.element.carbon, r)
+    a_o = top.addAtom("O1", app.element.oxygen, r)
+    top.addBond(a_c, a_o)
+    modeller = app.Modeller(
+        top, [mm.Vec3(0.0, 0.0, 0.0), mm.Vec3(0.143, 0.0, 0.0)] * unit.nanometers
+    )
+    ff = app.ForceField("amber14-all.xml", "amber14/tip3p.xml")
+
+    with pytest.raises(ValueError, match="does not match"):
+        params_mod.register_unknown_ligands(
+            modeller=modeller,
+            forcefield=ff,
+            ligand_params={"FOO": str(pfile)},
+            emit_params=False,
+            verbose=False,
+        )
+
+
+def test_register_unknown_ligands_add_h_false_preserves_input_hs(
+    params_mod, tmp_path: Path
+) -> None:
+    pytest.importorskip("rdkit")
+    import openmm as mm
+    from openmm import app, unit
+
+    # Methanol (CH3OH) with explicit H atoms at exact coordinates
+    top = app.Topology()
+    c = top.addChain("A")
+    r = top.addResidue("MOH", c, "1")
+    a_c = top.addAtom("C1", app.element.carbon, r)
+    a_o = top.addAtom("O1", app.element.oxygen, r)
+    a_h1 = top.addAtom("H1", app.element.hydrogen, r)
+    a_h2 = top.addAtom("H2", app.element.hydrogen, r)
+    a_h3 = top.addAtom("H3", app.element.hydrogen, r)
+    a_ho = top.addAtom("HO", app.element.hydrogen, r)
+    for b1, b2 in ((a_c, a_o), (a_c, a_h1), (a_c, a_h2), (a_c, a_h3), (a_o, a_ho)):
+        top.addBond(b1, b2)
+
+    orig_pos_nm = [
+        (0.000, 0.000, 0.000),
+        (0.143, 0.000, 0.000),
+        (-0.036, 0.103, 0.000),
+        (-0.036, -0.051, 0.089),
+        (-0.036, -0.051, -0.089),
+        (0.175, 0.091, 0.000),
+    ]
+    modeller = app.Modeller(top, [mm.Vec3(*p) for p in orig_pos_nm] * unit.nanometers)
+    ff = app.ForceField("amber14-all.xml", "amber14/tip3p.xml")
+    log_out: dict = {}
+
+    out_mod, _ = params_mod.register_unknown_ligands(
+        modeller=modeller,
+        forcefield=ff,
+        ligand_smiles={"MOH": "CO"},
+        emit_params=False,
+        add_h=False,
+        verbose=False,
+        log_out=log_out,
+    )
+    assert log_out["added_atoms"] == 0
+    atoms_after = list(out_mod.topology.atoms())
+    assert [a.name for a in atoms_after] == ["C1", "O1", "H1", "H2", "H3", "HO"]
+    pos_after = [(p.x, p.y, p.z) for p in out_mod.positions.value_in_unit(unit.nanometers)]
+    assert np.allclose(pos_after, orig_pos_nm, atol=1e-5)
+
+    # Also test unprotonated ligand with add_h=False: no H atoms added
+    top2 = app.Topology()
+    c2 = top2.addChain("A")
+    r2 = top2.addResidue("ETH", c2, "1")
+    c2_1 = top2.addAtom("C1", app.element.carbon, r2)
+    c2_2 = top2.addAtom("C2", app.element.carbon, r2)
+    top2.addBond(c2_1, c2_2)
+    mod2 = app.Modeller(top2, [mm.Vec3(0.0, 0.0, 0.0), mm.Vec3(0.154, 0.0, 0.0)] * unit.nanometers)
+    ff2 = app.ForceField("amber14-all.xml", "amber14/tip3p.xml")
+    out_mod2, _ = params_mod.register_unknown_ligands(
+        modeller=mod2,
+        forcefield=ff2,
+        ligand_smiles={"ETH": "CC"},
+        emit_params=False,
+        add_h=False,
+        verbose=False,
+    )
+    assert [a.name for a in out_mod2.topology.atoms()] == ["C1", "C2"]
+
+
+def test_solvate_fixed_pose_rolls_back_created_params_but_preserves_user_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+
+    from prep import solvate as solvate_mod
+
+    in_pdb = tmp_path / "in.pdb"
+    in_pdb.write_text(
+        "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00           N  \n"
+        "ATOM      2  CA  ALA A   1       1.450   0.000   0.000  1.00 10.00           C  \n"
+        "ATOM      3  C   ALA A   1       2.500   0.000   0.000  1.00 10.00           C  \n"
+        "ATOM      4  O   ALA A   1       2.500   1.200   0.000  1.00 10.00           O  \n"
+        "ATOM      5  CB  ALA A   1       1.950  -0.750   1.250  1.00 10.00           C  \n"
+        "ATOM      6  N   GLY A   2       3.650  -0.650   0.000  1.00 10.00           N  \n"
+        "ATOM      7  CA  GLY A   2       4.900   0.100   0.000  1.00 10.00           C  \n"
+        "ATOM      8  C   GLY A   2       6.050  -0.850   0.000  1.00 10.00           C  \n"
+        "ATOM      9  O   GLY A   2       5.900  -2.070   0.000  1.00 10.00           O  \n"
+        "END\n",
+        encoding="utf-8",
+    )
+    user_src = tmp_path / "user_lig.params"
+    user_src.write_text("NAME LIG\n", encoding="utf-8")
+    created_copy = tmp_path / "out_LIG.params"
+
+    def _fake_register(modeller, **_kw):
+        created_copy.write_text("NAME LIG\n", encoding="utf-8")
+        return modeller, [str(created_copy), str(user_src)]
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("simulated step 6+ failure")
+
+    monkeypatch.setattr(solvate_mod, "register_unknown_ligands", _fake_register)
+    monkeypatch.setattr(solvate_mod, "get_metal_aware_variants", _boom)
+
+    with pytest.raises(RuntimeError, match="simulated step 6\\+ failure"):
+        solvate_mod.solvate_fixed_pose(
+            input_pdb=str(in_pdb),
+            output_pdb=str(tmp_path / "out.pdb"),
+            ligand_params={"LIG": str(user_src)},
+            solvate=False,
+            verbose=False,
+        )
+
+    assert not created_copy.exists()
+    assert user_src.exists()

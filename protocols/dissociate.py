@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 
@@ -193,25 +194,31 @@ def define_protocol(
     group_a, group_b = resolve_interface_chains(pose, prepared.chain_ids, group_a, group_b)
 
     scale = float(distance_scale)
-    if scale <= 0.0:
-        raise ValueError(f"distance_scale must be > 0 (got {distance_scale}).")
+    if not math.isfinite(scale) or scale <= 0.0:
+        raise ValueError(f"distance_scale must be > 0 and finite (got {distance_scale}).")
 
     j_scale = float(jitter_scale)
-    if j_scale < 0.0:
-        raise ValueError(f"jitter_scale must be >= 0 (got {jitter_scale}).")
-    if float(translation_jitter) < 0.0:
-        raise ValueError(f"translation_jitter must be >= 0 (got {translation_jitter}).")
-    if float(rotation_jitter) < 0.0:
-        raise ValueError(f"rotation_jitter must be >= 0 (got {rotation_jitter}).")
+    if not math.isfinite(j_scale) or j_scale < 0.0:
+        raise ValueError(f"jitter_scale must be >= 0 and finite (got {jitter_scale}).")
+    if not math.isfinite(float(translation_jitter)) or float(translation_jitter) < 0.0:
+        raise ValueError(f"translation_jitter must be >= 0 and finite (got {translation_jitter}).")
+    if not math.isfinite(float(rotation_jitter)) or float(rotation_jitter) < 0.0:
+        raise ValueError(f"rotation_jitter must be >= 0 and finite (got {rotation_jitter}).")
+    if shell_cutoff is not None and (
+        not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
     eff_trans_jitter = float(translation_jitter) * j_scale
     eff_rot_jitter = float(rotation_jitter) * j_scale
 
-    if float(ref_distance) <= 0.0:
-        raise ValueError(f"ref_distance (--separation) must be > 0 (got {ref_distance}).")
+    if not math.isfinite(float(ref_distance)) or float(ref_distance) <= 0.0:
+        raise ValueError(
+            f"ref_distance (--separation) must be > 0 and finite (got {ref_distance})."
+        )
 
     src_dists = [float(d) for d in (distances if distances is not None else DEFAULT_DISTANCES)]
-    if any(d < 0.0 for d in src_dists):
-        raise ValueError(f"--distances must be >= 0 (got {src_dists}).")
+    if any(not math.isfinite(d) or d < 0.0 for d in src_dists):
+        raise ValueError(f"--distances must be >= 0 and finite (got {src_dists}).")
     raw_dists = [round(d * scale, 6) for d in src_dists]
     pull_dists = sorted({d for d in raw_dists if d > 0.0})
     all_dists = [0.0, *pull_dists]
@@ -685,6 +692,15 @@ def run_protocol(
     prepared = prepare_pose(input_pdb, **prep_kw)
     if verbose and not is_batch:
         print_protocol_banner("DISSOCIATE", leading_blank=True)
+    proto_group_a = proto_kw.pop("group_a", None)
+    proto_group_b = proto_kw.pop("group_b", None)
+    if group_a is None:
+        group_a = proto_group_a
+    if group_b is None:
+        group_b = proto_group_b
+    if "dump_all" in proto_kw:
+        dump_all = dump_all or bool(proto_kw.pop("dump_all"))
+
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
     dump_all_dir = None
@@ -696,7 +712,11 @@ def run_protocol(
     result = define_protocol(prepared, group_a=group_a, group_b=group_b, **proto_kw)
 
     export_summary: str | None = None
-    if output_csv is not None or output_json is not None or _exporter is not None:
+    if (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    ):
         csv_rows, json_obj = build_dissociate_export(
             result,
             input_pdb=prepared.input_pdb_path,
@@ -718,7 +738,10 @@ def run_protocol(
         rows: list[tuple[str, str | None]] = []
         if dump_all_dir is not None:
             rows.append(
-                ("Dumped", f"{result['dumped_count']} bound/pull pose(s) -> {dump_all_dir}")
+                (
+                    "Dumped",
+                    f"{pluralize(result['dumped_count'], 'bound/pull pose')} -> {dump_all_dir}",
+                )
             )
         rows.append(("Export", export_summary))
         rows.append(("Elapsed", format_elapsed(time.perf_counter() - t_start)))
@@ -832,8 +855,10 @@ def main() -> None:
         exclude_suffixes=exclude_structure_suffixes("_dissociated"),
     )
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None and (
+        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
     scaled_pull_dists = [
         d
         for d in (round(float(x) * float(args.distance_scale), 6) for x in args.distances)

@@ -60,14 +60,14 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 ├── prep/                      # OpenMM / PDBFixer / RDKit structure cleaning, .params, and solvation stack
 ├── engine/                    # Lazy PyRosetta engine (constraints, 4+1 relax, scoring, mutagenesis, exports)
 ├── protocols/                 # 9 installable CLI & Python protocol modules (`2fast2relax-*`)
-└── tests/                     # 162 pytest tests (106 pure-Python CI + 56 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest-offline`/`--stresstest-online`)
+└── tests/                     # 177 pytest tests (135 pure-Python CI + 42 `@pytest.mark.{openmm,pyrosetta}`, incl. 1 opt-in `--stresstest-offline`/`--stresstest-online`)
 ```
 
 | Tracked File | Runtime Deps | Primary Responsibility |
 | --- | --- | --- |
 | `core/__init__.py` | None | Exposes `cli`, `console`, and `constants` submodules. |
 | `core/constants.py` | None | Physical cutoffs, restraint tolerances/stddevs, score weights, `CHAIN_ID_POOL`, residue sets, protocol defaults. |
-| `core/cli.py` | None | `argparse` flag builders (`add_verbosity_flags`, `add_relax_scope_flag`, standardized `--waters`/`--deprotonation`/`--pymol`), path/WSL normalizers, mode/DOF/scale validators, `run_batch_cli`. |
+| `core/cli.py` | None | `argparse` flag builders (`add_verbosity_flags`, `add_relax_scope_flag`, standardized `--waters`/`--deprotonation`/`--pymol`), path/WSL normalizers, mode/DOF/scale validators, `check_unique_output_paths`, `run_batch_cli`. |
 | `core/console.py` | None | Stdlib console formatting (`flush=True`): `section`, `protocol_banner`, `print_protocol_banner` (default `leading_blank=True`), flush multi-line `kv_block`, `warn`, `join_parts` (` ··· `), `pluralize`, `format_table` (right-trimmed rows), and live `StreamTable`. |
 | `core/grid_nodes.py` | None | Wheel-safe stdlib-only carved experimental RCSB motif nodes (`NODES`, `MOCK_STRESSTEST_NODES`) and `build_mock_pdb` assembler for offline grid tests and `2fast2relax-stresstest --offline`. |
 | `prep/__init__.py` | OpenMM stack | Re-exports `generate_rosetta_params`, `parse_rosetta_params`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`. |
@@ -76,7 +76,7 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `prep/solvate.py` | OpenMM, SciPy | L2: Metal-aware protonation, TIP3P box equilibration/quench, water shell/structural pruning, mmCIF cleanup, `REMARK 1/2/3` output. |
 | `engine/__init__.py` | None (lazy) | PEP 562 lazy converger (`_SYMBOL_MAP`, `__all__`) across `engine` submodules and `core.cli.format_elapsed`. |
 | `engine/config.py` | None | L0: Frozen `ConstraintConfig` and `RelaxConfig` dataclasses (`from_args`, `as_kwargs`). |
-| `engine/primitives.py` | NumPy | L0: `is_water`/`is_metal`/`is_ligand`/`is_chromophore`, `sinusoidal_ramp`, `resolve_relax_schedule`, site/mutation parsers, `rank_dock_poses`, `compute_dissociation_metrics`. |
+| `engine/primitives.py` | None | L0: `is_water`/`is_metal`/`is_ligand`/`is_chromophore`, `sinusoidal_ramp` (stdlib `math`), `resolve_relax_schedule`, site/mutation parsers, `rank_dock_poses`, `compute_dissociation_metrics`. |
 | `engine/structures.py` | PyRosetta | L0: `strip_virtual_root`, `.gz` reader, `REMARK 3` discovery/injection (`ROSETTA_PARAMS`, `FIXED_CHROMOPHORE`), Rosetta `.cif` invalid/zero `_cell`/`_symmetry`/`_space_group` sanitization (`_sanitize_rosetta_cif_lines`), `dump_final_pose`, `dump_prepared_pose`. |
 | `engine/constraints.py` | PyRosetta, NumPy | L1: Coordinate (DSSP/pocket/ligand/water/chromophore), interface, Watson-Crick base-pair (`ref_pose`-anchored), metal (3-tuple return), chromophore-link (3-tuple return), and tether constraints. |
 | `engine/operations.py` | PyRosetta, NumPy | L2: Residue/chain selectors, jump maps, rigid-body perturbation/separation, disulfide-safe subpose extraction (`_get_disulfide_pairs`, `_restore_disulfides`), SVD patch-normal frames, overlap-checked `resolve_interface_chains`, mobility resolution. |
@@ -95,20 +95,19 @@ Submodules in `engine/` must only import from `engine.<sibling>` at a strictly l
 | `protocols/dissociate.py` | PyRosetta | CLI & API (`2fast2relax-dissociate`) for SVD-normal or COM pull-profile ΔG(d), gradient, and AUC analysis (`--relax {local,full}`). |
 | `protocols/dock.py` | PyRosetta | CLI & API (`2fast2relax-dock`) for bilateral interface optimization (`--relax {local,full}`) and two-stage hotspot-tethered docking (`--tether`). |
 | `protocols/cyzpatch.py` | None (spec lookup; lazy PyRosetta fallback) | CLI utility (`2fast2relax-cyz-correction`) to check, apply, or revert the `CYZ.params` `N-CA-CB` angle patch (`102.76° -> 110.60°`) without initializing PyRosetta. |
-| `protocols/stresstest.py` | None (subprocesses) | CLI & API (`2fast2relax-stresstest`, `run_stresstest(mode=..., verbosity=...)`, `MockScenario`, `build_mock_scenario`) running the required `--offline` (`core.grid_nodes`) or `--online` (`1ATP`) + required `--quiet`/`--default`/`--verbose` 9-step end-to-end stress test. |
+| `protocols/stresstest.py` | None (subprocesses) | CLI & API (`2fast2relax-stresstest`, `run_stresstest(mode=..., verbosity=...)`, `MockScenario`, `build_mock_scenario`) running the required `--offline` (`core.grid_nodes`) or `--online` (`1ATP`) + required `--quiet`/`--default`/`--verbose`/`--all` 9-step end-to-end stress test. |
 | `tests/conftest.py` | None | Registers `--stresstest-offline`, `--stresstest-online`, `--stresstest-verbosity`, `--stresstest-seed`, `--stresstest-out`, `--stresstest-input`, `--stresstest-platform`, skips `@pytest.mark.stresstest` unless `--stresstest-offline` or `--stresstest-online` is passed (errors if both), formats non-quiet pytest terminal spacing/aligned Python path via `pytest_configure`, and provides the shared `import_with_pyrosetta_stub` fixture. |
 | `tests/test_architecture.py` | Pure + markers | Enforces `engine` DAG, 4-package boundaries, lazy imports, `engine.__all__` parity, and `pyproject.toml`/`protocols` sync. |
 | `tests/test_cli.py` | None | Unit tests for `core/cli.py` parsers, output resolution, execution flags, relax scale, standardized flags (`--waters`, `--deprotonation`, `--pymol`, `--relax`, `--hydration`, `process`/`mutate` AST checks), and `--ligand-params` error paths. |
 | `tests/test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, `extract_prepare_kwargs`, universal CLI padding contracts (`run_batch_cli`, `process.main`), and `run_batch_cli` lifecycle. |
 | `tests/test_console.py` | None | Pure-Python unit tests for `core/console.py` helpers (`section`, `protocol_banner`, multi-line `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`) and `tests/conftest.py` pytest terminal formatting. |
 | `tests/test_primitives.py` | NumPy | Pure-Python tests for `engine/primitives.py` math/parsers and all `engine/export.py` `build_*_export` schemas (including `--ddg`). |
-| `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, `resolve_interface_chains` overlap rejection, `add_basepair_constraints` `ref_pose` anchoring, `_sanitize_rosetta_cif_lines`, non-protein RMSD fallbacks, CLI/API fail-fast validation, and disulfide-safe subpose/quiet-score regression. |
+| `tests/test_regressions.py` | Pure + markers | Tests `format_table`, `print_rmsd_report`, `WATER_RESIDUES` superset, digit-chain parsing, `resolve_interface_chains` overlap rejection, `add_basepair_constraints` `ref_pose` anchoring, `_sanitize_rosetta_cif_lines`, non-protein RMSD fallbacks, CLI/API fail-fast validation, DNA+chromophore restraint plumbing, and disulfide-safe subpose/quiet-score regression. |
 | `tests/test_reporting.py` | NumPy | Pure-Python tests for `engine/reporting.py` summary formatters, shared banner formatters, standardized report printers, `format_export_summary`, `BatchExporter`, silent `init_pyrosetta`, `relax` `use_pymol` contracts, warning gating, and protocol `OUTPUT`/`StreamTable` contracts. |
 | `tests/fixtures/__init__.py` | None | Package marker for static test fixtures. |
 | `tests/fixtures/grid_nodes.py` | None | Thin re-export of `core.grid_nodes` (`AtomTuple`, `MOCK_STRESSTEST_NODES`, `NODES`, `build_mock_pdb`). |
-| `tests/test_mockrun.py` | Pure + `openmm`/`pyrosetta` | Offline deterministic mock-grid test suite: pure-Python geometry/clearance check, single-node sanitization checks, `process` verbosity matrix, 6-protocol PyRosetta verbosity matrix, and DNA+chromophore restraint plumbing. |
-| `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py` & `protocols/cyzpatch.py` (required `--offline`/`--online` and `--quiet`/`--default`/`--verbose` validation, RCSB fetch, log contracts incl. verbose mutate, physics bounds, merged streaming banners, dependency skipping, offline scenario randomizer & flag matrix) plus opt-in `@pytest.mark.stresstest` test. |
-| `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ). |
+| `tests/test_stresstest.py` | Pure + `stresstest` | Unit tests for `protocols/stresstest.py`, `protocols/cyzpatch.py`, and `core/grid_nodes.py` (geometry/clearance, required `--offline`/`--online` and `--quiet`/`--default`/`--verbose`/`--all` validation, RCSB fetch, log contracts incl. verbose mutate & quiet forwarding, physics bounds, merged streaming banners, dependency skipping, offline scenario randomizer & flag matrix) plus opt-in `@pytest.mark.stresstest` `test_stresstest`. |
+| `tests/test_reformat.py` | `openmm` marker | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, water normalization, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ, grid-node sanitization). |
 | `tests/test_params.py` | `openmm` marker | Tests `prep.params` dihedral/ICOOR roundtrip math and `parse_rosetta_params`. |
 | `tests/test_cif.py` | `openmm` marker | Tests `prep.solvate._sanitize_openmm_cif_lines` occupancy normalization and `_struct_conn` filtering. |
 
@@ -190,6 +189,7 @@ All commands can also be invoked via `python -m protocols.<module>` (e.g., `pyth
 - **Terminus/Cutpoint Variant Preservation in Mutagenesis**: `engine/mutagenesis.py:apply_point_mutations` refreshes `res` after `break_disulfide()` and preserves `LOWER_TERMINUS_VARIANT`, `UPPER_TERMINUS_VARIANT`, `CUTPOINT_LOWER`, and `CUTPOINT_UPPER` via `ResidueTypeFinder` + `ResidueFactory.create_residue` + `pose.replace_residue(..., True)` so mutating terminal residues retains `OXT`/terminus chemistry without Rosetta C++ warnings.
 - **Mutate Streaming vs. Summary Tables**: `protocols/mutate.py`'s execution-order `=== POSE MUTAGENESIS ===` `StreamTable` starts with `Variant` and omits `Rank` and `Sidechain` (preserving conditional `--interface` columns), while `=== POSE MUTAGENESIS SUMMARY ===` (`engine/reporting.py:print_mutation_ensemble_report`) retains sorted `Rank` and dynamically sized `Sidechain`.
 - **Non-Protein Interface RMSD Fallback & Constitutive `> Mobility :` Row**: `engine/scoring.py:compute_dock_metrics` checks for protein `CA` atoms before calling Rosetta's `CA_rmsd` and falls back to `_aligned_interface_rmsd_by_pdb_key` (protein `CA` -> nucleic `C4'`/`P` -> non-water heavy atoms -> `0.0`) whenever `CA_rmsd` is skipped or non-finite; `compute_rmsd_metrics` likewise guards `CA_rmsd` with `math.isfinite`. All 5 relaxation protocols (`relax`, `mutate`, `sample`, `dock`, `dissociate`) pass an explicit `default_scope` to `format_mobility_summary` so `> Mobility :` is always printed on default runs (while `format_mobility_summary(None, None, None)` still returns `None`).
+- **Remediation Hardening (Stdlib Primitives, Prep Rollback & Protocol Guards)**: `engine/primitives.py` uses stdlib `math` (no NumPy), `rank_dock_poses` normalizes over finite values only and sorts non-finite entries last, `build_dock_export` strips `"pose"` from JSON payloads, and `get_mutation_wt_baseline` keys `local_relax=True` under `("local_relax", frozenset(mut_indices), ...)`. In `prep/`, mmCIF inputs synthesize `SEQRES` from `_entity_poly_seq` for `--max-loop-length > 0`, `add_h=False` preserves input ligand hydrogens, `register_unknown_ligands` rejects `RES != IO_STRING` mismatches, and `solvate_fixed_pose` unlinks newly created `.params` files on downstream failure (never user `--ligand-params` sources). Across `protocols/`, export builders are gated on `(_exporter is not None and _exporter.enabled)`, `process`/`relax`/`dock` reject batch output collisions via `check_unique_output_paths`, `dock` rejects `do_torsion=False` in `--tether` mode, `stresstest` validates `input_path` before `mkdtemp` and cleans auto-created temp dirs on 0-step failures, and `cyzpatch` validates `OLD_LINE`/`NEW_LINE` before printing the banner and catches `(RuntimeError, OSError)`.
 
 ---
 
@@ -203,15 +203,14 @@ ruff check .
 ruff format --check .
 
 # 2. Fast pure-Python CI suite (requires only Python >=3.10, pytest, numpy, scipy)
-#    Expect: 106 passed, 56 deselected, 0 skipped
+#    Expect: 135 passed, 42 deselected, 0 skipped
 pytest -v -m "not pyrosetta and not openmm"
 
 # 3. Full test suite
-#    - In bare env (no OpenMM/PyRosetta): 106 passed, 56 skipped
-#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 161 passed, 1 skipped (opt-in --stresstest-offline/--stresstest-online)
-#    - Offline deterministic mock-grid suite: pytest -v tests/test_mockrun.py
-#    - Offline randomized single-pass stress test: pytest --stresstest-offline --stresstest-seed 42 -v -s
-#    - Online live-RCSB 1ATP stress test: pytest --stresstest-online -v -s
+#    - In bare env (no OpenMM/PyRosetta): 135 passed, 42 skipped
+#    - In full 2fast2relax conda env (OpenMM + PyRosetta): 176 passed, 1 skipped (opt-in --stresstest-offline/--stresstest-online)
+#    - Offline randomized stress test (quiet/default/verbose/all): 2fast2relax-stresstest --offline --all --seed 42
+#    - Online live-RCSB 1ATP stress test: 2fast2relax-stresstest --online --default
 pytest -v
 
 # 4. Editable install (exposes 2fast2relax-* CLI commands without pulling PyPI deps over conda)

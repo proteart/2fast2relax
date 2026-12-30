@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 import os
@@ -54,6 +55,8 @@ def _create_simulation_with_fallback(
 ) -> tuple[app.Simulation, mm.Platform]:
     """Create OpenMM Simulation with automatic platform fallback when platform_name == 'auto'."""
     available = [mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())]
+    if not available:
+        raise RuntimeError("No OpenMM platforms are available in this installation.")
     if platform_name and platform_name.lower() != "auto":
         candidates = [platform_name]
     else:
@@ -292,10 +295,41 @@ def _protonate_bare_waters(
     return app.Modeller(new_top, quant_pos), len(bare_waters)
 
 
+def _is_zero_or_missing_occ(tok: str) -> bool:
+    """Return True if an mmCIF occupancy token is missing ('?', '.') or numerically zero."""
+    if tok in ("?", "."):
+        return True
+    try:
+        return float(tok) == 0.0
+    except ValueError:
+        return False
+
+
+def _parse_signed_int(tok: str) -> int | None:
+    """Parse a signed integer token (supporting negative residue numbers under --renumber keep)."""
+    try:
+        return int(tok)
+    except ValueError:
+        return None
+
+
+def _is_inline_peptide_atom_pair(a1: str, a2: str) -> bool:
+    """Return True for canonical or non-canonical inline peptide C-N connector atom pairs."""
+    u1, u2 = a1.strip().upper(), a2.strip().upper()
+    if {u1, u2} <= {"C", "C3", "N", "N1"}:
+        return True
+    return (
+        (u1 == "C" and u2.startswith("N"))
+        or (u2 == "C" and u1.startswith("N"))
+        or (u1 == "N" and u2.startswith("C"))
+        or (u2 == "N" and u1.startswith("C"))
+    )
+
+
 def _sanitize_openmm_cif_lines(body_lines: list[str]) -> list[str]:
     """
     Fix OpenMM PDBxFile.writeFile quirks for PyRosetta / standard mmCIF readers:
-      1. Set missing/zero _atom_site.occupancy ('0.0', '0.00', '?', '.') to '1.00'.
+      1. Set missing/zero _atom_site.occupancy ('0', '0.0', '0.000', '?', '.') to '1.00'.
       2. Drop intra-residue and adjacent inline-peptide _struct_conn rows (which OpenMM
          emits for non-standard polymer residues like CRO without auth_* columns).
     """
@@ -325,7 +359,7 @@ def _sanitize_openmm_cif_lines(body_lines: list[str]) -> list[str]:
                         break
                     if occ_idx is not None and s.startswith(("ATOM", "HETATM")):
                         toks = row.split()
-                        if len(toks) == len(cols) and toks[occ_idx] in ("0.0", "0.00", "?", "."):
+                        if len(toks) == len(cols) and _is_zero_or_missing_occ(toks[occ_idx]):
                             toks[occ_idx] = "1.00"
                             row = " ".join(toks) + "\n"
                     out.append(row)
@@ -363,12 +397,14 @@ def _sanitize_openmm_cif_lines(body_lines: list[str]) -> list[str]:
                         c2 = toks[col_idx["_struct_conn.ptnr2_label_asym_id"]]
                         s2 = toks[col_idx["_struct_conn.ptnr2_label_seq_id"]]
                         a2 = toks[col_idx["_struct_conn.ptnr2_label_atom_id"]]
+                        i1 = _parse_signed_int(s1)
+                        i2 = _parse_signed_int(s2)
                         if (c1, s1) == (c2, s2) or (
                             c1 == c2
-                            and s1.isdigit()
-                            and s2.isdigit()
-                            and abs(int(s1) - int(s2)) == 1
-                            and {a1, a2} <= {"C", "C3", "N", "N1"}
+                            and i1 is not None
+                            and i2 is not None
+                            and abs(i1 - i2) == 1
+                            and _is_inline_peptide_atom_pair(a1, a2)
                         ):
                             drop_row = True
                     if not drop_row:
@@ -406,6 +442,7 @@ def _find_non_structural_waters(
     )
     polar_elems = {el.upper() for el in WATER_POLAR_ELEMENTS}
     structural_metal_res = METAL_RESIDUES | {"NA", "K"}
+    structural_metal_elems = {"FE", "ZN", "MG", "CA", "MN", "CO", "NI", "CU", "NA", "K"}
 
     metal_coords_nm = []
     polar_coords_nm = []
@@ -416,9 +453,10 @@ def _find_non_structural_waters(
         rname = a.residue.name.strip().upper()
         if rname in WATER_RESIDUES:
             continue
-        if rname in structural_metal_res:
+        elem_sym = a.element.symbol.upper() if a.element is not None else ""
+        if rname in structural_metal_res or elem_sym in structural_metal_elems:
             metal_coords_nm.append(pos_nm[a.index])
-        elif a.element is not None and a.element.symbol.upper() in polar_elems:
+        elif elem_sym in polar_elems:
             polar_coords_nm.append(pos_nm[a.index])
             polar_res_ids.append(a.residue.index)
 
@@ -592,6 +630,10 @@ def solvate_fixed_pose(
         raise ValueError(f"--steps must be >= 0 (got {equilibration_steps}).")
     if int(quench_iterations) < -1:
         raise ValueError(f"--quench-iter must be >= -1 (got {quench_iterations}).")
+    if renumber_mode not in ("per-chain", "continuous", "keep"):
+        raise ValueError(
+            f"Invalid --renumber mode {renumber_mode!r}; expected 'per-chain', 'continuous', or 'keep'."
+        )
     if water_chain_override is not None:
         w_cid = water_chain_override.strip()
         if len(w_cid) != 1 or w_cid not in CHAIN_ID_POOL:
@@ -699,6 +741,7 @@ def solvate_fixed_pose(
     #    (GAFF2 + Tier-3 fallback + .params)
     forcefield = app.ForceField("amber14-all.xml", "amber14/tip3p.xml")
     params_prefix = os.path.splitext(os.path.basename(output_pdb))[0]
+    user_source_params = {os.path.abspath(p) for p in (ligand_params or {}).values()}
     param_log: dict = {}
     modeller, emitted_params = register_unknown_ligands(
         modeller=modeller,
@@ -710,425 +753,447 @@ def solvate_fixed_pose(
         emit_params=emit_params,
         params_prefix=params_prefix,
         ph=ph,
+        add_h=add_h,
         verbose=verbose,
         log_out=param_log,
         keep_het=keep_het,
     )
-
-    if verbose:
-        ligands_parts: list[str] = []
-        if param_log.get("gaff_registered"):
-            ligands_parts.append(f"GAFF2 = {', '.join(param_log['gaff_registered'])}")
-        if param_log.get("tier3_registered"):
-            ligands_parts.append(f"Tier3 = {', '.join(param_log['tier3_registered'])}")
-        if param_log.get("user_params"):
-            ligands_parts.append(f"user = {', '.join(param_log['user_params'])}")
-        if param_log.get("emitted_params"):
-            ligands_parts.append(f"parameters = {', '.join(param_log['emitted_params'])}")
-        if param_log.get("native_ptms"):
-            ligands_parts.append(f"PTM = {', '.join(param_log['native_ptms'])}")
-        if not detailed and param_log.get("added_atoms", 0) > 0:
-            ligands_parts.append(f"+{pluralize(param_log['added_atoms'], 'atom')}")
-        sanitize_rows: list[tuple[str, str | Sequence[str | None] | None]] = [
-            ("Cleaned", clean_log.get("cleaned_parts") or "none"),
-            ("Repaired", clean_log.get("repaired_parts") or "none"),
-            ("Ligands", ligands_parts or None),
-        ]
-        if detailed:
-            if clean_log.get("buffer_residues_stripped"):
-                sanitize_rows.append(("Buffers", ", ".join(clean_log["buffer_residues_stripped"])))
-            if clean_log.get("glycans_stripped"):
-                sanitize_rows.append(("Glycans", ", ".join(clean_log["glycans_stripped"])))
-            has_param_diag = bool(
-                param_log.get("gaff_registered")
-                or param_log.get("tier3_registered")
-                or param_log.get("added_atoms", 0) > 0
-                or param_log.get("added_bonds", 0) > 0
-            )
-            if has_param_diag:
-                diag_parts = [
-                    f"GAFF2 = {len(param_log.get('gaff_registered', []))}",
-                    f"Tier3 = {len(param_log.get('tier3_registered', []))}",
-                    f"+{pluralize(param_log.get('added_atoms', 0), 'atom')}",
-                    f"+{pluralize(param_log.get('added_bonds', 0), 'bond')}",
-                ]
-                sanitize_rows.append(("Details", ", ".join(diag_parts)))
-        print_section("SANITIZE & PARAMETERIZE")
-        print_kv_block(sanitize_rows)
-
-    if keep_het and verbose:
-        norm_keep = {
-            RESNAME_NORMALIZATION.get(h.strip().upper(), h.strip().upper()) for h in keep_het
-        }
-        if "CL" in norm_keep:
-            print_warn(
-                "Kept 'CL' ion uses Amber14 without a .params file; "
-                "verify your PyRosetta fa_standard build enables CL"
-            )
-        exotic_metals = norm_keep & {"CD", "HG", "PB", "SR", "BA", "RB", "CS", "LI"}
-        if exotic_metals:
-            print_warn(
-                f"Kept ion(s) {', '.join(sorted(exotic_metals))} are emitted "
-                "as TYPE LIGAND .params (not METAL) for PyRosetta"
-            )
-
-    # 6. Register disulfide bonds and add hydrogens at target pH with metal-aware variants
-    modeller.topology.createDisulfideBonds(modeller.positions)
-    bare_waters_protonated = 0
-    if add_h:
-        variants = get_metal_aware_variants(modeller.topology, modeller.positions, verbose=verbose)
-        modeller.addHydrogens(forcefield, pH=float(ph), variants=variants)
-    elif not strip_waters:
-        modeller, bare_waters_protonated = _protonate_bare_waters(modeller)
-
-    num_fixed_atoms = modeller.topology.getNumAtoms()
-    if num_fixed_atoms == 0:
-        raise ValueError("No solute atoms remain after cleanup/filtering; cannot solvate.")
-
-    dynamics_summary: str | list[str | None]
-    if solvate:
-        nonbonded_cutoff_nm = 1.0
-        pos_arr = np.array(
-            [[p.x, p.y, p.z] for p in modeller.positions.value_in_unit(unit.nanometers)]
-        )
-        min_extent = (
-            float((pos_arr.max(axis=0) - pos_arr.min(axis=0)).min()) if len(pos_arr) else 0.0
-        )
-        min_required_padding = max(padding_nm, 0.5 * (2.2 * nonbonded_cutoff_nm - min_extent))
-
-        # 7. Add explicit water shell + neutralizing bulk counterions
-        modeller.addSolvent(
-            forcefield,
-            model="tip3p",
-            padding=min_required_padding * unit.nanometers,
-            ionicStrength=ionic_strength_molar * unit.molar,
-            neutralize=True,
-        )
-
-        # 8. Build PME system with rigid water/H-bonds (SETTLE enabled for standard TIP3P)
-        system = forcefield.createSystem(
-            modeller.topology,
-            nonbondedMethod=app.PME,
-            nonbondedCutoff=nonbonded_cutoff_nm * unit.nanometers,
-            constraints=app.HBonds,
-        )
-
-        # 9. Freeze non-water solute atoms; tether kept crystal-water O so
-        #    H1/H2 optimize under SETTLE
-        kept_water_o_restraint = None
-        for atom in modeller.topology.atoms():
-            if atom.index >= num_fixed_atoms:
-                break
-            if atom.residue.name.strip().upper() in WATER_RESIDUES:
-                if atom.element == app.element.oxygen:
-                    if kept_water_o_restraint is None:
-                        kept_water_o_restraint = mm.CustomExternalForce(
-                            "0.5 * k_wat * periodicdistance(x, y, z, x0, y0, z0)^2"
-                        )
-                        kept_water_o_restraint.addGlobalParameter("k_wat", 25000.0)
-                        kept_water_o_restraint.addPerParticleParameter("x0")
-                        kept_water_o_restraint.addPerParticleParameter("y0")
-                        kept_water_o_restraint.addPerParticleParameter("z0")
-                        system.addForce(kept_water_o_restraint)
-                    p = modeller.positions[atom.index].value_in_unit(unit.nanometers)
-                    kept_water_o_restraint.addParticle(atom.index, [p.x, p.y, p.z])
-            else:
-                system.setParticleMass(atom.index, 0.0 * unit.dalton)
-
-        dt_ps = timestep_fs * 0.001
-        simulation, platform = _create_simulation_with_fallback(
-            topology=modeller.topology,
-            system=system,
-            dt_ps=dt_ps,
-            friction_per_ps=2.0,
-            platform_name=platform_name,
-            seed=seed,
-            verbose=verbose,
-        )
-        simulation.context.setPositions(modeller.positions)
-
-        # 10. Tight initial minimization -> 1 ps gentle 1 fs warmup ->
-        #     NVT equilibration -> Post-MD quench
-        simulation.minimizeEnergy(
-            tolerance=1.0 * unit.kilojoule_per_mole / unit.nanometer,
-            maxIterations=2000,
-        )
-        min_state = simulation.context.getState(getPositions=True)
-        min_positions = min_state.getPositions()
-        min_box = min_state.getPeriodicBoxVectors()
-
-        def _set_vels(temp_k: float, salt: int = 0) -> None:
-            if seed is not None:
-                simulation.context.setVelocitiesToTemperature(
-                    temp_k * unit.kelvin, int(seed) + salt
-                )
-            else:
-                simulation.context.setVelocitiesToTemperature(temp_k * unit.kelvin)
-
-        def _run_thermalize_and_equilibrate(
-            prod_dt_ps: float, prod_steps: int, prod_friction: float, salt: int = 0
-        ) -> None:
-            simulation.integrator.setStepSize(0.001 * unit.picoseconds)
-            simulation.integrator.setFriction(5.0 / unit.picosecond)
-            simulation.integrator.setTemperature(50.0 * unit.kelvin)
-            _set_vels(50.0, salt=salt)
-            for temp_k, n_warm in ((50.0, 200), (150.0, 300), (300.0, 500)):
-                simulation.integrator.setTemperature(temp_k * unit.kelvin)
-                simulation.step(n_warm)
-
-            simulation.integrator.setFriction(prod_friction / unit.picosecond)
-            simulation.integrator.setStepSize(prod_dt_ps * unit.picoseconds)
-            simulation.integrator.setTemperature(300.0 * unit.kelvin)
-            simulation.step(prod_steps)
-
-        if equilibration_steps > 0:
-            sim_ps = equilibration_steps * dt_ps
-            retried_safe = False
-            try:
-                _run_thermalize_and_equilibrate(
-                    dt_ps, equilibration_steps, prod_friction=2.0, salt=0
-                )
-            except mm.OpenMMException as exc:
-                if "nan" not in str(exc).lower():
-                    raise
-                retried_safe = True
-                safe_dt_ps = min(dt_ps, 0.001)
-                safe_steps = max(equilibration_steps, round(sim_ps / safe_dt_ps))
-                if verbose:
-                    print_warn(
-                        f"OpenMM NaN at {timestep_fs:.1f} fs; resetting and retrying "
-                        f"at {safe_dt_ps * 1000:.1f} fs with stronger damping..."
-                    )
-                simulation.context.reinitialize(preserveState=False)
-                simulation.context.setPeriodicBoxVectors(*min_box)
-                simulation.context.setPositions(min_positions)
-                simulation.minimizeEnergy(
-                    tolerance=0.5 * unit.kilojoule_per_mole / unit.nanometer,
-                    maxIterations=1000,
-                )
-                _run_thermalize_and_equilibrate(safe_dt_ps, safe_steps, prod_friction=5.0, salt=17)
-
-            for cool_temp in (200.0, 100.0):
-                simulation.integrator.setTemperature(cool_temp * unit.kelvin)
-                simulation.step(500)
-
-            quench_part = _format_quench_label(quench_iterations)
-            if quench_iterations >= 0:
-                simulation.minimizeEnergy(
-                    tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
-                    maxIterations=quench_iterations,
-                )
-            eff_dt_fs = min(timestep_fs, 1.0) if retried_safe else timestep_fs
-            dynamics_summary = [
-                f"{platform.getName()}",
-                pluralize(num_fixed_atoms, "fixed atom"),
-                f"equilibration = {sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
-                quench_part,
-            ]
-        else:
-            dynamics_summary = [
-                f"{platform.getName()}",
-                pluralize(num_fixed_atoms, "fixed atom"),
-                "minimization only",
-            ]
-
-        # 11. Wrap waters to nearest periodic solute image and strip added bulk counterions
-        state = simulation.context.getState(getPositions=True, enforcePeriodicBox=False)
-        wrapped_positions = wrap_waters_minimum_image(
-            modeller.topology,
-            state.getPositions(),
-            state.getPeriodicBoxVectors(),
-            num_fixed_atoms,
-        )
-        clean_modeller = app.Modeller(modeller.topology, wrapped_positions)
-
-        bulk_ions = [
-            res
-            for res in clean_modeller.topology.residues()
-            if res.name.strip().upper() in BULK_ION_RESIDUES
-            and all(a.index >= num_fixed_atoms for a in res.atoms())
-        ]
-        if bulk_ions:
-            clean_modeller.delete(bulk_ions)
-
-        # 12. Prune bulk waters beyond shell_nm (or keep only metal/bridging
-        #     structural waters matching 2fast2relax)
-        pos_nm = np.array(
-            [[p.x, p.y, p.z] for p in clean_modeller.positions.value_in_unit(unit.nanometers)]
-        )
-        distant_waters = []
-
-        if structural_waters:
-            distant_waters = _find_non_structural_waters(clean_modeller, num_fixed_atoms)
-        else:
-            fixed_nonwater_idx = [
-                a.index
-                for a in clean_modeller.topology.atoms()
-                if a.index < num_fixed_atoms
-                and a.residue.name.strip().upper() not in WATER_RESIDUES
-            ]
-            solute_tree = cKDTree(
-                pos_nm[fixed_nonwater_idx if fixed_nonwater_idx else list(range(num_fixed_atoms))]
-            )
-
-            for res in clean_modeller.topology.residues():
-                if res.name.strip().upper() in WATER_RESIDUES:
-                    if all(a.index < num_fixed_atoms for a in res.atoms()):
-                        continue
-                    res_indices = [atom.index for atom in res.atoms()]
-                    min_dist = solute_tree.query(pos_nm[res_indices], k=1)[0].min()
-                    if min_dist > shell_nm:
-                        distant_waters.append(res)
-
-        clean_modeller.delete(distant_waters)
-    else:
-        dynamics_summary = "skipped (--solvation off)"
-        clean_modeller = modeller
-        distant_waters = []
-        if structural_waters:
-            distant_waters = _find_non_structural_waters(clean_modeller)
-            clean_modeller.delete(distant_waters)
-
-    # 13. Consolidate all retained waters into clean sequential water chain(s)
-    used_solute_cids = {
-        c.id
-        for c in clean_modeller.topology.chains()
-        if any(r.name.strip().upper() not in WATER_RESIDUES for r in c.residues())
-    }
-    if water_chain_override is not None:
-        water_cid = water_chain_override.strip()
-        if water_cid in used_solute_cids and verbose:
-            print_warn(
-                f"--water-chain '{water_cid}' collides with a solute chain; "
-                "selecting next free chain ID"
-            )
-    else:
-        water_cid = next((c for c in CHAIN_ID_POOL if c not in used_solute_cids), "W")
-
-    clean_modeller, kept_waters, water_chain_summaries = consolidate_and_renumber_waters(
-        modeller=clean_modeller,
-        water_chain_id=water_cid,
-        renumber_mode=renumber_mode,
-        start_global_res_num=last_global_res,
-    )
-
-    for actual_wat_cid, chunk_n, wat_span in water_chain_summaries:
-        left_col = f"Chain {actual_wat_cid} (Water  , {chunk_n:4d} res) (HOH)"
-        wat_label = "hydration shell" if solvate else "kept waters"
-        mapping_entries.append((left_col, wat_label, wat_span))
-
-    max_left = max((len(left) for left, _, _ in mapping_entries), default=0)
-    max_mid = max((len(m) for _, m, _ in mapping_entries), default=0)
-    mapping_lines = [
-        f"{left:<{max_left}s} : {mid:<{max_mid}s} -> {right}"
-        for left, mid, right in mapping_entries
+    created_params = [
+        os.path.abspath(p) for p in emitted_params if os.path.abspath(p) not in user_source_params
     ]
 
-    if not solvate:
-        if structural_waters:
+    try:
+        if verbose:
+            ligands_parts: list[str] = []
+            if param_log.get("gaff_registered"):
+                ligands_parts.append(f"GAFF2 = {', '.join(param_log['gaff_registered'])}")
+            if param_log.get("tier3_registered"):
+                ligands_parts.append(f"Tier3 = {', '.join(param_log['tier3_registered'])}")
+            if param_log.get("user_params"):
+                ligands_parts.append(f"user = {', '.join(param_log['user_params'])}")
+            if param_log.get("emitted_params"):
+                ligands_parts.append(f"parameters = {', '.join(param_log['emitted_params'])}")
+            if param_log.get("native_ptms"):
+                ligands_parts.append(f"PTM = {', '.join(param_log['native_ptms'])}")
+            if not detailed and param_log.get("added_atoms", 0) > 0:
+                ligands_parts.append(f"+{pluralize(param_log['added_atoms'], 'atom')}")
+            sanitize_rows: list[tuple[str, str | Sequence[str | None] | None]] = [
+                ("Cleaned", clean_log.get("cleaned_parts") or "none"),
+                ("Repaired", clean_log.get("repaired_parts") or "none"),
+                ("Ligands", ligands_parts or None),
+            ]
+            if detailed:
+                if clean_log.get("buffer_residues_stripped"):
+                    sanitize_rows.append(
+                        ("Buffers", ", ".join(clean_log["buffer_residues_stripped"]))
+                    )
+                if clean_log.get("glycans_stripped"):
+                    sanitize_rows.append(("Glycans", ", ".join(clean_log["glycans_stripped"])))
+                has_param_diag = bool(
+                    param_log.get("gaff_registered")
+                    or param_log.get("tier3_registered")
+                    or param_log.get("added_atoms", 0) > 0
+                    or param_log.get("added_bonds", 0) > 0
+                )
+                if has_param_diag:
+                    diag_parts = [
+                        f"GAFF2 = {len(param_log.get('gaff_registered', []))}",
+                        f"Tier3 = {len(param_log.get('tier3_registered', []))}",
+                        f"+{pluralize(param_log.get('added_atoms', 0), 'atom')}",
+                        f"+{pluralize(param_log.get('added_bonds', 0), 'bond')}",
+                    ]
+                    sanitize_rows.append(("Details", ", ".join(diag_parts)))
+            print_section("SANITIZE & PARAMETERIZE")
+            print_kv_block(sanitize_rows)
+
+        if keep_het and verbose:
+            norm_keep = {
+                RESNAME_NORMALIZATION.get(h.strip().upper(), h.strip().upper()) for h in keep_het
+            }
+            if "CL" in norm_keep:
+                print_warn(
+                    "Kept 'CL' ion uses Amber14 without a .params file; "
+                    "verify your PyRosetta fa_standard build enables CL"
+                )
+            exotic_metals = norm_keep & {"CD", "HG", "PB", "SR", "BA", "RB", "CS", "LI"}
+            if exotic_metals:
+                print_warn(
+                    f"Kept ion(s) {', '.join(sorted(exotic_metals))} are emitted "
+                    "as TYPE LIGAND .params (not METAL) for PyRosetta"
+                )
+
+        # 6. Register disulfide bonds and add hydrogens at target pH with metal-aware variants
+        modeller.topology.createDisulfideBonds(modeller.positions)
+        bare_waters_protonated = 0
+        if add_h:
+            variants = get_metal_aware_variants(
+                modeller.topology, modeller.positions, verbose=verbose
+            )
+            modeller.addHydrogens(forcefield, pH=float(ph), variants=variants)
+        elif not strip_waters:
+            modeller, bare_waters_protonated = _protonate_bare_waters(modeller)
+
+        num_fixed_atoms = modeller.topology.getNumAtoms()
+        if num_fixed_atoms == 0:
+            raise ValueError("No solute atoms remain after cleanup/filtering; cannot solvate.")
+
+        dynamics_summary: str | list[str | None]
+        if solvate:
+            nonbonded_cutoff_nm = 1.0
+            pos_arr = np.array(
+                [[p.x, p.y, p.z] for p in modeller.positions.value_in_unit(unit.nanometers)]
+            )
+            min_extent = (
+                float((pos_arr.max(axis=0) - pos_arr.min(axis=0)).min()) if len(pos_arr) else 0.0
+            )
+            min_required_padding = max(padding_nm, 0.5 * (2.2 * nonbonded_cutoff_nm - min_extent))
+
+            # 7. Add explicit water shell + neutralizing bulk counterions
+            modeller.addSolvent(
+                forcefield,
+                model="tip3p",
+                padding=min_required_padding * unit.nanometers,
+                ionicStrength=ionic_strength_molar * unit.molar,
+                neutralize=True,
+            )
+
+            # 8. Build PME system with rigid water/H-bonds (SETTLE enabled for standard TIP3P)
+            system = forcefield.createSystem(
+                modeller.topology,
+                nonbondedMethod=app.PME,
+                nonbondedCutoff=nonbonded_cutoff_nm * unit.nanometers,
+                constraints=app.HBonds,
+            )
+
+            # 9. Freeze non-water solute atoms; tether kept crystal-water O so
+            #    H1/H2 optimize under SETTLE
+            kept_water_o_restraint = None
+            for atom in modeller.topology.atoms():
+                if atom.index >= num_fixed_atoms:
+                    break
+                if atom.residue.name.strip().upper() in WATER_RESIDUES:
+                    if atom.element == app.element.oxygen:
+                        if kept_water_o_restraint is None:
+                            kept_water_o_restraint = mm.CustomExternalForce(
+                                "0.5 * k_wat * periodicdistance(x, y, z, x0, y0, z0)^2"
+                            )
+                            kept_water_o_restraint.addGlobalParameter("k_wat", 25000.0)
+                            kept_water_o_restraint.addPerParticleParameter("x0")
+                            kept_water_o_restraint.addPerParticleParameter("y0")
+                            kept_water_o_restraint.addPerParticleParameter("z0")
+                            system.addForce(kept_water_o_restraint)
+                        p = modeller.positions[atom.index].value_in_unit(unit.nanometers)
+                        kept_water_o_restraint.addParticle(atom.index, [p.x, p.y, p.z])
+                else:
+                    system.setParticleMass(atom.index, 0.0 * unit.dalton)
+
+            dt_ps = timestep_fs * 0.001
+            simulation, platform = _create_simulation_with_fallback(
+                topology=modeller.topology,
+                system=system,
+                dt_ps=dt_ps,
+                friction_per_ps=2.0,
+                platform_name=platform_name,
+                seed=seed,
+                verbose=verbose,
+            )
+            simulation.context.setPositions(modeller.positions)
+
+            # 10. Tight initial minimization -> 1 ps gentle 1 fs warmup ->
+            #     NVT equilibration -> Post-MD quench
+            simulation.minimizeEnergy(
+                tolerance=1.0 * unit.kilojoule_per_mole / unit.nanometer,
+                maxIterations=2000,
+            )
+            min_state = simulation.context.getState(getPositions=True)
+            min_positions = min_state.getPositions()
+            min_box = min_state.getPeriodicBoxVectors()
+
+            def _set_vels(temp_k: float, salt: int = 0) -> None:
+                if seed is not None:
+                    simulation.context.setVelocitiesToTemperature(
+                        temp_k * unit.kelvin, int(seed) + salt
+                    )
+                else:
+                    simulation.context.setVelocitiesToTemperature(temp_k * unit.kelvin)
+
+            def _run_thermalize_and_equilibrate(
+                prod_dt_ps: float, prod_steps: int, prod_friction: float, salt: int = 0
+            ) -> None:
+                simulation.integrator.setStepSize(0.001 * unit.picoseconds)
+                simulation.integrator.setFriction(5.0 / unit.picosecond)
+                simulation.integrator.setTemperature(50.0 * unit.kelvin)
+                _set_vels(50.0, salt=salt)
+                for temp_k, n_warm in ((50.0, 200), (150.0, 300), (300.0, 500)):
+                    simulation.integrator.setTemperature(temp_k * unit.kelvin)
+                    simulation.step(n_warm)
+
+                simulation.integrator.setFriction(prod_friction / unit.picosecond)
+                simulation.integrator.setStepSize(prod_dt_ps * unit.picoseconds)
+                simulation.integrator.setTemperature(300.0 * unit.kelvin)
+                simulation.step(prod_steps)
+
+            if equilibration_steps > 0:
+                sim_ps = equilibration_steps * dt_ps
+                retried_safe = False
+                try:
+                    _run_thermalize_and_equilibrate(
+                        dt_ps, equilibration_steps, prod_friction=2.0, salt=0
+                    )
+                except mm.OpenMMException as exc:
+                    if "nan" not in str(exc).lower():
+                        raise
+                    retried_safe = True
+                    safe_dt_ps = min(dt_ps, 0.001)
+                    safe_steps = max(equilibration_steps, round(sim_ps / safe_dt_ps))
+                    if verbose:
+                        print_warn(
+                            f"OpenMM NaN at {timestep_fs:.1f} fs; resetting and retrying "
+                            f"at {safe_dt_ps * 1000:.1f} fs with stronger damping..."
+                        )
+                    simulation.context.reinitialize(preserveState=False)
+                    simulation.context.setPeriodicBoxVectors(*min_box)
+                    simulation.context.setPositions(min_positions)
+                    simulation.minimizeEnergy(
+                        tolerance=0.5 * unit.kilojoule_per_mole / unit.nanometer,
+                        maxIterations=1000,
+                    )
+                    _run_thermalize_and_equilibrate(
+                        safe_dt_ps, safe_steps, prod_friction=5.0, salt=17
+                    )
+
+                for cool_temp in (200.0, 100.0):
+                    simulation.integrator.setTemperature(cool_temp * unit.kelvin)
+                    simulation.step(500)
+
+                quench_part = _format_quench_label(quench_iterations)
+                if quench_iterations >= 0:
+                    simulation.minimizeEnergy(
+                        tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
+                        maxIterations=quench_iterations,
+                    )
+                eff_dt_fs = min(timestep_fs, 1.0) if retried_safe else timestep_fs
+                dynamics_summary = [
+                    f"{platform.getName()}",
+                    pluralize(num_fixed_atoms, "fixed atom"),
+                    f"equilibration = {sim_ps:.1f} ps ({eff_dt_fs:g} fs)",
+                    quench_part,
+                ]
+            else:
+                dynamics_summary = [
+                    f"{platform.getName()}",
+                    pluralize(num_fixed_atoms, "fixed atom"),
+                    "minimization only",
+                ]
+
+            # 11. Wrap waters to nearest periodic solute image and strip added bulk counterions
+            state = simulation.context.getState(getPositions=True, enforcePeriodicBox=False)
+            del simulation
+            wrapped_positions = wrap_waters_minimum_image(
+                modeller.topology,
+                state.getPositions(),
+                state.getPeriodicBoxVectors(),
+                num_fixed_atoms,
+            )
+            clean_modeller = app.Modeller(modeller.topology, wrapped_positions)
+
+            bulk_ions = [
+                res
+                for res in clean_modeller.topology.residues()
+                if res.name.strip().upper() in BULK_ION_RESIDUES
+                and all(a.index >= num_fixed_atoms for a in res.atoms())
+            ]
+            if bulk_ions:
+                clean_modeller.delete(bulk_ions)
+
+            # 12. Prune bulk waters beyond shell_nm (or keep only metal/bridging
+            #     structural waters matching 2fast2relax)
+            pos_nm = np.array(
+                [[p.x, p.y, p.z] for p in clean_modeller.positions.value_in_unit(unit.nanometers)]
+            )
+            distant_waters = []
+
+            if structural_waters:
+                distant_waters = _find_non_structural_waters(clean_modeller, num_fixed_atoms)
+            else:
+                fixed_nonwater_idx = [
+                    a.index
+                    for a in clean_modeller.topology.atoms()
+                    if a.index < num_fixed_atoms
+                    and a.residue.name.strip().upper() not in WATER_RESIDUES
+                ]
+                solute_tree = cKDTree(
+                    pos_nm[
+                        fixed_nonwater_idx if fixed_nonwater_idx else list(range(num_fixed_atoms))
+                    ]
+                )
+
+                for res in clean_modeller.topology.residues():
+                    if res.name.strip().upper() in WATER_RESIDUES:
+                        if all(a.index < num_fixed_atoms for a in res.atoms()):
+                            continue
+                        res_indices = [atom.index for atom in res.atoms()]
+                        min_dist = solute_tree.query(pos_nm[res_indices], k=1)[0].min()
+                        if min_dist > shell_nm:
+                            distant_waters.append(res)
+
+            clean_modeller.delete(distant_waters)
+        else:
+            dynamics_summary = "skipped (--solvation off)"
+            clean_modeller = modeller
+            distant_waters = []
+            if structural_waters:
+                distant_waters = _find_non_structural_waters(clean_modeller)
+                clean_modeller.delete(distant_waters)
+
+        # 13. Consolidate all retained waters into clean sequential water chain(s)
+        used_solute_cids = {
+            c.id
+            for c in clean_modeller.topology.chains()
+            if any(r.name.strip().upper() not in WATER_RESIDUES for r in c.residues())
+        }
+        if water_chain_override is not None:
+            water_cid = water_chain_override.strip()
+            if water_cid in used_solute_cids and verbose:
+                print_warn(
+                    f"--water-chain '{water_cid}' collides with a solute chain; "
+                    "selecting next free chain ID"
+                )
+        else:
+            water_cid = next((c for c in CHAIN_ID_POOL if c not in used_solute_cids), "W")
+
+        clean_modeller, kept_waters, water_chain_summaries = consolidate_and_renumber_waters(
+            modeller=clean_modeller,
+            water_chain_id=water_cid,
+            renumber_mode=renumber_mode,
+            start_global_res_num=last_global_res,
+        )
+
+        for actual_wat_cid, chunk_n, wat_span in water_chain_summaries:
+            left_col = f"Chain {actual_wat_cid} (Water  , {chunk_n:4d} res) (HOH)"
+            wat_label = "hydration shell" if solvate else "kept waters"
+            mapping_entries.append((left_col, wat_label, wat_span))
+
+        max_left = max((len(left) for left, _, _ in mapping_entries), default=0)
+        max_mid = max((len(m) for _, m, _ in mapping_entries), default=0)
+        mapping_lines = [
+            f"{left:<{max_left}s} : {mid:<{max_mid}s} -> {right}"
+            for left, mid, right in mapping_entries
+        ]
+
+        if not solvate:
+            if structural_waters:
+                waters_summary = (
+                    f"kept {pluralize(kept_waters, 'water')} "
+                    f"(structural, {len(distant_waters)} non-structural pruned)"
+                )
+            else:
+                waters_summary = f"kept {pluralize(kept_waters, 'water')} (no solvation)"
+        elif structural_waters:
+            waters_summary = (
+                f"kept {pluralize(kept_waters, 'water')} (structural, {len(distant_waters)} pruned)"
+            )
+        else:
             waters_summary = (
                 f"kept {pluralize(kept_waters, 'water')} "
-                f"(structural, {len(distant_waters)} non-structural pruned)"
+                f"(shell <= {shell_nm:g} nm, {len(distant_waters)} pruned)"
             )
-        else:
-            waters_summary = f"kept {pluralize(kept_waters, 'water')} (no solvation)"
-    elif structural_waters:
-        waters_summary = (
-            f"kept {pluralize(kept_waters, 'water')} (structural, {len(distant_waters)} pruned)"
-        )
-    else:
-        waters_summary = (
-            f"kept {pluralize(kept_waters, 'water')} "
-            f"(shell <= {shell_nm:g} nm, {len(distant_waters)} pruned)"
-        )
 
-    if verbose:
-        solv_rows: list[tuple[str, str | Sequence[str | None] | None]] = [
-            ("Dynamics", dynamics_summary),
-            ("Waters", waters_summary),
-        ]
-        if detailed and bare_waters_protonated > 0:
-            solv_rows.append(
-                ("Protonated", pluralize(bare_waters_protonated, "bare crystal water"))
-            )
-        print_section("SOLVATION & STANDARDIZATION")
-        print_kv_block(solv_rows)
-        chain_rows = _mapping_entries_to_chain_rows(mapping_entries)
-        if chain_rows:
-            print()
-            print(
-                format_table(
-                    ("Chain", "Class", "Residues", "Original", "Standardized"),
-                    chain_rows,
-                    sep="  ",
-                    alignments=("<", "<", ">", "<", "<"),
+        if verbose:
+            solv_rows: list[tuple[str, str | Sequence[str | None] | None]] = [
+                ("Dynamics", dynamics_summary),
+                ("Waters", waters_summary),
+            ]
+            if detailed and bare_waters_protonated > 0:
+                solv_rows.append(
+                    ("Protonated", pluralize(bare_waters_protonated, "bare crystal water"))
                 )
-            )
+            print_section("SOLVATION & STANDARDIZATION")
+            print_kv_block(solv_rows)
+            chain_rows = _mapping_entries_to_chain_rows(mapping_entries)
+            if chain_rows:
+                print()
+                print(
+                    format_table(
+                        ("Chain", "Class", "Residues", "Original", "Standardized"),
+                        chain_rows,
+                        sep="  ",
+                        alignments=("<", "<", ">", "<", "<"),
+                    )
+                )
 
-    for chain in clean_modeller.topology.chains():
-        chain_res = list(chain.residues())
-        if not chain_res:
-            continue
-        first_res = chain_res[0]
-        if first_res.name.strip().upper() in PROTEIN_RESIDUES:
-            atom_map = {a.name.strip().upper(): a for a in first_res.atoms()}
-            if {"H", "H2", "H3"}.issubset(atom_map) and "H1" not in atom_map:
-                atom_map["H"].name = "H1"
+        for chain in clean_modeller.topology.chains():
+            chain_res = list(chain.residues())
+            if not chain_res:
+                continue
+            first_res = chain_res[0]
+            if first_res.name.strip().upper() in PROTEIN_RESIDUES:
+                atom_map = {a.name.strip().upper(): a for a in first_res.atoms()}
+                if {"H", "H2", "H3"}.issubset(atom_map) and "H1" not in atom_map:
+                    atom_map["H"].name = "H1"
 
-    # 14. Write PDB or mmCIF with REMARK mapping & params header for PyRosetta
-    want_cif = is_cif_path(output_pdb)
-    pdb_buf = io.StringIO()
-    if want_cif:
-        app.PDBxFile.writeFile(
-            clean_modeller.topology,
-            clean_modeller.positions,
-            pdb_buf,
-            keepIds=True,
-        )
-    else:
-        app.PDBFile.writeFile(
-            clean_modeller.topology,
-            clean_modeller.positions,
-            pdb_buf,
-            keepIds=True,
-        )
-
-    bonded_nonstd_indices = {
-        a.residue.index
-        for a1, a2 in clean_modeller.topology.bonds()
-        if a1.residue.index != a2.residue.index
-        for a in (a1, a2)
-        if a.residue.name.strip().upper() not in STANDARD_RESIDUES
-    }
-    fixed_chromophores = [
-        (res.chain.id, f"{res.id}{res.insertionCode.strip()}", res.name.strip().upper())
-        for res in clean_modeller.topology.residues()
-        if res.index in bonded_nonstd_indices
-        and res.name.strip().upper() not in NATIVE_PTM_RESIDUES
-    ]
-
-    mode_tag = "STANDARDIZED & SOLVATED" if solvate else "STANDARDIZED"
-    header_lines = [f"REMARK   1 {mode_tag} FOR PYROSETTA FROM {os.path.basename(input_pdb)}\n"]
-    header_lines.extend(f"REMARK   2 {mline}\n" for mline in mapping_lines)
-    for p_path in emitted_params:
-        abs_p = os.path.abspath(p_path)
-        remark_p = os.path.basename(abs_p) if os.path.dirname(abs_p) == output_dir else abs_p
-        header_lines.append(f"REMARK   3 ROSETTA_PARAMS {remark_p}\n")
-    for cid, rid, rname in fixed_chromophores:
-        header_lines.append(f"REMARK   3 FIXED_CHROMOPHORE {cid}:{rid} {rname}\n")
-
-    os.makedirs(output_dir, exist_ok=True)
-    with open(output_pdb, "w", encoding="utf-8") as f:
+        # 14. Write PDB or mmCIF with REMARK mapping & params header for PyRosetta
+        want_cif = is_cif_path(output_pdb)
+        pdb_buf = io.StringIO()
         if want_cif:
-            body_lines = _sanitize_openmm_cif_lines(pdb_buf.getvalue().splitlines(keepends=True))
-            comment_lines = [f"# {h}" for h in header_lines]
-            insert_at = next(
-                (i + 1 for i, ln in enumerate(body_lines) if ln.startswith("data_")), 0
+            app.PDBxFile.writeFile(
+                clean_modeller.topology,
+                clean_modeller.positions,
+                pdb_buf,
+                keepIds=True,
             )
-            f.writelines(body_lines[:insert_at] + comment_lines + body_lines[insert_at:])
         else:
-            f.writelines(header_lines)
-            f.write(pdb_buf.getvalue())
+            app.PDBFile.writeFile(
+                clean_modeller.topology,
+                clean_modeller.positions,
+                pdb_buf,
+                keepIds=True,
+            )
+
+        bonded_nonstd_indices = {
+            a.residue.index
+            for a1, a2 in clean_modeller.topology.bonds()
+            if a1.residue.index != a2.residue.index
+            for a in (a1, a2)
+            if a.residue.name.strip().upper() not in STANDARD_RESIDUES
+        }
+        fixed_chromophores = [
+            (res.chain.id, f"{res.id}{res.insertionCode.strip()}", res.name.strip().upper())
+            for res in clean_modeller.topology.residues()
+            if res.index in bonded_nonstd_indices
+            and res.name.strip().upper() not in NATIVE_PTM_RESIDUES
+        ]
+
+        mode_tag = "STANDARDIZED & SOLVATED" if solvate else "STANDARDIZED"
+        header_lines = [f"REMARK   1 {mode_tag} FOR PYROSETTA FROM {os.path.basename(input_pdb)}\n"]
+        header_lines.extend(f"REMARK   2 {mline}\n" for mline in mapping_lines)
+        for p_path in emitted_params:
+            abs_p = os.path.abspath(p_path)
+            remark_p = os.path.basename(abs_p) if os.path.dirname(abs_p) == output_dir else abs_p
+            header_lines.append(f"REMARK   3 ROSETTA_PARAMS {remark_p}\n")
+        for cid, rid, rname in fixed_chromophores:
+            header_lines.append(f"REMARK   3 FIXED_CHROMOPHORE {cid}:{rid} {rname}\n")
+
+        os.makedirs(output_dir, exist_ok=True)
+        with open(output_pdb, "w", encoding="utf-8") as f:
+            if want_cif:
+                body_lines = _sanitize_openmm_cif_lines(
+                    pdb_buf.getvalue().splitlines(keepends=True)
+                )
+                comment_lines = [f"# {h}" for h in header_lines]
+                insert_at = next(
+                    (i + 1 for i, ln in enumerate(body_lines) if ln.startswith("data_")), 0
+                )
+                f.writelines(body_lines[:insert_at] + comment_lines + body_lines[insert_at:])
+            else:
+                f.writelines(header_lines)
+                f.write(pdb_buf.getvalue())
+    except BaseException:
+        for p_path in created_params:
+            with contextlib.suppress(OSError):
+                if os.path.isfile(p_path):
+                    os.unlink(p_path)
+        raise
 
     total_elapsed = format_elapsed(time.perf_counter() - t_start)
     if verbose:

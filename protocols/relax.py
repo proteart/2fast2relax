@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 from collections.abc import Iterable
@@ -26,6 +27,7 @@ from core.cli import (
     add_scorefunction_flag,
     add_smallshear_flag,
     add_verbosity_flags,
+    check_unique_output_paths,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
     is_cif_path,
@@ -131,6 +133,10 @@ def define_protocol(
     detailed: bool = False,
     verbose: bool = True,
 ) -> Pose:
+    if shell_cutoff is not None and (
+        not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
     eff_use_pymol = (prepared.pmm is not None) if use_pymol is None else bool(use_pymol)
     return run_constrained_relax(
         prepared,
@@ -219,6 +225,10 @@ def run_protocol(
         output_format=output_format,
     )
 
+    if "dump_all" in proto_kw:
+        proto_dump_all = bool(proto_kw.pop("dump_all"))
+        dump_all = dump_all or proto_dump_all
+
     dump_all_dir = None
     if dump_all:
         dump_all_dir = proto_kw.setdefault(
@@ -302,7 +312,11 @@ def run_protocol(
     )
 
     export_summary: str | None = None
-    if output_csv is not None or output_json is not None or _exporter is not None:
+    if (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    ):
         csv_rows, json_obj = build_relax_export(
             prepared,
             output_pdb=dumped_path,
@@ -407,14 +421,30 @@ def main() -> None:
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None and (
+        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)
     relax_cfg = RelaxConfig.from_args(args)
     mobile_residues = parse_residue_labels(args.mobile_residues)
     fixed_residues = parse_residue_labels(args.fixed_residues)
+
+    output_paths = [
+        resolve_output_file(
+            in_path,
+            args.output,
+            args.output_directory,
+            "_relaxed",
+            output_format=args.output_format,
+        )
+        for in_path in input_files
+    ]
+    if len(output_paths) > 1:
+        check_unique_output_paths(output_paths)
+    out_map = dict(zip(input_files, output_paths, strict=True))
 
     protocol_kwargs = {
         **constraint_cfg.as_kwargs(),
@@ -430,16 +460,9 @@ def main() -> None:
     }
 
     def _run_one(in_path: str, prep_kw: dict, exporter: BatchExporter) -> None:
-        out_path = resolve_output_file(
-            in_path,
-            args.output,
-            args.output_directory,
-            "_relaxed",
-            output_format=args.output_format,
-        )
         run_protocol(
             input_pdb=in_path,
-            output_pdb=out_path,
+            output_pdb=out_map[in_path],
             output_format=args.output_format,
             dump_all=args.dump_all,
             prepare_kwargs=prep_kw,

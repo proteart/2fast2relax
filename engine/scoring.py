@@ -894,7 +894,9 @@ def compute_dock_metrics(
     dsasa = float(iam.get_interface_delta_sasa())
     ie = float(iam.get_interface_dG())
     sc_val = float(iam.get_all_data().sc_value)
-    nres_int = int(iam.get_num_interface_residues()) or max(0, int(dsasa / 50.0))
+    nres_int = int(iam.get_num_interface_residues()) or (
+        max(0, int(dsasa / 50.0)) if math.isfinite(dsasa) else 0
+    )
     rmsd_pose = (
         extract_subpose_by_chains(pose, combined_chains, exclude_waters=True)
         if include_waters

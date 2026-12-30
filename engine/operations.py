@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 
@@ -749,8 +750,10 @@ def resolve_mobility_selection(
     Resolve --mobile-residues, --fixed-residues, and optional --shell-cutoff
     into a mobile index set (None = all).
     """
-    if relax_shell is not None and float(relax_shell) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 (got {relax_shell}).")
+    if relax_shell is not None and (
+        not math.isfinite(float(relax_shell)) or float(relax_shell) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be finite and > 0 (got {relax_shell}).")
 
     base_set: set[int] | None = None
     if mobile_labels:
@@ -907,16 +910,17 @@ def pdb_labels_to_indices(
             start_n, end_n = int(s_num), int(e_num)
             if start_n > end_n:
                 start_n, end_n = end_n, start_n
+            matched_any = False
             for r_idx in range(1, pose.total_residue() + 1):
                 if pose.residue(r_idx).is_virtual_residue():
                     continue
-                if (
-                    pdb_info.chain(r_idx) == chain
-                    and start_n <= pdb_info.number(r_idx) <= end_n
-                    and r_idx not in seen
-                ):
-                    seen.add(r_idx)
-                    indices.append(r_idx)
+                if pdb_info.chain(r_idx) == chain and start_n <= pdb_info.number(r_idx) <= end_n:
+                    matched_any = True
+                    if r_idx not in seen:
+                        seen.add(r_idx)
+                        indices.append(r_idx)
+            if not matched_any and verbose:
+                print_warn(f"Could not find any residues in range '{raw}' in pose")
             continue
 
         if len(tok) == 1 and tok in all_chains:
@@ -953,9 +957,18 @@ def pdb_labels_to_indices(
             first, rnum_s, ic = groups
             if first in all_chains or (first is not None and first.isalpha()):
                 chain = first
-                if chain not in all_chains and len(solute_chains) == 1:
-                    wt_hint = chain
-                    chain = solute_chains[0]
+                if len(solute_chains) == 1:
+                    if chain not in all_chains:
+                        wt_hint = chain
+                        chain = solute_chains[0]
+                    elif chain not in solute_chains and first is not None and first.isalpha():
+                        assert rnum_s is not None
+                        cand_idx = pdb_info.pdb2pose(
+                            solute_chains[0], int(rnum_s), ic if ic else " "
+                        )
+                        if cand_idx > 0 and pose.residue(cand_idx).name1().upper() == first.upper():
+                            wt_hint = first
+                            chain = solute_chains[0]
             else:
                 if verbose:
                     print_warn(f"Could not parse residue label '{raw}'")

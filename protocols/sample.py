@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 
@@ -185,18 +186,23 @@ def define_protocol(
     pose = prepared.pose
     group_a, group_b = resolve_interface_chains(pose, prepared.chain_ids, group_a, group_b)
 
-    if float(separation_distance) <= 0.0:
+    if not math.isfinite(float(separation_distance)) or float(separation_distance) <= 0.0:
         raise ValueError(
-            f"separation_distance (--separation) must be > 0 (got {separation_distance})."
+            f"separation_distance (--separation) must be > 0 and finite "
+            f"(got {separation_distance})."
         )
 
     j_scale = float(jitter_scale)
-    if j_scale < 0.0:
-        raise ValueError(f"jitter_scale must be >= 0 (got {jitter_scale}).")
-    if float(translation_jitter) < 0.0:
-        raise ValueError(f"translation_jitter must be >= 0 (got {translation_jitter}).")
-    if float(rotation_jitter) < 0.0:
-        raise ValueError(f"rotation_jitter must be >= 0 (got {rotation_jitter}).")
+    if not math.isfinite(j_scale) or j_scale < 0.0:
+        raise ValueError(f"jitter_scale must be >= 0 and finite (got {jitter_scale}).")
+    if not math.isfinite(float(translation_jitter)) or float(translation_jitter) < 0.0:
+        raise ValueError(f"translation_jitter must be >= 0 and finite (got {translation_jitter}).")
+    if not math.isfinite(float(rotation_jitter)) or float(rotation_jitter) < 0.0:
+        raise ValueError(f"rotation_jitter must be >= 0 and finite (got {rotation_jitter}).")
+    if shell_cutoff is not None and (
+        not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
     eff_trans_jitter = float(translation_jitter) * j_scale
     eff_rot_jitter = float(rotation_jitter) * j_scale
 
@@ -592,6 +598,15 @@ def run_protocol(
     prepared = prepare_pose(input_pdb, **prep_kw)
     if verbose and not is_batch:
         print_protocol_banner("SAMPLE", leading_blank=True)
+    proto_group_a = proto_kw.pop("group_a", None)
+    proto_group_b = proto_kw.pop("group_b", None)
+    if group_a is None:
+        group_a = proto_group_a
+    if group_b is None:
+        group_b = proto_group_b
+    if "dump_all" in proto_kw:
+        dump_all = dump_all or bool(proto_kw.pop("dump_all"))
+
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
     dump_all_dir = None
@@ -608,7 +623,11 @@ def run_protocol(
     )
 
     export_summary: str | None = None
-    if output_csv is not None or output_json is not None or _exporter is not None:
+    if (
+        output_csv is not None
+        or output_json is not None
+        or (_exporter is not None and _exporter.enabled)
+    ):
         csv_rows, json_obj = build_sample_interface_export(
             prepared.pose,
             metrics,
@@ -736,8 +755,10 @@ def main() -> None:
         exclude_suffixes=exclude_structure_suffixes("_sampled"),
     )
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and float(args.shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None and (
+        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0
+    ):
+        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

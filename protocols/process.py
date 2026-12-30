@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import time
 
@@ -12,6 +13,7 @@ from core.cli import (
     add_ph_flag,
     add_seed_flag,
     add_verbosity_flags,
+    check_unique_output_paths,
     exclude_structure_suffixes,
     format_elapsed,
     parse_keep_het,
@@ -26,6 +28,7 @@ from core.console import (
     print_protocol_banner,
     print_section,
 )
+from core.constants import CHAIN_ID_POOL
 from prep.params import (
     fetch_ccd_template_mol,
     generate_rosetta_params,
@@ -247,16 +250,52 @@ def main() -> None:
         raise ValueError(
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
+    if args.output is not None and windows_to_wsl_path(args.output).lower().endswith(".gz"):
+        raise ValueError(
+            f"Compressed .gz output paths are not supported (got {args.output!r}); "
+            "use .pdb or .cif."
+        )
     if args.model < 1:
         raise ValueError(f"--model must be >= 1 (got {args.model}).")
     if args.max_loop_length < 0:
         raise ValueError(f"--max-loop-length must be >= 0 (got {args.max_loop_length}).")
-    if args.ionic_strength < 0.0:
-        raise ValueError(f"--ionic-strength must be >= 0 (got {args.ionic_strength}).")
+    if not math.isfinite(float(args.ph)) or not (0.0 <= float(args.ph) <= 14.0):
+        raise ValueError(f"--pH must be a finite number between 0 and 14 (got {args.ph}).")
+    if args.water_chain is not None:
+        wc = str(args.water_chain).strip()
+        if len(wc) != 1 or wc not in CHAIN_ID_POOL:
+            raise ValueError(
+                f"--water-chain must be a single character from CHAIN_ID_POOL "
+                f"(got {args.water_chain!r})."
+            )
+    if not math.isfinite(float(args.ionic_strength)) or float(args.ionic_strength) < 0.0:
+        raise ValueError(
+            f"--ionic-strength must be a finite number >= 0 (got {args.ionic_strength})."
+        )
     if args.steps < 0:
         raise ValueError(f"--steps must be >= 0 (got {args.steps}).")
     if args.quench_iter < -1:
         raise ValueError(f"--quench-iter must be >= -1 (got {args.quench_iter}).")
+    if args.solvation == "off" and args.hydration == "structural" and args.waters == "exclude":
+        raise ValueError(
+            "--hydration structural with --solvation off requires --waters keep "
+            "(otherwise all input waters are already stripped)."
+        )
+    if args.solvation == "on":
+        if not math.isfinite(float(args.padding)) or float(args.padding) <= 0.0:
+            raise ValueError(f"--padding must be a finite number > 0 (got {args.padding}).")
+        if not math.isfinite(float(args.solvent_shell)) or float(args.solvent_shell) < 0.0:
+            raise ValueError(
+                f"--solvent-shell must be a finite number >= 0 (got {args.solvent_shell})."
+            )
+        if args.hydration != "structural" and float(args.solvent_shell) >= float(args.padding):
+            raise ValueError(
+                f"--solvent-shell ({args.solvent_shell} nm) must be smaller than "
+                f"--padding ({args.padding} nm) so the retained hydration shell does not "
+                "cross periodic box images."
+            )
+        if not math.isfinite(float(args.timestep_fs)) or float(args.timestep_fs) <= 0.0:
+            raise ValueError(f"--timestep-fs must be a finite number > 0 (got {args.timestep_fs}).")
 
     ligand_smiles = parse_ligand_smiles(args.ligand_smiles)
     ligand_params = parse_ligand_params(args.ligand_params)
@@ -264,6 +303,20 @@ def main() -> None:
     verbose = not args.quiet
     detailed = bool(args.verbose)
     is_batch = len(input_files) > 1
+
+    output_paths = [
+        resolve_output_file(
+            in_path,
+            args.output,
+            args.output_directory,
+            "_processed",
+            output_format=args.output_format,
+        )
+        for in_path in input_files
+    ]
+    if len(output_paths) > 1:
+        check_unique_output_paths(output_paths)
+    out_map = dict(zip(input_files, output_paths, strict=True))
 
     solvate_kwargs = {
         "padding_nm": args.padding,
@@ -306,16 +359,9 @@ def main() -> None:
                     f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}",
                     leading_blank=(idx > 1),
                 )
-            out_path = resolve_output_file(
-                in_path,
-                args.output,
-                args.output_directory,
-                "_processed",
-                output_format=args.output_format,
-            )
             solvate_fixed_pose(
                 input_pdb=in_path,
-                output_pdb=out_path,
+                output_pdb=out_map[in_path],
                 _in_batch=True,
                 **solvate_kwargs,
             )
@@ -329,16 +375,9 @@ def main() -> None:
             )
     else:
         in_path = input_files[0]
-        out_path = resolve_output_file(
-            in_path,
-            args.output,
-            args.output_directory,
-            "_processed",
-            output_format=args.output_format,
-        )
         solvate_fixed_pose(
             input_pdb=in_path,
-            output_pdb=out_path,
+            output_pdb=out_map[in_path],
             _in_batch=False,
             **solvate_kwargs,
         )
