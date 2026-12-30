@@ -60,14 +60,14 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 
 | Command | Module | Purpose |
 | :--- | :--- | :--- |
-| **2fast2relax-process** | protocols.process | Clean structures, repair loops/atoms, parameterize ligands & PTMs, and equilibrate a TIP3P water shell in OpenMM. |
-| **2fast2relax-relax** | protocols.relax | Run constrained 4+1 torsion & Cartesian relaxation in PyRosetta with optional SmallShear moves and CSV/JSON export. |
-| **2fast2relax-score** | protocols.score | Compute single-pose energy breakdowns, per-residue rankings, WT-vs-mutant ΔΔG (--ddg), and interface metrics. |
-| **2fast2relax-mutate** | protocols.mutate | Generate point mutants (--mutate) or saturation libraries (--saturate) with matched-WT local/full relaxation and ΔΔG. |
-| **2fast2relax-sample** | protocols.sample | Sample multi-clone rigid-body perturbations to compute ensemble binding ΔG across bound and unbound states. |
+| **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
 | **2fast2relax-dissociate** | protocols.dissociate | Pull partners along the SVD normal or COM axis to profile ΔG(d), dissociation gradients, and AUC affinity. |
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
-| **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
+| **2fast2relax-mutate** | protocols.mutate | Generate point mutants (--mutate) or saturation libraries (--saturate) with matched-WT local/full relaxation and ΔΔG. |
+| **2fast2relax-process** | protocols.process | Clean structures, repair loops/atoms, parameterize ligands & PTMs, and equilibrate a TIP3P water shell in OpenMM. |
+| **2fast2relax-relax** | protocols.relax | Run constrained 4+1 torsion & Cartesian relaxation in PyRosetta with optional SmallShear moves and CSV/JSON export. |
+| **2fast2relax-sample** | protocols.sample | Sample multi-clone rigid-body perturbations to compute ensemble binding ΔG across bound and unbound states. |
+| **2fast2relax-score** | protocols.score | Compute single-pose energy breakdowns, per-residue rankings, WT-vs-mutant ΔΔG (--ddg), and interface metrics. |
 | **2fast2relax-stresstest** | protocols.stresstest | Run the 8-step end-to-end stress test in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
 
 ## Usage & CLI Flags
