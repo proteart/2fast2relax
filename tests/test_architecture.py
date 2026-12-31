@@ -34,6 +34,12 @@ LAYERS = {
     "mutagenesis": 6,
 }
 
+PREP_LAYERS = {
+    "reformat": 0,
+    "params": 1,
+    "solvate": 2,
+}
+
 EXPECTED_EXPORTS = {
     "BatchExporter",
     "ConstraintConfig",
@@ -251,8 +257,7 @@ def test_four_package_layer_boundaries() -> None:
             assert not mod.startswith("protocols"), f"core/{path.name} must not import {mod}"
 
     # prep/ must never import engine or protocols and must obey downward order
-    prep_layers = {"reformat": 0, "params": 1, "solvate": 2}
-    for mod_name, src_layer in prep_layers.items():
+    for mod_name, src_layer in PREP_LAYERS.items():
         path = ROOT_DIR / "prep" / f"{mod_name}.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for mod in _iter_imported_modules(ast.walk(tree)):
@@ -261,7 +266,7 @@ def test_four_package_layer_boundaries() -> None:
             )
             if mod.startswith("prep."):
                 target = mod.split(".", 1)[1]
-                assert prep_layers[target] < src_layer, (
+                assert PREP_LAYERS[target] < src_layer, (
                     f"Non-downward prep import: {mod_name} -> {target}"
                 )
 
@@ -391,3 +396,105 @@ def test_packaging_entrypoints_in_sync() -> None:
         tree = ast.parse((protocols_dir / f"{mod_name}.py").read_text(encoding="utf-8"))
         top_funcs = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
         assert "main" in top_funcs, f"protocols/{mod_name}.py missing top-level def main()"
+
+
+def _extract_markdown_section(text: str, heading: str) -> str:
+    match = re.search(
+        rf"^{re.escape(heading)}\s*$(.*?)(?=^## |\Z)",
+        text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert match is not None, f"Missing section {heading!r}"
+    return match.group(1)
+
+
+def _assert_manifest_layers_in_sync(
+    manifest_path: Path,
+    expected_layers: dict[str, int],
+) -> None:
+    inv_section = _extract_markdown_section(
+        manifest_path.read_text(encoding="utf-8"),
+        "## 2. Directory Inventory",
+    )
+    table_lines = [ln.strip() for ln in inv_section.splitlines() if ln.strip().startswith("|")]
+    assert len(table_lines) >= 3, f"Missing inventory table in {manifest_path}"
+
+    headers = [cell.strip() for cell in table_lines[0].strip("|").split("|")]
+    assert "Layer" in headers, f"Missing 'Layer' column in {manifest_path}"
+    layer_col = headers.index("Layer")
+
+    data_rows = [
+        [cell.strip() for cell in ln.strip("|").split("|")]
+        for ln in table_lines[2:]
+        if ln.replace("|", "").replace("-", "").replace(":", "").strip()
+        and len(ln.strip("|").split("|")) > layer_col
+    ]
+    for mod_name, expected_layer in expected_layers.items():
+        token = f"`{mod_name}.py`"
+        matches = [row for row in data_rows if any(token in cell for cell in row)]
+        assert len(matches) == 1, (
+            f"Expected exactly 1 inventory row for {token} in {manifest_path}, got {len(matches)}"
+        )
+        raw_layer = matches[0][layer_col].strip("` ").strip()
+        assert raw_layer == f"L{expected_layer}", (
+            f"Layer mismatch for {token} in {manifest_path}: "
+            f"expected L{expected_layer}, got {raw_layer!r}"
+        )
+
+
+def test_sector_agents_manifests_in_sync() -> None:
+    sectors = ("core", "prep", "engine", "protocols", "tests")
+    forbidden_terms = ("repobot", "reclaimer", "forerunner", "great journey")
+    sync_footer = (
+        "*Sync rule: When modifying files, exports, rules, or gotchas in this folder, "
+        "update this `AGENTS.md` in the same commit.*"
+    )
+
+    root_manifest = ROOT_DIR / "AGENTS.md"
+    assert root_manifest.is_file(), "Missing root AGENTS.md"
+    root_text = root_manifest.read_text(encoding="utf-8")
+    for sector in sectors:
+        assert f"{sector}/AGENTS.md" in root_text, (
+            f"Root AGENTS.md missing route link to {sector}/AGENTS.md"
+        )
+
+    for sector in sectors:
+        sector_dir = ROOT_DIR / sector
+        manifest = sector_dir / "AGENTS.md"
+        assert manifest.is_file(), f"Missing sector manifest: {manifest}"
+        text = manifest.read_text(encoding="utf-8")
+        assert text.strip(), f"Empty sector manifest: {manifest}"
+        assert sync_footer in text, f"Missing sync-rule footer in {manifest}"
+        low = text.lower()
+        for term in forbidden_terms:
+            assert term not in low, f"Unexpected persona term {term!r} in {manifest}"
+
+        inv_section = _extract_markdown_section(text, "## 2. Directory Inventory")
+        mentioned_py = set(re.findall(r"`([A-Za-z0-9_./-]+\.py)`", inv_section))
+        direct_disk_py = {
+            p.name
+            for p in sector_dir.glob("*.py")
+            if not (p.name.startswith("__") and p.name.endswith("__.py"))
+        }
+        missing_in_manifest = sorted(direct_disk_py - mentioned_py)
+        assert not missing_in_manifest, (
+            f"{manifest} missing direct .py entries in Directory Inventory: {missing_in_manifest}"
+        )
+        stale_entries = sorted(
+            rel_py for rel_py in mentioned_py if not (sector_dir / rel_py).is_file()
+        )
+        assert not stale_entries, (
+            f"{manifest} lists non-existent .py entries in Directory Inventory: {stale_entries}"
+        )
+
+    _include_pkgs, scripts = _load_pyproject_packaging(
+        (ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    protocols_text = (ROOT_DIR / "protocols" / "AGENTS.md").read_text(encoding="utf-8")
+    missing_cmds = sorted(cmd for cmd in scripts if cmd not in protocols_text)
+    assert not missing_cmds, (
+        f"protocols/AGENTS.md missing console script entries from pyproject.toml: {missing_cmds}"
+    )
+
+    _assert_manifest_layers_in_sync(ROOT_DIR / "engine" / "AGENTS.md", LAYERS)
+    _assert_manifest_layers_in_sync(ROOT_DIR / "prep" / "AGENTS.md", PREP_LAYERS)
