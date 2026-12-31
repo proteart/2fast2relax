@@ -67,6 +67,7 @@
 - **WT baseline cache key & callback:** `get_mutation_wt_baseline` keys `local_relax=True` under `("local_relax", frozenset(mut_indices), ...)` so different local shells do not collide, and notifies callers via `on_cache_lookup(is_cached)`.
 - **Terminus/cutpoint variant preservation:** `apply_point_mutations` refreshes the residue after `break_disulfide()` and preserves `LOWER_TERMINUS_VARIANT`, `UPPER_TERMINUS_VARIANT`, `CUTPOINT_LOWER`, and `CUTPOINT_UPPER` via `ResidueTypeFinder` + `ResidueFactory.create_residue` + `pose.replace_residue(..., True)`.
 - **Silent `init_pyrosetta` & gated warnings:** `init_pyrosetta` runs with `silent=True` and mutes noisy Rosetta tracers (`core.init`, `basic.random.init_random_generator`, `core.conformation.Conformation`, `core.io.mmcif.cif_reader`, `core.pose.util`); warnings in `pdb_labels_to_indices` and `compute_interface_metrics` use `core.console.print_warn` gated on `verbose`.
+- **Chain-prefixed `metal_swaps` labels:** `prep_summary["metal_swaps"]` formats `<RES> <CHAIN>:<NUM>[<ICODE>] -> <NEW>` (falling back to `<NUM>[<ICODE>]` when chain ID is blank, or `<pose_idx>` when `pdb_info is None`), matching `chromophores` and `ptms`.
 
 ## 7. Verification Commands
 

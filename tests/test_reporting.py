@@ -148,7 +148,7 @@ def test_format_prep_summary_lines() -> None:
         "waters_mode": "structural",
         "waters_kept": 14,
         "waters_removed": 86,
-        "metal_swaps": ["HIS 63 -> HIS_D"],
+        "metal_swaps": ["HIS A:63 -> HIS_D"],
         "chromophores": ["CRO A:66"],
         "ptms": ["SEP A:42"],
         "params": ["ATP.params"],
@@ -171,7 +171,7 @@ def test_format_prep_summary_lines() -> None:
             "\n".join(
                 [
                     "kept 14 waters (86 pruned)",
-                    "metal swaps HIS 63 -> HIS_D",
+                    "metal swaps HIS A:63 -> HIS_D",
                     "chromophore CRO A:66",
                     "PTMs SEP A:42",
                     "parameters ATP.params",
@@ -211,6 +211,138 @@ def test_format_prep_summary_lines() -> None:
         {"waters_mode": "all", "waters_kept": 1, "waters_removed": 0}
     )
     assert singular_all == [("Preparation", "kept 1 water (all)")]
+
+
+def test_prepare_pose_metal_swaps_chain_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+    tmp_path: Path,
+) -> None:
+    prep_mod = import_with_pyrosetta_stub("engine.prepare")
+
+    class _FakeRes:
+        def __init__(self, name3: str = "CYS", *, is_virt: bool = False) -> None:
+            self._name3 = name3
+            self._is_virt = is_virt
+
+        def is_virtual_residue(self) -> bool:
+            return self._is_virt
+
+        def name3(self) -> str:
+            return self._name3
+
+    class _FakePDBInfo:
+        def __init__(self, mapping: dict[int, tuple[str, int, str]]) -> None:
+            self._mapping = mapping
+
+        def chain(self, idx: int) -> str:
+            return self._mapping[idx][0]
+
+        def number(self, idx: int) -> int:
+            return self._mapping[idx][1]
+
+        def icode(self, idx: int) -> str:
+            return self._mapping[idx][2]
+
+    class _FakePose:
+        def __init__(self, pdb_info: _FakePDBInfo | None) -> None:
+            self._pdb_info = pdb_info
+            self._residues = [
+                _FakeRes("CYS"),
+                _FakeRes("CYS"),
+                _FakeRes("HIS"),
+                _FakeRes("HIS"),
+                _FakeRes("VRT", is_virt=True),
+            ]
+
+        def total_residue(self) -> int:
+            return len(self._residues)
+
+        def residue(self, idx: int) -> _FakeRes:
+            return self._residues[idx - 1]
+
+        def num_chains(self) -> int:
+            return 2
+
+        def chain_begin(self, c: int) -> int:
+            return 1 if c == 1 else 2
+
+        def chain_end(self, c: int) -> int:
+            return 1 if c == 1 else 4
+
+        def clone(self) -> _FakePose:
+            return self
+
+        def pdb_info(self) -> _FakePDBInfo | None:
+            return self._pdb_info
+
+    dummy_pdb = tmp_path / "homodimer.pdb"
+    dummy_pdb.write_text("END\n", encoding="utf-8")
+
+    monkeypatch.setattr(prep_mod, "discover_rosetta_params", lambda _p, **_kw: [])
+    monkeypatch.setattr(prep_mod, "discover_fixed_chromophore_remarks", lambda _p: set())
+    monkeypatch.setattr(prep_mod, "init_pyrosetta", lambda *_a, **_kw: None)
+    monkeypatch.setattr(prep_mod, "addVirtualResAsRoot", lambda _p: None)
+    monkeypatch.setattr(prep_mod, "AtomID", lambda a, r: (a, r))
+    monkeypatch.setattr(prep_mod, "build_fold_tree", lambda _p, _v: None)
+    monkeypatch.setattr(prep_mod, "is_water", lambda _r: False)
+    monkeypatch.setattr(prep_mod, "is_chromophore", lambda _r: False)
+    monkeypatch.setattr(prep_mod, "is_ptm", lambda _r: False)
+    monkeypatch.setattr(prep_mod, "get_coordinating_residues", lambda *_a, **_kw: set())
+    monkeypatch.setattr(prep_mod, "get_pocket_residues", lambda *_a, **_kw: set())
+    monkeypatch.setattr(prep_mod, "_summarize_chain_tags", lambda *_a, **_kw: ["A (2 protein)"])
+
+    def _fake_deprot(_pose, *, swaps_out=None, **_kw) -> None:
+        if swaps_out is not None:
+            swaps_out.extend(
+                [
+                    (1, "CYS:disulfide", "CYZ"),
+                    (2, "CYS", "CYZ"),
+                    (3, "HIS", "HIS_D"),
+                    (4, "HIS", "HIS_D"),
+                ]
+            )
+
+    monkeypatch.setattr(prep_mod, "deprotonate_all_coordinating_residues", _fake_deprot)
+
+    pdb_info = _FakePDBInfo(
+        {
+            1: ("A", 86, " "),
+            2: ("B", 86, " "),
+            3: ("A", 63, "A"),
+            4: (" ", 63, " "),
+        }
+    )
+    monkeypatch.setattr(prep_mod, "load_pose", lambda *_a, **_kw: _FakePose(pdb_info))
+
+    prepared = prep_mod.prepare_pose(
+        str(dummy_pdb),
+        waters="all",
+        init_scorefunctions=False,
+        verbose=False,
+    )
+    assert prepared.prep_summary["metal_swaps"] == [
+        "CYS A:86 -> CYZ",
+        "CYS B:86 -> CYZ",
+        "HIS A:63A -> HIS_D",
+        "HIS 63 -> HIS_D",
+    ]
+    rows = format_prep_summary_lines({"metal_swaps": prepared.prep_summary["metal_swaps"][:2]})
+    assert rows == [("Preparation", "metal swaps CYS A:86 -> CYZ, CYS B:86 -> CYZ")]
+
+    monkeypatch.setattr(prep_mod, "load_pose", lambda *_a, **_kw: _FakePose(None))
+    prepared_no_info = prep_mod.prepare_pose(
+        str(dummy_pdb),
+        waters="all",
+        init_scorefunctions=False,
+        verbose=False,
+    )
+    assert prepared_no_info.prep_summary["metal_swaps"] == [
+        "CYS 1 -> CYZ",
+        "CYS 2 -> CYZ",
+        "HIS 3 -> HIS_D",
+        "HIS 4 -> HIS_D",
+    ]
 
 
 def test_export_summary_and_batch_exporter(

@@ -35,6 +35,7 @@ from prep.reformat import (
     BULK_ION_RESIDUES,
     METAL_RESIDUES,
     NATIVE_PTM_RESIDUES,
+    NUCLEIC_RESIDUES,
     PROTEIN_RESIDUES,
     RESNAME_NORMALIZATION,
     STANDARD_RESIDUES,
@@ -582,6 +583,66 @@ def _format_quench_label(quench_iterations: int) -> str:
     return f"quench = {q}"
 
 
+def _select_quench_mobile_solute_indices(
+    topology: app.Topology,
+    num_fixed_atoms: int,
+    repaired_heavy_keys: set[tuple[str, str, str, str]],
+) -> tuple[list[int], int, int]:
+    """
+    Return solute atom indices safe to relax during OpenMM minimization/quench:
+      - Amber14 polymer hydrogens (PROTEIN_RESIDUES | NUCLEIC_RESIDUES)
+      - PDBFixer-repaired polymer heavy/terminal atoms (e.g., OXT, rebuilt sidechains/loops)
+    Strictly excludes Tier-3 frozen XML residues, ligands, PTMs, metals, and crystal heavy atoms.
+    """
+    polymer_res = PROTEIN_RESIDUES | NUCLEIC_RESIDUES
+    mobile_indices: list[int] = []
+    n_mobile_h = 0
+    n_mobile_repaired = 0
+    for atom in topology.atoms():
+        if atom.index >= num_fixed_atoms:
+            break
+        res = atom.residue
+        if res.name.strip().upper() not in polymer_res:
+            continue
+        if atom.element == app.element.hydrogen:
+            mobile_indices.append(atom.index)
+            n_mobile_h += 1
+        elif (
+            repaired_heavy_keys
+            and (
+                res.chain.id,
+                str(res.id).strip(),
+                res.insertionCode.strip(),
+                atom.name.strip(),
+            )
+            in repaired_heavy_keys
+        ):
+            mobile_indices.append(atom.index)
+            n_mobile_repaired += 1
+    return mobile_indices, n_mobile_h, n_mobile_repaired
+
+
+def _toggle_solute_masses(
+    simulation: app.Simulation,
+    system: mm.System,
+    masses_by_index: dict[int, unit.Quantity],
+    *,
+    freeze: bool,
+) -> None:
+    """Toggle particle masses between 0 and physical mass, reinitializing Context safely."""
+    if not masses_by_index:
+        return
+    state = simulation.context.getState(getPositions=True)
+    positions = state.getPositions()
+    box_vectors = state.getPeriodicBoxVectors()
+    zero_mass = 0.0 * unit.dalton
+    for idx, orig_mass in masses_by_index.items():
+        system.setParticleMass(idx, zero_mass if freeze else orig_mass)
+    simulation.context.reinitialize(preserveState=False)
+    simulation.context.setPeriodicBoxVectors(*box_vectors)
+    simulation.context.setPositions(positions)
+
+
 def solvate_fixed_pose(
     input_pdb: str,
     output_pdb: str | None = None,
@@ -857,15 +918,28 @@ def solvate_fixed_pose(
                 neutralize=True,
             )
 
-            # 8. Build PME system with rigid water/H-bonds (SETTLE enabled for standard TIP3P)
+            # 8. Build PME system with rigid TIP3P waters (SETTLE) and harmonic solute X-H bonds
+            #    so polymer hydrogens can relax against mass=0 crystal heavy atoms during
+            #    minimization/quench without violating OpenMM's massless-particle constraint rule
             system = forcefield.createSystem(
                 modeller.topology,
                 nonbondedMethod=app.PME,
                 nonbondedCutoff=nonbonded_cutoff_nm * unit.nanometers,
-                constraints=app.HBonds,
+                constraints=None,
+                rigidWater=True,
             )
 
-            # 9. Freeze non-water solute atoms; tether kept crystal-water O so
+            repaired_heavy_keys = clean_log.get("repaired_heavy_atoms", set())
+            relaxable_indices, n_relax_h, n_relax_repaired = _select_quench_mobile_solute_indices(
+                modeller.topology,
+                num_fixed_atoms,
+                repaired_heavy_keys,
+            )
+            relaxable_masses = {i: system.getParticleMass(i) for i in relaxable_indices}
+            relaxable_set = set(relaxable_masses)
+
+            # 9. Freeze non-water solute atoms (except polymer H and PDBFixer-repaired polymer
+            #    heavy atoms during minimization/quench); tether kept crystal-water O so
             #    H1/H2 optimize under SETTLE
             kept_water_o_restraint = None
             for atom in modeller.topology.atoms():
@@ -884,7 +958,7 @@ def solvate_fixed_pose(
                             system.addForce(kept_water_o_restraint)
                         p = modeller.positions[atom.index].value_in_unit(unit.nanometers)
                         kept_water_o_restraint.addParticle(atom.index, [p.x, p.y, p.z])
-                else:
+                elif atom.index not in relaxable_set:
                     system.setParticleMass(atom.index, 0.0 * unit.dalton)
 
             dt_ps = timestep_fs * 0.001
@@ -934,6 +1008,7 @@ def solvate_fixed_pose(
                 simulation.step(prod_steps)
 
             if equilibration_steps > 0:
+                _toggle_solute_masses(simulation, system, relaxable_masses, freeze=True)
                 sim_ps = equilibration_steps * dt_ps
                 retried_safe = False
                 try:
@@ -968,10 +1043,15 @@ def solvate_fixed_pose(
 
                 quench_part = _format_quench_label(quench_iterations)
                 if quench_iterations >= 0:
+                    _toggle_solute_masses(simulation, system, relaxable_masses, freeze=False)
                     simulation.minimizeEnergy(
                         tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
                         maxIterations=quench_iterations,
                     )
+                    if n_relax_repaired > 0:
+                        quench_part = f"{quench_part} ({n_relax_h} H + {n_relax_repaired} repaired)"
+                    elif n_relax_h > 0:
+                        quench_part = f"{quench_part} ({n_relax_h} H)"
                 eff_dt_fs = min(timestep_fs, 1.0) if retried_safe else timestep_fs
                 dynamics_summary = [
                     f"{platform.getName()}",
@@ -980,6 +1060,11 @@ def solvate_fixed_pose(
                     quench_part,
                 ]
             else:
+                if quench_iterations >= 0:
+                    simulation.minimizeEnergy(
+                        tolerance=0.1 * unit.kilojoule_per_mole / unit.nanometer,
+                        maxIterations=quench_iterations,
+                    )
                 dynamics_summary = [
                     f"{platform.getName()}",
                     pluralize(num_fixed_atoms, "fixed atom"),

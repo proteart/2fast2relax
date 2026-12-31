@@ -1197,8 +1197,13 @@ def prepare_pose(
     metal_swap_labels: list[str] = []
     for idx, old_name, new_name in metal_swaps_raw:
         old_base = old_name.split(":", 1)[0].strip()
-        num_lbl = f"{pdb_info.number(idx)}{pdb_info.icode(idx).strip()}" if pdb_info else str(idx)
-        metal_swap_labels.append(f"{old_base} {num_lbl} -> {new_name}")
+        if pdb_info is not None:
+            cid = pdb_info.chain(idx).strip()
+            num_lbl = f"{pdb_info.number(idx)}{pdb_info.icode(idx).strip()}"
+            res_lbl = f"{cid}:{num_lbl}" if cid else num_lbl
+        else:
+            res_lbl = str(idx)
+        metal_swap_labels.append(f"{old_base} {res_lbl} -> {new_name}")
 
     remark_chroms = discover_fixed_chromophore_remarks(input_pdb_path)
     chromophore_res_indices: set[int] = set()

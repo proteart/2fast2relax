@@ -1660,6 +1660,7 @@ def standardize_solute_topology(
     keep_het: set[str] | None = None,
     strip_heterogens: bool = False,
     log_out: dict | None = None,
+    repaired_atom_keys: set[tuple[int, str, str, str]] | None = None,
 ) -> tuple[app.Modeller, int, int, list[tuple[str, str, str]]]:
     """
     Order solute chains deterministically, rename chains sequentially from 'A',
@@ -1905,6 +1906,27 @@ def standardize_solute_topology(
                 continue
             new_top.addBond(na1, na2)
 
+    if log_out is not None:
+        repaired_std_keys: set[tuple[str, str, str, str]] = set()
+        if repaired_atom_keys:
+            for old_a, new_a in old_to_new_atom.items():
+                old_key = (
+                    old_a.residue.chain.index,
+                    str(old_a.residue.id).strip(),
+                    old_a.residue.insertionCode.strip(),
+                    old_a.name.strip(),
+                )
+                if old_key in repaired_atom_keys:
+                    repaired_std_keys.add(
+                        (
+                            new_a.residue.chain.id,
+                            str(new_a.residue.id).strip(),
+                            new_a.residue.insertionCode.strip(),
+                            new_a.name.strip(),
+                        )
+                    )
+        log_out["repaired_heavy_atoms"] = repaired_std_keys
+
     quant_pos = [
         mm.Vec3(float(p[0]), float(p[1]), float(p[2])) for p in new_pos_nm
     ] * unit.nanometers
@@ -2134,11 +2156,23 @@ def prepare_cleaned_solute(
     else:
         fixer.missingResidues = {}
 
+    def _atom_topo_key(atom: app.Atom) -> tuple[int, str, str, str]:
+        res = atom.residue
+        return (res.chain.index, str(res.id).strip(), res.insertionCode.strip(), atom.name.strip())
+
+    pre_heavy_keys = {
+        _atom_topo_key(a) for a in fixer.topology.atoms() if a.element != app.element.hydrogen
+    }
     fixer.findMissingAtoms()
     n_missing_heavy = sum(len(atoms) for atoms in fixer.missingAtoms.values()) + sum(
         len(atoms) for atoms in fixer.missingTerminals.values()
     )
     fixer.addMissingAtoms()
+    repaired_heavy_keys: set[tuple[int, str, str, str]] = {
+        _atom_topo_key(a)
+        for a in fixer.topology.atoms()
+        if a.element != app.element.hydrogen and _atom_topo_key(a) not in pre_heavy_keys
+    }
     if n_missing_heavy > 0:
         repaired_parts.append(f"{n_missing_heavy} heavy/term atoms")
 
@@ -2242,6 +2276,14 @@ def prepare_cleaned_solute(
                         continue
                     split_top.addBond(na1, na2)
 
+            repaired_split_keys = {
+                _atom_topo_key(na)
+                for old_a, na in old_to_new.items()
+                if _atom_topo_key(old_a) in repaired_heavy_keys
+            }
+            pre_pass2_heavy_keys = {
+                _atom_topo_key(a) for a in split_top.atoms() if a.element != app.element.hydrogen
+            }
             split_buf = io.StringIO()
             app.PDBFile.writeFile(split_top, split_pos * unit.nanometers, split_buf, keepIds=True)
             fixer = PDBFixer(pdbfile=io.StringIO(split_buf.getvalue()))
@@ -2249,6 +2291,14 @@ def prepare_cleaned_solute(
             fixer.findMissingAtoms()
             n_term_patched = sum(len(v) for v in fixer.missingTerminals.values())
             fixer.addMissingAtoms()
+            repaired_heavy_keys = {
+                k
+                for a in fixer.topology.atoms()
+                if a.element != app.element.hydrogen
+                and (
+                    (k := _atom_topo_key(a)) in repaired_split_keys or k not in pre_pass2_heavy_keys
+                )
+            }
             cleaned_parts.append(f"{len(split_before_res_indices)} unbuilt breaks split")
             if n_term_patched > 0:
                 repaired_parts.append(f"{n_term_patched} term atoms")
@@ -2279,4 +2329,5 @@ def prepare_cleaned_solute(
         keep_het=keep_het,
         strip_heterogens=strip_heterogens,
         log_out=log_out,
+        repaired_atom_keys=repaired_heavy_keys,
     )

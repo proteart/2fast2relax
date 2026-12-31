@@ -462,3 +462,41 @@ def test_sanitize_dna_wc(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
     }
     assert "DG" in resnames
     assert "DC" in resnames
+
+
+def test_prepare_cleaned_solute_tracks_repaired_heavy_atoms(tmp_path: Path) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+    from prep.reformat import prepare_cleaned_solute
+
+    base_lines = [
+        _atom_line(1, "N", "ALA", "A", 1, 0.000, 0.000, 0.000, elem="N"),
+        _atom_line(2, "CA", "ALA", "A", 1, 1.458, 0.000, 0.000, elem="C"),
+        _atom_line(3, "C", "ALA", "A", 1, 2.009, 1.420, 0.000, elem="C"),
+        _atom_line(4, "O", "ALA", "A", 1, 1.251, 2.390, 0.000, elem="O"),
+        _atom_line(5, "CB", "ALA", "A", 1, 1.988, -0.773, -1.210, elem="C"),
+        _atom_line(6, "N", "ALA", "A", 2, 3.332, 1.518, 0.000, elem="N"),
+        _atom_line(7, "CA", "ALA", "A", 2, 4.000, 2.815, 0.000, elem="C"),
+        _atom_line(8, "C", "ALA", "A", 2, 5.510, 2.660, 0.000, elem="C"),
+        _atom_line(9, "O", "ALA", "A", 2, 6.080, 1.570, 0.000, elem="O"),
+        _atom_line(10, "CB", "ALA", "A", 2, 3.550, 3.630, 1.210, elem="C"),
+    ]
+    h_lines = [
+        _atom_line(11, "H", "ALA", "A", 2, 3.850, 0.660, 0.000, elem="H"),
+        _atom_line(12, "HA", "ALA", "A", 2, 3.700, 3.360, -0.890, elem="H"),
+    ]
+
+    for tag, lines in (("no_h", base_lines), ("with_h", base_lines + h_lines)):
+        pdb_path = _write_pdb(tmp_path, f"dipeptide_{tag}.pdb", lines)
+        log_out: dict = {}
+        prepare_cleaned_solute(
+            pdb_path,
+            add_h=True,
+            verbose=False,
+            log_out=log_out,
+        )
+        repaired = log_out["repaired_heavy_atoms"]
+        assert ("A", "2", "", "OXT") in repaired
+        for res_id in ("1", "2"):
+            for orig_atom in ("N", "CA", "C", "O", "CB"):
+                assert ("A", res_id, "", orig_atom) not in repaired
