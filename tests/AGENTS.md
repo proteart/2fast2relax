@@ -18,6 +18,7 @@
 | `test_cli.py` | Pure | Tests `core.cli` parsers, output resolution, execution flags, relax scales, standardized CLI flags, and `--ligand-params` error paths. |
 | `test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, `extract_prepare_kwargs`, universal CLI padding contracts, and `run_batch_cli` lifecycle. |
 | `test_console.py` | Pure | Tests `core.console` formatters (`section`, `protocol_banner`, multi-line `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`) and `conftest.py` pytest terminal formatting. |
+| `test_merge.py` | Pure | Tests `protocols.merge` determinism, directory/file exclusions, binary skipping, idempotent overwrite/self-exclusion, CLI banner padding, `--quiet` 0-byte stdout, and missing-root exit handling. |
 | `test_params.py` | `openmm` | Tests `prep.params` dihedral/ICOOR round-trip math and `parse_rosetta_params`. |
 | `test_primitives.py` | Pure | Tests `engine.primitives` math/parsers/ranking and all `engine.export` `build_*_export` schemas (including `score --ddg`). |
 | `test_reformat.py` | `openmm` | Tests `prep.reformat.sanitize_raw_pdb` (AltLocs, waters, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ, grid-node sanitization). |

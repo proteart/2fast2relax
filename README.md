@@ -13,7 +13,7 @@ Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covale
 
 #### Local (macOS / Linux / WSL2)
 
-Installing exposes the 9 console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, `2fast2relax-cyz-correction`, and `2fast2relax-stresstest` alongside `python -m protocols.<name>`.
+Installing exposes the 10 console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, `2fast2relax-cyz-correction`, `2fast2relax-stresstest`, and `2fast2relax-merge` alongside `python -m protocols.<name>`.
 
 ```bash
 git clone https://github.com/proteart/2fast2relax.git
@@ -69,6 +69,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
 | **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
 | **2fast2relax-stresstest** | protocols.stresstest | Run the 8-step end-to-end stress test in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
+| **2fast2relax-merge** | protocols.merge | Merge repository text files deterministically into a single UTF-8 snapshot (`<repo_root>/_merged.txt`). |
 
 ## Usage & CLI Flags
 
@@ -449,6 +450,18 @@ Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbo
 --keep-files                                            Keep the temporary working directory on exit and print its path under OUTPUT
 ```
 
+### 2fast2relax-merge (protocols.merge)
+
+Walks the repository root deterministically and overwrites `<repo_root>/_merged.txt` (or `--output`) with a single UTF-8 snapshot using `==================== <rel> ====================` headers. Skips build/cache directories, binary files, scratch structure/parameter outputs, `_merged.txt`, `*_merged.txt`, and the resolved output target itself.
+
+```text
+2fast2relax-merge [options]
+
+--root DIR                                              Repository root directory (default: auto-detect from current directory)
+--output PATH                                           Output merged text file (default: <repo_root>/_merged.txt)
+--quiet                                                 Suppress terminal output
+```
+
 ## Repository Layout
 
 ```text
@@ -456,10 +469,11 @@ Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbo
 ├── core/                 # Shared constants, console formatters, CLI helpers, and carved motif nodes (cli.py, console.py, constants.py, grid_nodes.py)
 ├── prep/                 # OpenMM / PDBFixer / RDKit prep stack (params.py, reformat.py, solvate.py)
 ├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
-├── protocols/            # 9 importable CLI protocol & utility modules
+├── protocols/            # 10 importable CLI protocol & utility modules
 │   ├── cyzpatch.py
 │   ├── dissociate.py
 │   ├── dock.py
+│   ├── merge.py
 │   ├── mutate.py
 │   ├── process.py
 │   ├── relax.py

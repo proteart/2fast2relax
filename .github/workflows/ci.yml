@@ -36,13 +36,14 @@ jobs:
               'protocols.score', 'protocols.mutate',
               'protocols.sample', 'protocols.dissociate',
               'protocols.dock', 'protocols.cyzpatch', 'protocols.stresstest',
+              'protocols.merge',
           ):
               assert importlib.util.find_spec(pkg) is not None, f'Missing installed module: {pkg}'
           for cmd in (
               '2fast2relax-process', '2fast2relax-relax', '2fast2relax-score',
               '2fast2relax-mutate', '2fast2relax-sample',
               '2fast2relax-dissociate', '2fast2relax-dock', '2fast2relax-cyz-correction',
-              '2fast2relax-stresstest',
+              '2fast2relax-stresstest', '2fast2relax-merge',
           ):
               assert shutil.which(cmd, path='/tmp/wheel-test/bin') is not None, f'Missing CLI: {cmd}'
           "
@@ -63,6 +64,7 @@ jobs:
               "protocols/dock.py",
               "protocols/cyzpatch.py",
               "protocols/stresstest.py",
+              "protocols/merge.py",
           }
           wheels = glob.glob("dist/*.whl")
           assert len(wheels) == 1, f"Expected 1 wheel, found: {wheels}"
@@ -70,5 +72,5 @@ jobs:
               names = set(zf.namelist())
           missing = sorted(expected - names)
           assert not missing, f"Missing CLI modules in wheel: {missing}"
-          print("Verified all 10 protocols/ modules inside", wheels[0])
+          print("Verified all 11 protocols/ modules inside", wheels[0])
           PY

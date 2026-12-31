@@ -17,3 +17,5 @@ build/
 *_sampled.*
 *_dissociated.*
 *.params
+_merged.txt
+*_merged.txt

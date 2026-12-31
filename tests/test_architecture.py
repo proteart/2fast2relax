@@ -169,6 +169,7 @@ PROTOCOL_MODULES = [
     "dock",
     "cyzpatch",
     "stresstest",
+    "merge",
 ]
 
 

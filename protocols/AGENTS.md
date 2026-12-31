@@ -20,6 +20,7 @@
 | `dock.py` | `2fast2relax-dock` | `core.*`, `engine.*` | Top-ranked `<stem>_docked.<ext>` (plus ranked clones on `--dump-all`). | `build_dock_export` |
 | `cyzpatch.py` | `2fast2relax-cyz-correction` | Spec lookup + lazy `pyrosetta` fallback | Patches/reverts PyRosetta database `CYZ.params` with `CYZ.params.bak` backup. | `—` |
 | `stresstest.py` | `2fast2relax-stresstest` | Stdlib + `core.*` (subprocesses) | Logs (`01_cyz_check.log`..`08_dissociate.log`), structures, `mock_scenario.json` (`--offline`), and `03_relax`..`08_dissociate` CSV/JSON exports. | Subprocess runner |
+| `merge.py` | `2fast2relax-merge` | Stdlib + `core.*` | `<repo_root>/_merged.txt` (or `--output`). | `—` |
 
 ## 3. Import Rules & Layer Boundaries
 
@@ -27,6 +28,7 @@
 - **`relax.py`, `score.py`, `mutate.py`, `sample.py`, `dissociate.py`, `dock.py`:** Use `core.*` and `engine.*`; never import `prep`.
 - **`cyzpatch.py`:** Locates `CYZ.params` via `importlib.util.find_spec` with lazy `pyrosetta` fallback; never imports `prep`.
 - **`stresstest.py`:** Uses stdlib and `core.{cli,console,constants,grid_nodes}` only; never imports `prep` or `engine`.
+- **`merge.py`:** Uses stdlib and `core.{cli,console}` only; never imports `prep`, `engine`, `openmm`, or `pyrosetta`.
 - **`__init__.py`:** Must remain free of eager imports so `python -m protocols.<module>` stays decoupled across environments.
 - Enforced by `tests/test_architecture.py` (`test_four_package_layer_boundaries`, `test_packaging_entrypoints_in_sync`).
 
@@ -37,6 +39,7 @@
 - **`process.py`:** Re-exports `prep`/`core` helpers in `__all__` (`consolidate_and_renumber_waters`, `fetch_ccd_template_mol`, `generate_rosetta_params`, `get_metal_aware_variants`, `parse_rosetta_params`, `prepare_cleaned_solute`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`, `standardize_solute_topology`, `windows_to_wsl_path`, `wrap_waters_minimum_image`).
 - **`cyzpatch.py`:** `get_cyz_params_path`, `apply_cyz_patch`, `main`.
 - **`stresstest.py`:** `StepResult`, `MockScenario`, `build_mock_scenario`, `fetch_1atp_cif`, `validate_log_contracts`, `validate_csv_and_json`, `validate_physics_bounds`, `run_stresstest`, `main`.
+- **`merge.py`:** `SKIP_DIRS`, `SKIP_DIR_GLOBS`, `SKIP_FILE_GLOBS`, `resolve_repo_root`, `merge_repository`, `main`.
 
 ## 5. Task Routing ("Where to Edit")
 
@@ -56,6 +59,7 @@
 - **`mutate.py` WT logging & tables:** `_log_wt_phase` (passed via `on_cache_lookup`) prints `"Processing wildtype control..."` only on cache misses and `"Wildtype control: cached"` on cache hits when verbose/detailed. The execution-order `=== POSE MUTAGENESIS ===` `StreamTable` starts with `Variant` (omitting `Rank`/`Sidechain`), whereas `=== POSE MUTAGENESIS SUMMARY ===` keeps sorted `Rank` and `Sidechain`.
 - **`cyzpatch.py` preflight safety:** Validates `OLD_LINE`/`NEW_LINE` presence before printing the protocol banner and catches `(RuntimeError, OSError)` cleanly.
 - **`stresstest.py` mode/verbosity contract & streamlined output:** Requires one of `(--offline | --online)` and one of `(--quiet | --default | --verbose | --all)`. Validates `input_path` before `mkdtemp` and cleans auto-created temp dirs on zero-step failures. `_run_streaming_step(..., suppress_output_section=True)` hides per-step `=== OUTPUT ===` blocks from live stdout on Steps 2–8 while preserving complete raw output in `logs/*.log` and returned text for `validate_log_contracts(...)`. `_collect_run_exports(workdir)` collects generated artifacts from disk (including in `quiet` mode), and summary KV blocks render `Passed` / `Exports` / `Elapsed` with no trailing `=== OUTPUT ===` section.
+- **`merge.py` self-exclusion, quiet mode, and CLI padding:** Registers `--quiet` directly on `ArgumentParser` (no `core.cli.add_quiet_flag` shim), emits 0 stdout bytes under `--quiet`, overwrites `<repo_root>/_merged.txt` (or `--output`) deterministically without including `_merged.txt`, `*_merged.txt`, binary files, or the resolved output target itself, and follows the single leading/trailing blank-line banner contract ending in `=== OUTPUT ===`.
 - **Batch exclusions in `process.py`:** Batch scanning skips `_processed`, `_relaxed`, `_docked`, `_sampled`, and `_dissociated` structure suffixes.
 
 ## 7. Verification Commands

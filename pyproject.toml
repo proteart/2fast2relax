@@ -20,6 +20,7 @@ dependencies = ["numpy", "scipy"]
 2fast2relax-dock = "protocols.dock:main"
 2fast2relax-cyz-correction = "protocols.cyzpatch:main"
 2fast2relax-stresstest = "protocols.stresstest:main"
+2fast2relax-merge = "protocols.merge:main"
 
 [tool.setuptools.packages.find]
 include = ["core*", "prep*", "engine*", "protocols*"]
