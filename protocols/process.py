@@ -333,7 +333,6 @@ def main() -> None:
             solvate_fixed_pose(
                 input_pdb=in_path,
                 output_pdb=out_map[in_path],
-                _in_batch=True,
                 **solvate_kwargs,
             )
         if verbose:
@@ -346,10 +345,11 @@ def main() -> None:
             )
     else:
         in_path = input_files[0]
+        if verbose:
+            print_protocol_banner("PROCESS")
         solvate_fixed_pose(
             input_pdb=in_path,
             output_pdb=out_map[in_path],
-            _in_batch=False,
             **solvate_kwargs,
         )
     if verbose and input_files:

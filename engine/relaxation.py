@@ -50,6 +50,7 @@ from core.constants import (
     SMALL_MOVE_FRACTION,
     SMALLSHEAR_KT,
 )
+from engine.config import ConstraintConfig, RelaxConfig
 from engine.constraints import add_constraints, collect_interface_residues
 from engine.operations import (
     get_jump_downstream_residues,
@@ -514,9 +515,223 @@ def resolve_clone_interface_setup(
     )
 
 
+def _resolve_relax_movemaps_and_packer(
+    prepared,
+    pose: Pose,
+    *,
+    chromophore_res_indices: Iterable[int] | None,
+    mobile_residues: list[str] | None,
+    fixed_residues: list[str] | None,
+    resolved_mobile_residues: Iterable[int] | None,
+    shell_cutoff: float | None,
+    sidechain_only: bool,
+    backbone_only: bool,
+    movemap_torsion: MoveMap | None,
+    movemap_cartesian: MoveMap | None,
+    fixed_packer_residues: Iterable[int] | None,
+    smallshear: float,
+    verbose: bool,
+) -> tuple[
+    dict[str, set[int]],
+    set[int],
+    MoveMap,
+    MoveMap,
+    set[int],
+    float,
+    set[int],
+    MoveMap | None,
+]:
+    """Resolve mobility masks, torsion/Cartesian MoveMaps, packer fixed set, and SmallShear."""
+    res_sets = get_residue_sets(pose)
+    jump_map = get_jump_map(pose, prepared.virtual_root)
+
+    eff_chrom = (
+        set(chromophore_res_indices)
+        if chromophore_res_indices is not None
+        else set(prepared.chromophore_res_indices)
+    )
+    chromophore_residues = res_sets["chromophore"] | eff_chrom
+    het_residues = res_sets["water"] | res_sets["ligand"] | res_sets["metal"]
+
+    default_shell_seed: set[int] = (
+        set(prepared.pocket_res_indices)
+        | set(chromophore_residues)
+        | set(res_sets["ligand"])
+        | set(res_sets["metal"])
+        | set(prepared.coordinating_res_indices)
+    )
+    if shell_cutoff is not None and not mobile_residues and not default_shell_seed:
+        for v in collect_interface_residues(
+            pose, prepared.chain_ids, cutoff=INTERFACE_ANALYSIS_CUTOFF
+        ).values():
+            default_shell_seed.update(v.get("residues", []))
+
+    if resolved_mobile_residues is not None:
+        resolved_mobile = set(resolved_mobile_residues)
+    else:
+        resolved_mobile = resolve_mobility_selection(
+            pose,
+            mobile_labels=mobile_residues,
+            fixed_labels=fixed_residues,
+            relax_shell=shell_cutoff,
+            default_seed_residues=default_shell_seed,
+            verbose=verbose,
+        )
+
+    fixed_all_residues = set(chromophore_residues)
+    if resolved_mobile is not None:
+        fixed_all_residues |= res_sets["all"] - resolved_mobile - res_sets["virtual"]
+
+    if movemap_torsion is None:
+        fixed_torsion_jumps = select_jumps(
+            pose, prepared.virtual_root, fixed_all_residues, include_downstream=True
+        )
+        movemap_torsion = build_movemap(
+            default_bb=not sidechain_only,
+            default_chi=not backbone_only,
+            default_jump=not sidechain_only,
+            fixed_bb_residues=het_residues,
+            fixed_chi_residues=res_sets["metal"] | res_sets["water"],
+            fixed_jumps=fixed_torsion_jumps,
+            fixed_all_residues=fixed_all_residues,
+        )
+
+    if movemap_cartesian is None:
+        cart_het_residues = het_residues - fixed_all_residues
+        cart_het_jumps = {j for j, r in jump_map.items() if r in cart_het_residues}
+        cart_het_children = {r for r in jump_map.values() if r in cart_het_residues}
+        movemap_cartesian = build_movemap(
+            base_movemap=movemap_torsion,
+            bb_residues=set() if sidechain_only else cart_het_children,
+            chi_residues=set() if (backbone_only or sidechain_only) else cart_het_children,
+            mobile_jumps=set() if sidechain_only else cart_het_jumps,
+            fixed_all_residues=fixed_all_residues,
+        )
+
+    if fixed_packer_residues is None:
+        fixed_packer_set: set[int] = (
+            res_sets["virtual"]
+            | res_sets["water"]
+            | res_sets["metal"]
+            | res_sets["ligand"]
+            | chromophore_residues
+            | prepared.coordinating_res_indices
+        )
+    else:
+        fixed_packer_set = set(fixed_packer_residues)
+    if resolved_mobile is not None:
+        fixed_packer_set |= res_sets["all"] - resolved_mobile
+
+    smallshear_mult = float(smallshear)
+    smallshear_residues = {
+        r
+        for r in (res_sets["protein"] - chromophore_residues - prepared.coordinating_res_indices)
+        if movemap_torsion.get_bb(r)
+    }
+    movemap_smallshear = (
+        build_movemap(
+            default_bb=False,
+            default_chi=False,
+            default_jump=False,
+            bb_residues=smallshear_residues,
+        )
+        if smallshear_mult > 0.0 and smallshear_residues
+        else None
+    )
+    return (
+        res_sets,
+        chromophore_residues,
+        movemap_torsion,
+        movemap_cartesian,
+        fixed_packer_set,
+        smallshear_mult,
+        smallshear_residues,
+        movemap_smallshear,
+    )
+
+
+def _build_relax_stream_table(
+    *,
+    show_ss_col: bool,
+    include_lig: bool,
+    include_met: bool,
+) -> StreamTable:
+    """Create the streaming cycle-metrics table for constrained relaxation."""
+    headers: list[str] = ["Cycle", "fa_rep", "Alpha"]
+    aligns: list[str] = [">", ">", ">"]
+    if show_ss_col:
+        headers.append("SmallShear")
+        aligns.append(">")
+    headers.extend(["Score (REU)", "ΔInitial (REU)", "ΔPrevious (REU)", "Cα (Å)", "Complex (Å)"])
+    aligns.extend([">", ">", ">", ">", ">"])
+    if include_lig:
+        headers.append("Ligand (Å)")
+        aligns.append(">")
+    if include_met:
+        headers.append("Metal Δd (Å)")
+        aligns.append(">")
+    return StreamTable(headers, [len(h) for h in headers], aligns)
+
+
+def _format_relax_stream_cells(
+    cycle_num: int,
+    fa_rep_val: float,
+    alpha_val: float,
+    ss_val: float,
+    total_val: float,
+    d_init: float,
+    d_prev: float,
+    rmsd_map: dict[str, float],
+    *,
+    show_ss_col: bool,
+    include_lig: bool,
+    include_met: bool,
+) -> list[str]:
+    """Format one row of the streaming relaxation metrics table."""
+    cells = [str(cycle_num), f"{fa_rep_val:.2f}", f"{alpha_val:.2f}"]
+    if show_ss_col:
+        cells.append(f"{ss_val:.2f}")
+    cells.extend(
+        [
+            f"{total_val:.2f}",
+            f"{d_init:+.2f}",
+            f"{d_prev:+.2f}",
+            f"{rmsd_map['ca_rmsd']:.3f}" if "ca_rmsd" in rmsd_map else "-",
+            f"{rmsd_map.get('overall_heavy_rmsd', 0.0):.3f}",
+        ]
+    )
+    if include_lig:
+        cells.append(
+            f"{rmsd_map['ligand_heavy_rmsd']:.3f}" if "ligand_heavy_rmsd" in rmsd_map else "-"
+        )
+    if include_met:
+        cells.append(
+            f"{rmsd_map['metal_contact_mean_dd']:.3f}"
+            if "metal_contact_mean_dd" in rmsd_map
+            else "-"
+        )
+    return cells
+
+
+def _dump_cycle_pose(
+    prepared,
+    pose: Pose,
+    dump_all_dir: str,
+    base_stem: str,
+    out_ext: str,
+    cycle: int,
+    cyc_w: int,
+) -> None:
+    """Dump an intermediate per-cycle pose when --dump-all is enabled."""
+    cyc_pdb = os.path.join(dump_all_dir, f"{base_stem}_cycle{cycle + 1:0{cyc_w}d}_relaxed{out_ext}")
+    dump_prepared_pose(prepared, cyc_pdb, pose=pose, verbose=False)
+
+
 def run_constrained_relax(
     prepared,
     *,
+    constraint_config: ConstraintConfig | None = None,
+    relax_config: RelaxConfig | None = None,
     target_pose: Pose | None = None,
     initial_pose: Pose | None = None,
     use_pymol: bool = False,
@@ -573,8 +788,36 @@ def run_constrained_relax(
 ) -> Pose:
     """
     Centralized 4+1 constrained torsion + Cartesian relaxation engine
-    (standalone or sub-pose).
+    (standalone or sub-pose). Accepts frozen ConstraintConfig/RelaxConfig objects
+    or equivalent flat keyword arguments.
     """
+    if constraint_config is not None:
+        scale_pocket = constraint_config.scale_pocket
+        scale_ligand = constraint_config.scale_ligand
+        add_coordinate = constraint_config.add_coordinate
+        coordinate_scale = constraint_config.coordinate_scale
+        coord_tolerance = constraint_config.coord_tolerance
+        add_interface = constraint_config.add_interface
+        interface_scale = constraint_config.interface_scale
+        interface_tolerance = constraint_config.interface_tolerance
+        add_metal = constraint_config.add_metal
+        add_basepair = constraint_config.add_basepair
+    if relax_config is not None:
+        relax_scale = relax_config.relax_scale
+        torsion_max_iter = relax_config.torsion_max_iter
+        cartesian_max_iter = relax_config.cartesian_max_iter
+        tolerance = relax_config.tolerance
+        pack_only = relax_config.pack_only
+        min_only = relax_config.min_only
+        torsion_only = relax_config.torsion_only
+        cartesian_only = relax_config.cartesian_only
+        do_pack = relax_config.do_pack
+        do_torsion = relax_config.do_torsion
+        do_cartesian = relax_config.do_cartesian
+        sidechain_only = relax_config.sidechain_only
+        backbone_only = relax_config.backbone_only
+        reference = relax_config.reference
+
     if constraint_log_mode not in (None, "none", "once", "every_cycle"):
         raise ValueError(
             f"Invalid constraint_log_mode={constraint_log_mode!r}; "
@@ -672,161 +915,35 @@ def run_constrained_relax(
         + [target_fa_rep] * plateau_len
     )
 
-    res_sets = get_residue_sets(pose)
-    jump_map = get_jump_map(pose, prepared.virtual_root)
-
-    eff_chrom = (
-        set(chromophore_res_indices)
-        if chromophore_res_indices is not None
-        else set(prepared.chromophore_res_indices)
-    )
-    chromophore_residues = res_sets["chromophore"] | eff_chrom
-    het_residues = res_sets["water"] | res_sets["ligand"] | res_sets["metal"]
-
-    default_shell_seed: set[int] = (
-        set(prepared.pocket_res_indices)
-        | set(chromophore_residues)
-        | set(res_sets["ligand"])
-        | set(res_sets["metal"])
-        | set(prepared.coordinating_res_indices)
-    )
-    if shell_cutoff is not None and not mobile_residues and not default_shell_seed:
-        for v in collect_interface_residues(
-            pose, prepared.chain_ids, cutoff=INTERFACE_ANALYSIS_CUTOFF
-        ).values():
-            default_shell_seed.update(v.get("residues", []))
-
-    if resolved_mobile_residues is not None:
-        resolved_mobile = set(resolved_mobile_residues)
-    else:
-        resolved_mobile = resolve_mobility_selection(
-            pose,
-            mobile_labels=mobile_residues,
-            fixed_labels=fixed_residues,
-            relax_shell=shell_cutoff,
-            default_seed_residues=default_shell_seed,
-            verbose=verbose,
-        )
-
-    fixed_all_residues = set(chromophore_residues)
-    if resolved_mobile is not None:
-        fixed_all_residues |= res_sets["all"] - resolved_mobile - res_sets["virtual"]
-
-    if movemap_torsion is None:
-        fixed_torsion_jumps = select_jumps(
-            pose, prepared.virtual_root, fixed_all_residues, include_downstream=True
-        )
-        movemap_torsion = build_movemap(
-            default_bb=not sidechain_only,
-            default_chi=not backbone_only,
-            default_jump=not sidechain_only,
-            fixed_bb_residues=het_residues,
-            fixed_chi_residues=res_sets["metal"] | res_sets["water"],
-            fixed_jumps=fixed_torsion_jumps,
-            fixed_all_residues=fixed_all_residues,
-        )
-
-    if movemap_cartesian is None:
-        cart_het_residues = het_residues - fixed_all_residues
-        cart_het_jumps = {j for j, r in jump_map.items() if r in cart_het_residues}
-        cart_het_children = {r for r in jump_map.values() if r in cart_het_residues}
-        movemap_cartesian = build_movemap(
-            base_movemap=movemap_torsion,
-            bb_residues=set() if sidechain_only else cart_het_children,
-            chi_residues=set() if (backbone_only or sidechain_only) else cart_het_children,
-            mobile_jumps=set() if sidechain_only else cart_het_jumps,
-            fixed_all_residues=fixed_all_residues,
-        )
-
-    if fixed_packer_residues is None:
-        fixed_packer_set: set[int] = (
-            res_sets["virtual"]
-            | res_sets["water"]
-            | res_sets["metal"]
-            | res_sets["ligand"]
-            | chromophore_residues
-            | prepared.coordinating_res_indices
-        )
-    else:
-        fixed_packer_set = set(fixed_packer_residues)
-    if resolved_mobile is not None:
-        fixed_packer_set |= res_sets["all"] - resolved_mobile
-
-    smallshear_mult = float(smallshear)
-    smallshear_residues = {
-        r
-        for r in (res_sets["protein"] - chromophore_residues - prepared.coordinating_res_indices)
-        if movemap_torsion.get_bb(r)
-    }
-    movemap_smallshear = (
-        build_movemap(
-            default_bb=False,
-            default_chi=False,
-            default_jump=False,
-            bb_residues=smallshear_residues,
-        )
-        if smallshear_mult > 0.0 and smallshear_residues
-        else None
+    (
+        res_sets,
+        chromophore_residues,
+        movemap_torsion,
+        movemap_cartesian,
+        fixed_packer_set,
+        smallshear_mult,
+        smallshear_residues,
+        movemap_smallshear,
+    ) = _resolve_relax_movemaps_and_packer(
+        prepared,
+        pose,
+        chromophore_res_indices=chromophore_res_indices,
+        mobile_residues=mobile_residues,
+        fixed_residues=fixed_residues,
+        resolved_mobile_residues=resolved_mobile_residues,
+        shell_cutoff=shell_cutoff,
+        sidechain_only=sidechain_only,
+        backbone_only=backbone_only,
+        movemap_torsion=movemap_torsion,
+        movemap_cartesian=movemap_cartesian,
+        fixed_packer_residues=fixed_packer_residues,
+        smallshear=smallshear,
+        verbose=verbose,
     )
 
     show_ss_col = bool(movemap_smallshear is not None and smallshear_mult > 0.0)
     show_lig_col = "ligand_heavy_rmsd" in init_rmsd_map or bool(res_sets["ligand"])
     show_met_col = "metal_contact_mean_dd" in init_rmsd_map
-
-    def _build_stream_table(include_lig: bool, include_met: bool) -> StreamTable:
-        headers: list[str] = ["Cycle", "fa_rep", "Alpha"]
-        aligns: list[str] = [">", ">", ">"]
-        if show_ss_col:
-            headers.append("SmallShear")
-            aligns.append(">")
-        headers.extend(
-            ["Score (REU)", "ΔInitial (REU)", "ΔPrevious (REU)", "Cα (Å)", "Complex (Å)"]
-        )
-        aligns.extend([">", ">", ">", ">", ">"])
-        if include_lig:
-            headers.append("Ligand (Å)")
-            aligns.append(">")
-        if include_met:
-            headers.append("Metal Δd (Å)")
-            aligns.append(">")
-        widths = [len(h) for h in headers]
-        return StreamTable(headers, widths, aligns)
-
-    def _format_stream_cells(
-        cycle_num: int,
-        fa_rep_val: float,
-        alpha_val: float,
-        ss_val: float,
-        total_val: float,
-        d_init: float,
-        d_prev: float,
-        rmsd_map: dict[str, float],
-        include_lig: bool,
-        include_met: bool,
-    ) -> list[str]:
-        cells = [str(cycle_num), f"{fa_rep_val:.2f}", f"{alpha_val:.2f}"]
-        if show_ss_col:
-            cells.append(f"{ss_val:.2f}")
-        cells.extend(
-            [
-                f"{total_val:.2f}",
-                f"{d_init:+.2f}",
-                f"{d_prev:+.2f}",
-                f"{rmsd_map['ca_rmsd']:.3f}" if "ca_rmsd" in rmsd_map else "-",
-                f"{rmsd_map.get('overall_heavy_rmsd', 0.0):.3f}",
-            ]
-        )
-        if include_lig:
-            cells.append(
-                f"{rmsd_map['ligand_heavy_rmsd']:.3f}" if "ligand_heavy_rmsd" in rmsd_map else "-"
-            )
-        if include_met:
-            cells.append(
-                f"{rmsd_map['metal_contact_mean_dd']:.3f}"
-                if "metal_contact_mean_dd" in rmsd_map
-                else "-"
-            )
-        return cells
 
     stream_table: StreamTable | None = None
     cyc_w = max(2, len(str(num_cycles)))
@@ -906,10 +1023,14 @@ def run_constrained_relax(
         if show_table and cycle == 0:
             print_section("CONSTRAINED RELAXATION")
             print_kv_block([("Restraints", format_constraints_summary(c_counts))])
-            stream_table = _build_stream_table(show_lig_col, show_met_col)
+            stream_table = _build_relax_stream_table(
+                show_ss_col=show_ss_col,
+                include_lig=show_lig_col,
+                include_met=show_met_col,
+            )
             stream_table.print_header(leading_blank=True)
             stream_table.print_row(
-                _format_stream_cells(
+                _format_relax_stream_cells(
                     0,
                     target_fa_rep,
                     1.0,
@@ -918,8 +1039,9 @@ def run_constrained_relax(
                     0.0,
                     0.0,
                     init_rmsd_map,
-                    show_lig_col,
-                    show_met_col,
+                    show_ss_col=show_ss_col,
+                    include_lig=show_lig_col,
+                    include_met=show_met_col,
                 )
             )
 
@@ -1004,7 +1126,7 @@ def run_constrained_relax(
             d_prev = cyc_f - prev_score
             if show_table and stream_table is not None:
                 stream_table.print_row(
-                    _format_stream_cells(
+                    _format_relax_stream_cells(
                         cycle + 1,
                         float(current_fa_rep),
                         float(alpha),
@@ -1013,8 +1135,9 @@ def run_constrained_relax(
                         d_init,
                         d_prev,
                         cyc_rmsd_map,
-                        show_lig_col,
-                        show_met_col,
+                        show_ss_col=show_ss_col,
+                        include_lig=show_lig_col,
+                        include_met=show_met_col,
                     )
                 )
             if record_history:
@@ -1038,10 +1161,7 @@ def run_constrained_relax(
             pmm.apply(pose)
 
         if dump_all_dir is not None:
-            cyc_pdb = os.path.join(
-                dump_all_dir, f"{base_stem}_cycle{cycle + 1:0{cyc_w}d}_relaxed{out_ext}"
-            )
-            dump_prepared_pose(prepared, cyc_pdb, pose=pose, verbose=False)
+            _dump_cycle_pose(prepared, pose, dump_all_dir, base_stem, out_ext, cycle, cyc_w)
 
     pose.remove_constraints()
     pose.energies().clear()

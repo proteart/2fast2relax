@@ -255,7 +255,6 @@ def test_batch_solvate_fixed_pose_opening_kv_and_spacing(
         input_pdb=in_pdb,
         output_pdb=out_cif,
         solvate=False,
-        _in_batch=True,
         verbose=True,
     )
 

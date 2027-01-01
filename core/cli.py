@@ -1099,3 +1099,50 @@ def validate_relax_cli_args(args: argparse.Namespace) -> None:
             raise ValueError(f"--distances must be finite numbers >= 0 (got {dist_vals}).")
         if not any(d > 0.0 for d in dist_vals):
             raise ValueError("Provide at least one positive separation distance in --distances.")
+
+
+def validate_interface_jitter_args(
+    *,
+    num_clones: int,
+    jitter_scale: float,
+    translation_jitter: float,
+    rotation_jitter: float,
+    shell_cutoff: float | None = None,
+) -> tuple[int, float, float, float | None]:
+    """Validate common interface sampling/docking clone, jitter, and shell-cutoff parameters."""
+    eff_clones = validate_positive_int(num_clones, "num_clones")
+    j_scale = validate_finite_float(jitter_scale, "jitter_scale", allow_zero=True)
+    eff_trans = validate_finite_float(translation_jitter, "translation_jitter", allow_zero=True)
+    eff_rot = validate_finite_float(rotation_jitter, "rotation_jitter", allow_zero=True)
+    eff_shell = validate_shell_cutoff(shell_cutoff) if shell_cutoff is not None else None
+    return eff_clones, eff_trans * j_scale, eff_rot * j_scale, eff_shell
+
+
+def add_interface_protocol_relax_flags(
+    group: argparse._ArgumentGroup,
+    *,
+    torsion_default: int,
+    cart_default: int,
+    tolerance_default: float,
+    smallshear_help: str,
+    relax_scope_help: str,
+) -> None:
+    """Register the shared relaxation/mobility/mode CLI flags for interface protocols."""
+    add_relax_scale_flag(group)
+    add_minimizer_flags(
+        group,
+        torsion_default=torsion_default,
+        cart_default=cart_default,
+        tolerance_default=tolerance_default,
+    )
+    add_reference_flag(group)
+    add_mobility_flags(group)
+    add_scorefunction_flag(group)
+    add_execution_mode_flags(group)
+    add_smallshear_flag(group, help_text=smallshear_help, include_constant=False)
+    add_relax_scope_flag(
+        group,
+        choices=("local", "full"),
+        default="local",
+        help_text=relax_scope_help,
+    )

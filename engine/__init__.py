@@ -91,6 +91,7 @@ if TYPE_CHECKING:
         run_repacking,
     )
     from engine.reporting import (
+        build_interface_protocol_banner_rows,
         format_constraints_summary,
         format_jitter_line,
         format_mobility_summary,
@@ -180,6 +181,10 @@ _SYMBOL_MAP: dict[str, tuple[str, str]] = {
     "emit_export": ("engine.export", "emit_export"),
     "extract_subpose_by_chains": ("engine.operations", "extract_subpose_by_chains"),
     "extract_subpose_by_residues": ("engine.operations", "extract_subpose_by_residues"),
+    "build_interface_protocol_banner_rows": (
+        "engine.reporting",
+        "build_interface_protocol_banner_rows",
+    ),
     "format_constraints_summary": ("engine.reporting", "format_constraints_summary"),
     "format_jitter_line": ("engine.reporting", "format_jitter_line"),
     "format_mobility_summary": ("engine.reporting", "format_mobility_summary"),

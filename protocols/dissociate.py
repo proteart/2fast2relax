@@ -12,22 +12,15 @@ from core.cli import (
     add_constraint_control_flags,
     add_constraint_scale_flags,
     add_dump_all_flag,
-    add_execution_mode_flags,
     add_export_flags,
     add_input_pdb_flag,
     add_interface_definition_flags,
     add_interface_jitter_flags,
+    add_interface_protocol_relax_flags,
     add_io_directory_flags,
-    add_minimizer_flags,
-    add_mobility_flags,
     add_output_format_flag,
     add_pull_mode_flag,
     add_pyrosetta_prep_flags,
-    add_reference_flag,
-    add_relax_scale_flag,
-    add_relax_scope_flag,
-    add_scorefunction_flag,
-    add_smallshear_flag,
     add_verbosity_flags,
     check_unique_output_paths,
     exclude_structure_suffixes,
@@ -42,7 +35,7 @@ from core.cli import (
     resolve_input_files,
     resolve_output_file,
     validate_finite_float,
-    validate_positive_int,
+    validate_interface_jitter_args,
     validate_relax_cli_args,
     validate_relax_scale,
     validate_shell_cutoff,
@@ -78,6 +71,7 @@ from engine import (
     RelaxConfig,
     apply_smallshear_moves,
     build_dissociate_export,
+    build_interface_protocol_banner_rows,
     build_interface_sampling_setup,
     build_separated_interface_dict,
     collect_group_interface_residues,
@@ -85,7 +79,7 @@ from engine import (
     compute_interface_metrics,
     dump_prepared_pose,
     emit_export,
-    format_prep_summary_lines,
+    format_jitter_line,
     get_residues_by_chain,
     get_secondary_structure,
     partition_interface_waters,
@@ -109,13 +103,6 @@ from engine.prepare import (
     PreparedPose,
     build_interface_fold_tree,
     prepare_pose,
-)
-from engine.reporting import (
-    format_jitter_line,
-    format_mobility_summary,
-    format_relax_schedule_lines,
-    format_restraint_overrides,
-    format_scorefunction_label,
 )
 
 DEFAULT_DISTANCES = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0]
@@ -191,22 +178,16 @@ def define_protocol(
         do_cartesian=do_cartesian,
         smallshear=smallshear,
     )
-    num_clones = validate_positive_int(num_clones, "num_clones")
     relax_scale = validate_relax_scale(relax_scale)
-
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
-
     scale = validate_finite_float(distance_scale, "distance_scale")
-    j_scale = validate_finite_float(jitter_scale, "jitter_scale", allow_zero=True)
-    translation_jitter = validate_finite_float(
-        translation_jitter, "translation_jitter", allow_zero=True
+    num_clones, eff_trans_jitter, eff_rot_jitter, shell_cutoff = validate_interface_jitter_args(
+        num_clones=num_clones,
+        jitter_scale=jitter_scale,
+        translation_jitter=translation_jitter,
+        rotation_jitter=rotation_jitter,
+        shell_cutoff=shell_cutoff,
     )
-    rotation_jitter = validate_finite_float(rotation_jitter, "rotation_jitter", allow_zero=True)
-    if shell_cutoff is not None:
-        shell_cutoff = validate_shell_cutoff(shell_cutoff)
-    eff_trans_jitter = translation_jitter * j_scale
-    eff_rot_jitter = rotation_jitter * j_scale
-
     ref_distance = validate_finite_float(ref_distance, "ref_distance (--separation)")
 
     src_dists = [float(d) for d in (distances if distances is not None else DEFAULT_DISTANCES)]
@@ -257,82 +238,63 @@ def define_protocol(
     )
 
     if verbose:
-        ps = prepared.prep_summary or {}
-        eff_seed = seed if seed is not None else ps.get("seed")
-        relax_label = "full relax" if full_relax else "local relax"
-        num_cycles = resolve_relax_schedule(relax_scale)[0]
         dist_lines = [
             f"{pluralize(len(all_dists), 'point')} (0..{all_dists[-1]:g} Å)",
             f"reference = {ref_distance:g} Å ({pull_mode.upper()})",
         ]
         if abs(scale - 1.0) > 1e-9:
             dist_lines.append(f"scale = {scale:g}")
-        trailing_items: list[str | None] = [
-            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale),
-            "dump = all clones" if dump_all_dir is not None else None,
-        ]
-        schedule_lines = format_relax_schedule_lines(
-            leading_lines=(pluralize(num_clones, "clone"), relax_label),
-            num_cycles=num_cycles,
-            relax_scale=relax_scale,
-            pack_only=pack_only,
-            min_only=min_only,
-            torsion_only=torsion_only,
-            cartesian_only=cartesian_only,
-            sidechain_only=sidechain_only,
-            backbone_only=backbone_only,
-            reference=reference,
-            smallshear=smallshear,
-            torsion_max_iter=torsion_max_iter,
-            cartesian_max_iter=cartesian_max_iter,
-            tolerance=tolerance,
-            seed=eff_seed,
-            threads=ps.get("threads", 1),
-            use_pymol=bool(ps.get("use_pymol", False)),
-            extra_flags=ps.get("extra_flags", ""),
-            trailing_lines=trailing_items,
-        )
-        mobility_val = format_mobility_summary(
-            mobile_residues,
-            fixed_residues,
-            shell_cutoff,
-            default_scope=(
-                "all residues" if full_relax else f"interface (cutoff = {interface_cutoff:g} Å)"
-            ),
-        )
-        restraints_val = format_restraint_overrides(
-            {
-                "scale_pocket": scale_pocket,
-                "scale_ligand": scale_ligand,
-                "add_coordinate": add_coordinate,
-                "coordinate_scale": coordinate_scale,
-                "coord_tolerance": coord_tolerance,
-                "add_interface": add_interface,
-                "interface_scale": interface_scale,
-                "interface_tolerance": interface_tolerance,
-                "add_metal": add_metal,
-                "add_basepair": add_basepair,
-            }
-        )
-        sfxn_label = format_scorefunction_label(
-            eff_scorefxn_name, score_waters=bool(prepared.score_waters)
-        )
         print_kv_block(
-            [
-                ("Input", os.path.basename(prepared.input_pdb_path)),
-                *format_prep_summary_lines(ps),
-                (
-                    "Interface",
+            build_interface_protocol_banner_rows(
+                input_name=os.path.basename(prepared.input_pdb_path),
+                prep_summary=prepared.prep_summary or {},
+                interface_desc=(
                     f"{''.join(group_a)} vs {''.join(group_b)} "
                     f"({pluralize(len(interface_residues), 'residue')}, "
-                    f"cutoff = {interface_cutoff:g} Å)",
+                    f"cutoff = {interface_cutoff:g} Å)"
                 ),
-                ("Distances", dist_lines),
-                ("Scorefunction", sfxn_label),
-                ("Schedule", schedule_lines),
-                ("Mobility", mobility_val),
-                ("Restraints", restraints_val),
-            ]
+                extra_post_interface_rows=[("Distances", dist_lines)],
+                scorefxn_name=eff_scorefxn_name,
+                score_waters=bool(prepared.score_waters),
+                num_clones=num_clones,
+                full_relax=full_relax,
+                num_cycles=resolve_relax_schedule(relax_scale)[0],
+                relax_scale=relax_scale,
+                pack_only=pack_only,
+                min_only=min_only,
+                torsion_only=torsion_only,
+                cartesian_only=cartesian_only,
+                sidechain_only=sidechain_only,
+                backbone_only=backbone_only,
+                reference=reference,
+                smallshear=smallshear,
+                torsion_max_iter=torsion_max_iter,
+                cartesian_max_iter=cartesian_max_iter,
+                tolerance=tolerance,
+                seed=seed,
+                trailing_schedule_lines=[
+                    format_jitter_line(translation_jitter, rotation_jitter, jitter_scale),
+                    "dump = all clones" if dump_all_dir is not None else None,
+                ],
+                mobile_residues=mobile_residues,
+                fixed_residues=fixed_residues,
+                shell_cutoff=shell_cutoff,
+                default_mobility_scope=(
+                    "all residues" if full_relax else f"interface (cutoff = {interface_cutoff:g} Å)"
+                ),
+                restraint_overrides={
+                    "scale_pocket": scale_pocket,
+                    "scale_ligand": scale_ligand,
+                    "add_coordinate": add_coordinate,
+                    "coordinate_scale": coordinate_scale,
+                    "coord_tolerance": coord_tolerance,
+                    "add_interface": add_interface,
+                    "interface_scale": interface_scale,
+                    "interface_tolerance": interface_tolerance,
+                    "add_metal": add_metal,
+                    "add_basepair": add_basepair,
+                },
+            )
         )
 
     if show_detail:
@@ -806,27 +768,13 @@ def main() -> None:
         trans_default=INTERFACE_TRANSLATION_JITTER,
         rot_default=INTERFACE_ROTATION_JITTER,
     )
-    add_relax_scale_flag(proto)
-    add_minimizer_flags(
+    add_interface_protocol_relax_flags(
         proto,
         torsion_default=CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
         cart_default=CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
         tolerance_default=INTERFACE_MINIMIZER_TOLERANCE,
-    )
-    add_reference_flag(proto)
-    add_mobility_flags(proto)
-    add_scorefunction_flag(proto)
-    add_execution_mode_flags(proto)
-    add_smallshear_flag(
-        proto,
-        help_text="Apply DSSP-scaled Shear/Small backbone moves on bound clones (default: 0 = off)",
-        include_constant=False,
-    )
-    add_relax_scope_flag(
-        proto,
-        choices=("local", "full"),
-        default="local",
-        help_text=(
+        smallshear_help="Apply DSSP-scaled Shear/Small backbone moves on bound clones (default: 0 = off)",
+        relax_scope_help=(
             "Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' "
             "(full-pose 4+1 relaxation scaled by --relax-scale with interface repacking "
             f"({CONSTRAINED_TORSION_MINIMIZER_ITERATIONS}/"

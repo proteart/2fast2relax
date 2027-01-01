@@ -261,6 +261,83 @@ def format_relax_schedule_lines(
     return lines
 
 
+def build_interface_protocol_banner_rows(
+    *,
+    input_name: str,
+    prep_summary: dict,
+    interface_desc: str,
+    scorefxn_name: str,
+    score_waters: bool,
+    num_clones: int,
+    full_relax: bool,
+    num_cycles: int,
+    relax_scale: int,
+    pack_only: bool,
+    min_only: bool,
+    torsion_only: bool,
+    cartesian_only: bool,
+    sidechain_only: bool,
+    backbone_only: bool,
+    reference: str | None,
+    smallshear: float,
+    torsion_max_iter: int,
+    cartesian_max_iter: int,
+    tolerance: float,
+    seed: int | None,
+    trailing_schedule_lines: Iterable[str | None],
+    mobile_residues: list[str] | None,
+    fixed_residues: list[str] | None,
+    shell_cutoff: float | None,
+    default_mobility_scope: str,
+    restraint_overrides: dict,
+    extra_pre_schedule_rows: Iterable[tuple[str, str | list[str] | None]] = (),
+    extra_post_interface_rows: Iterable[tuple[str, str | list[str] | None]] = (),
+) -> list[tuple[str, str | list[str] | None]]:
+    """Build the standardized opening KV block rows for sample/dissociate/dock protocols."""
+    eff_seed = seed if seed is not None else prep_summary.get("seed")
+    relax_label = "full relax" if full_relax else "local relax"
+    schedule_lines = format_relax_schedule_lines(
+        leading_lines=(pluralize(num_clones, "clone"), relax_label),
+        num_cycles=num_cycles,
+        relax_scale=relax_scale,
+        pack_only=pack_only,
+        min_only=min_only,
+        torsion_only=torsion_only,
+        cartesian_only=cartesian_only,
+        sidechain_only=sidechain_only,
+        backbone_only=backbone_only,
+        reference=reference,
+        smallshear=smallshear,
+        torsion_max_iter=torsion_max_iter,
+        cartesian_max_iter=cartesian_max_iter,
+        tolerance=tolerance,
+        seed=eff_seed,
+        threads=prep_summary.get("threads", 1),
+        use_pymol=bool(prep_summary.get("use_pymol", False)),
+        extra_flags=prep_summary.get("extra_flags", ""),
+        trailing_lines=trailing_schedule_lines,
+    )
+    mobility_val = format_mobility_summary(
+        mobile_residues,
+        fixed_residues,
+        shell_cutoff,
+        default_scope=default_mobility_scope,
+    )
+    restraints_val = format_restraint_overrides(restraint_overrides)
+    sfxn_label = format_scorefunction_label(scorefxn_name, score_waters=score_waters)
+    return [
+        ("Input", input_name),
+        *format_prep_summary_lines(prep_summary),
+        ("Interface", interface_desc),
+        *extra_post_interface_rows,
+        ("Scorefunction", sfxn_label),
+        *extra_pre_schedule_rows,
+        ("Schedule", schedule_lines),
+        ("Mobility", mobility_val),
+        ("Restraints", restraints_val),
+    ]
+
+
 def format_constraints_summary(counts: dict) -> str:
     """Format an active/disabled restraint counts dictionary into a compact one-line summary."""
     parts: list[str] = []

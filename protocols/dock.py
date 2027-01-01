@@ -12,22 +12,15 @@ from core.cli import (
     add_constraint_control_flags,
     add_constraint_scale_flags,
     add_dump_all_flag,
-    add_execution_mode_flags,
     add_export_flags,
     add_input_pdb_flag,
     add_interface_definition_flags,
     add_interface_jitter_flags,
+    add_interface_protocol_relax_flags,
     add_io_directory_flags,
-    add_minimizer_flags,
-    add_mobility_flags,
     add_output_flag,
     add_output_format_flag,
     add_pyrosetta_prep_flags,
-    add_reference_flag,
-    add_relax_scale_flag,
-    add_relax_scope_flag,
-    add_scorefunction_flag,
-    add_smallshear_flag,
     add_tether_flags,
     add_verbosity_flags,
     check_unique_output_paths,
@@ -44,7 +37,7 @@ from core.cli import (
     resolve_input_files,
     resolve_output_file,
     validate_finite_float,
-    validate_positive_int,
+    validate_interface_jitter_args,
     validate_relax_cli_args,
     validate_relax_scale,
     validate_shell_cutoff,
@@ -86,6 +79,7 @@ from engine import (
     RelaxConfig,
     apply_smallshear_moves,
     build_dock_export,
+    build_interface_protocol_banner_rows,
     build_interface_sampling_setup,
     build_movemap,
     build_separated_interface_dict,
@@ -95,7 +89,7 @@ from engine import (
     dump_prepared_pose,
     emit_export,
     extract_subpose_by_chains,
-    format_prep_summary_lines,
+    format_jitter_line,
     format_rmsd_summary_lines,
     get_jump_map,
     get_residue_sets,
@@ -124,13 +118,6 @@ from engine.prepare import (
     PreparedPose,
     build_interface_fold_tree,
     prepare_pose,
-)
-from engine.reporting import (
-    format_jitter_line,
-    format_mobility_summary,
-    format_relax_schedule_lines,
-    format_restraint_overrides,
-    format_scorefunction_label,
 )
 
 if TYPE_CHECKING:
@@ -591,7 +578,6 @@ def define_protocol(
         do_cartesian=do_cartesian,
         smallshear=smallshear,
     )
-    num_clones = validate_positive_int(num_clones, "num_clones")
     tether_stddev = validate_finite_float(tether_stddev, "--tether-stddev")
     if tether_offset is not None:
         tether_offset = validate_finite_float(tether_offset, "--tether-offset")
@@ -604,9 +590,13 @@ def define_protocol(
             raise ValueError("--tether-offset requires --tether.")
         if stage2_mobile_jump:
             raise ValueError("--stage2-mobile-jump requires --tether.")
-    j_scale = validate_finite_float(jitter_scale, "jitter_scale", allow_zero=True)
-    if shell_cutoff is not None:
-        shell_cutoff = validate_shell_cutoff(shell_cutoff)
+    num_clones, eff_trans_jitter, eff_rot_jitter, shell_cutoff = validate_interface_jitter_args(
+        num_clones=num_clones,
+        jitter_scale=jitter_scale,
+        translation_jitter=translation_jitter,
+        rotation_jitter=rotation_jitter,
+        shell_cutoff=shell_cutoff,
+    )
     if is_tether_mode and full_relax:
         raise ValueError(
             "--relax full is only supported in default interface mode, not with --tether."
@@ -632,12 +622,6 @@ def define_protocol(
             "(Stage 1 rigid-body docking requires Partner B jump motion)."
         )
 
-    translation_jitter = validate_finite_float(
-        translation_jitter, "translation_jitter", allow_zero=True
-    )
-    rotation_jitter = validate_finite_float(rotation_jitter, "rotation_jitter", allow_zero=True)
-    eff_trans_jitter = translation_jitter * j_scale
-    eff_rot_jitter = rotation_jitter * j_scale
     show_detail = bool(verbose and detailed)
     show_stream = bool(verbose and not detailed)
 
@@ -752,84 +736,72 @@ def define_protocol(
         )
 
     if verbose:
-        ps = prepared.prep_summary or {}
-        eff_seed = seed if seed is not None else ps.get("seed")
-        relax_label = "full relax" if full_relax else "local relax"
-        num_cycles = resolve_relax_schedule(relax_scale)[0]
         iface_desc = (
             f"{''.join(group_a)} vs {''.join(group_b)} "
             f"({pluralize(n_iface, 'residue')}, cutoff = {interface_cutoff:g} Å)"
             if n_iface is not None
             else f"{''.join(group_a)} vs {''.join(group_b)} (cutoff = {interface_cutoff:g} Å)"
         )
-        sfxn_label = format_scorefunction_label(
-            eff_scorefxn_name, score_waters=bool(prepared.score_waters)
-        )
-        setup_rows: list[tuple[str, str | list[str] | None]] = [
-            ("Input", os.path.basename(prepared.input_pdb_path)),
-            *format_prep_summary_lines(ps),
-            ("Interface", iface_desc),
-            ("Scorefunction", sfxn_label),
+        extra_pre: list[tuple[str, str | list[str] | None]] = [
             ("Mode", "tethered 2-stage" if is_tether_mode else "bilateral"),
         ]
         if tether_info is not None:
-            setup_rows.append(("Patch", tether_info["patch"]))
-            setup_rows.append(("Tether", tether_info["tether"]))
-        trailing_items: list[str | None] = [
-            format_jitter_line(translation_jitter, rotation_jitter, jitter_scale),
-            "dump = all clones" if dump_all else None,
-        ]
-        schedule_lines = format_relax_schedule_lines(
-            leading_lines=(pluralize(num_clones, "clone"), relax_label),
-            num_cycles=num_cycles,
-            relax_scale=relax_scale,
-            pack_only=pack_only,
-            min_only=min_only,
-            torsion_only=torsion_only,
-            cartesian_only=cartesian_only,
-            sidechain_only=sidechain_only,
-            backbone_only=backbone_only,
-            reference=reference,
-            smallshear=smallshear,
-            torsion_max_iter=torsion_max_iter,
-            cartesian_max_iter=cartesian_max_iter,
-            tolerance=tolerance,
-            seed=eff_seed,
-            threads=ps.get("threads", 1),
-            use_pymol=bool(ps.get("use_pymol", False)),
-            extra_flags=ps.get("extra_flags", ""),
-            trailing_lines=trailing_items,
+            extra_pre.append(("Patch", tether_info["patch"]))
+            extra_pre.append(("Tether", tether_info["tether"]))
+        print_kv_block(
+            build_interface_protocol_banner_rows(
+                input_name=os.path.basename(prepared.input_pdb_path),
+                prep_summary=prepared.prep_summary or {},
+                interface_desc=iface_desc,
+                scorefxn_name=eff_scorefxn_name,
+                score_waters=bool(prepared.score_waters),
+                extra_pre_schedule_rows=extra_pre,
+                num_clones=num_clones,
+                full_relax=full_relax,
+                num_cycles=resolve_relax_schedule(relax_scale)[0],
+                relax_scale=relax_scale,
+                pack_only=pack_only,
+                min_only=min_only,
+                torsion_only=torsion_only,
+                cartesian_only=cartesian_only,
+                sidechain_only=sidechain_only,
+                backbone_only=backbone_only,
+                reference=reference,
+                smallshear=smallshear,
+                torsion_max_iter=torsion_max_iter,
+                cartesian_max_iter=cartesian_max_iter,
+                tolerance=tolerance,
+                seed=seed,
+                trailing_schedule_lines=[
+                    format_jitter_line(translation_jitter, rotation_jitter, jitter_scale),
+                    "dump = all clones" if dump_all else None,
+                ],
+                mobile_residues=mobile_residues,
+                fixed_residues=fixed_residues,
+                shell_cutoff=shell_cutoff,
+                default_mobility_scope=(
+                    "Partner B + hotspot shell"
+                    if is_tether_mode
+                    else (
+                        "all residues"
+                        if full_relax
+                        else f"interface (cutoff = {interface_cutoff:g} Å)"
+                    )
+                ),
+                restraint_overrides={
+                    "scale_pocket": scale_pocket,
+                    "scale_ligand": scale_ligand,
+                    "add_coordinate": add_coordinate,
+                    "coordinate_scale": coordinate_scale,
+                    "coord_tolerance": coord_tolerance,
+                    "add_interface": add_interface,
+                    "interface_scale": interface_scale,
+                    "interface_tolerance": interface_tolerance,
+                    "add_metal": add_metal,
+                    "add_basepair": add_basepair,
+                },
+            )
         )
-        mobility_val = format_mobility_summary(
-            mobile_residues,
-            fixed_residues,
-            shell_cutoff,
-            default_scope=(
-                "Partner B + hotspot shell"
-                if is_tether_mode
-                else (
-                    "all residues" if full_relax else f"interface (cutoff = {interface_cutoff:g} Å)"
-                )
-            ),
-        )
-        restraints_val = format_restraint_overrides(
-            {
-                "scale_pocket": scale_pocket,
-                "scale_ligand": scale_ligand,
-                "add_coordinate": add_coordinate,
-                "coordinate_scale": coordinate_scale,
-                "coord_tolerance": coord_tolerance,
-                "add_interface": add_interface,
-                "interface_scale": interface_scale,
-                "interface_tolerance": interface_tolerance,
-                "add_metal": add_metal,
-                "add_basepair": add_basepair,
-            }
-        )
-        setup_rows.append(("Schedule", schedule_lines))
-        setup_rows.append(("Mobility", mobility_val))
-        setup_rows.append(("Restraints", restraints_val))
-        print_kv_block(setup_rows)
 
     if show_detail:
         print_interface_fold_tree(pose, prepared.virtual_root)
@@ -1145,13 +1117,6 @@ def main() -> None:
         trans_default=INTERFACE_TRANSLATION_JITTER,
         rot_default=INTERFACE_ROTATION_JITTER,
     )
-    add_relax_scale_flag(proto)
-    add_minimizer_flags(
-        proto,
-        torsion_default=CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
-        cart_default=CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
-        tolerance_default=INTERFACE_MINIMIZER_TOLERANCE,
-    )
     add_tether_flags(proto, stddev_default=DOCK_TETHER_STDDEV)
     proto.add_argument(
         "--stage2-mobile-jump",
@@ -1164,23 +1129,16 @@ def main() -> None:
         default=50,
         help="Maximum ranked clones shown in summary table; 0 = show all (default: 50)",
     )
-    add_reference_flag(proto)
-    add_mobility_flags(proto)
-    add_scorefunction_flag(proto)
-    add_execution_mode_flags(proto)
-    add_smallshear_flag(
+    add_interface_protocol_relax_flags(
         proto,
-        help_text=(
+        torsion_default=CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
+        cart_default=CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
+        tolerance_default=INTERFACE_MINIMIZER_TOLERANCE,
+        smallshear_help=(
             "Apply DSSP-scaled Shear/Small backbone moves on interface / Partner B "
             "before relaxation (default: 0 = off)"
         ),
-        include_constant=False,
-    )
-    add_relax_scope_flag(
-        proto,
-        choices=("local", "full"),
-        default="local",
-        help_text=(
+        relax_scope_help=(
             "Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' "
             "(full-pose 4+1 relaxation scaled by --relax-scale with interface repacking "
             f"({CONSTRAINED_TORSION_MINIMIZER_ITERATIONS}/"

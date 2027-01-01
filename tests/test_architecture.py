@@ -36,6 +36,8 @@ LAYERS = {
 }
 
 SETUP_LAYERS = {
+    "icoor": 0,
+    "reporting": 0,
     "reformat": 0,
     "params": 1,
     "solvate": 2,
@@ -125,6 +127,8 @@ def test_submodules_and_top_level_scripts_import_cleanly() -> None:
         "core.cli",
         "core.grid_nodes",
         "setup",
+        "setup.icoor",
+        "setup.reporting",
         "setup.reformat",
         "setup.params",
         "setup.solvate",

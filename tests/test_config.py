@@ -321,8 +321,6 @@ def test_process_main_padding_contract(
     import sys
     import types
 
-    from core.console import print_protocol_banner
-
     p1 = tmp_path / "a.pdb"
     p2 = tmp_path / "b.pdb"
     p1.write_text("END\n", encoding="utf-8")
@@ -334,8 +332,6 @@ def test_process_main_padding_contract(
         captured_calls.append(dict(kwargs))
         if not kwargs.get("verbose", True):
             return
-        if not kwargs.get("_in_batch", False):
-            print_protocol_banner("PROCESS")
         print(f"> Structure : {kwargs['output_pdb']}")
 
     if "protocols.process" in sys.modules:
@@ -410,12 +406,12 @@ def test_process_main_padding_contract(
     # Single and batch modes forward identical shared kwargs (including keep_het & strip_heterogens)
     assert len(captured_calls) == 3
     single_call, batch_call_1, batch_call_2 = captured_calls
-    assert single_call["_in_batch"] is False
-    assert batch_call_1["_in_batch"] is True
-    assert batch_call_2["_in_batch"] is True
+    assert "_in_batch" not in single_call
+    assert "_in_batch" not in batch_call_1
+    assert "_in_batch" not in batch_call_2
     assert single_call["strip_heterogens"] is True
     assert single_call["keep_het"] == {"LIG"}
-    for key in ("input_pdb", "output_pdb", "_in_batch"):
+    for key in ("input_pdb", "output_pdb"):
         single_call.pop(key)
         batch_call_1.pop(key)
         batch_call_2.pop(key)

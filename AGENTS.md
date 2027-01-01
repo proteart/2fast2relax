@@ -43,7 +43,7 @@ You are tasked with architectural containment, test-gate verification, and secto
 | `engine/` | `core.*`, strictly lower `engine.*` layers | Never imports `protocols` anywhere; `engine/*.py` never imports from the `engine` converger. |
 | `protocols/` | Per-module allowlists: `process` (`core`, `setup`), PyRosetta protocols (`core`, `engine`), `cyzpatch`/`audit`/`merge` (`core`) | Enforced via full-AST per-module allowlists (`PROTOCOL_ALLOWED_PACKAGES`). |
 
-- **`setup/` downward DAG (`L0`–`L2`):** `reformat` (`L0`) -> `params` (`L1`) -> `solvate` (`L2`).
+- **`setup/` downward DAG (`L0`–`L2`):** `icoor`, `reporting`, `reformat` (`L0`) -> `params` (`L1`) -> `solvate` (`L2`).
 - **`engine/` downward DAG (`L0`–`L6`):** `config`, `structures`, `primitives` (`L0`) -> `constraints` (`L1`) -> `operations` (`L2`) -> `reporting`, `export` (`L3`) -> `scoring` (`L4`) -> `prepare`, `relaxation` (`L5`) -> `mutagenesis`, `runner` (`L6`).
 - **Decoupled package roots:** `engine/__init__.py` is a PEP 562 lazy converger (`TYPE_CHECKING`, `_SYMBOL_MAP`, `__all__`) so pure-Python submodules load without importing `pyrosetta`; `protocols/__init__.py` performs no eager imports so OpenMM and PyRosetta commands stay isolated under `python -m protocols.<module>`.
 - **Wheel hygiene:** Packaging discovers `core*`, `setup*`, `engine*`, and `protocols*` via `pyproject.toml`. No `AGENTS.md` file may be packaged into `dist/*.whl`.
