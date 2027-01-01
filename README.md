@@ -69,7 +69,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
 | **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
 | **2fast2relax-audit** | protocols.audit | Run the 8-step end-to-end audit in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
-| **2fast2relax-merge** | protocols.merge | Merge repository text files deterministically into a single UTF-8 snapshot (`<repo_root>/_merged.txt`). |
+| **2fast2relax-merge** | protocols.merge | Merge repository text files deterministically into a single UTF-8 snapshot (`<repo_root>/2fast2relax_merged.txt`). |
 
 ## Usage & CLI Flags
 
@@ -452,13 +452,13 @@ Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbo
 
 ### 2fast2relax-merge (protocols.merge)
 
-Walks the repository root deterministically and overwrites `<repo_root>/_merged.txt` (or `--output`) with a single UTF-8 snapshot using `==================== <rel> ====================` headers. Skips build/cache directories, binary files, scratch structure/parameter outputs, `_merged.txt`, `*_merged.txt`, and the resolved output target itself.
+Walks the repository root deterministically and overwrites `<repo_root>/2fast2relax_merged.txt` (or `--output`) with a single UTF-8 snapshot using `==================== <rel> ====================` headers. Skips build/cache directories, binary files, scratch structure/parameter outputs, `_merged.txt`, `*_merged.txt`, and the resolved output target itself.
 
 ```text
 2fast2relax-merge [options]
 
 --root DIR                                              Repository root directory (default: auto-detect from current directory)
---output PATH                                           Output merged text file (default: <repo_root>/_merged.txt)
+--output PATH                                           Output merged text file (default: <repo_root>/2fast2relax_merged.txt)
 --quiet                                                 Suppress terminal output
 ```
 

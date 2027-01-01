@@ -37,7 +37,7 @@ def test_merge_repository_determinism_exclusions_and_binary_skip(tmp_path: Path)
 
     result = merge_repository(root=tmp_path)
 
-    out_path = tmp_path / "_merged.txt"
+    out_path = tmp_path / "2fast2relax_merged.txt"
     assert Path(str(result["output"])) == out_path.resolve()
     assert out_path.is_file()
     assert result["files_merged"] == 4
@@ -62,7 +62,7 @@ def test_merge_repository_determinism_exclusions_and_binary_skip(tmp_path: Path)
         "lig.params",
         "old_merged.txt",
         "blob.bin",
-        "_merged.txt",
+        "2fast2relax_merged.txt",
     ):
         assert f"==================== {excluded} ====================" not in text
 
@@ -72,7 +72,7 @@ def test_merge_repository_overwrite_idempotency_and_self_exclusion(tmp_path: Pat
     _write_text(tmp_path / "alpha.py", "X = 1\n")
 
     first = merge_repository(root=tmp_path)
-    out_path = tmp_path / "_merged.txt"
+    out_path = tmp_path / "2fast2relax_merged.txt"
     first_content = out_path.read_text(encoding="utf-8")
 
     second = merge_repository(root=tmp_path)
@@ -81,7 +81,7 @@ def test_merge_repository_overwrite_idempotency_and_self_exclusion(tmp_path: Pat
     assert first_content == second_content
     assert first["bytes"] == second["bytes"]
     assert first["files_merged"] == second["files_merged"] == 2
-    assert "_merged.txt" not in second_content
+    assert "2fast2relax_merged.txt" not in second_content
 
     custom_out = tmp_path / "snapshot.txt"
     _write_text(custom_out, "pre-existing output\n")
@@ -113,7 +113,7 @@ def test_merge_cli_default_padding_and_quiet_zero_bytes(
     assert "\n\n\n" not in out
     assert "=== OUTPUT ===" in out
 
-    merged_path = tmp_path / "_merged.txt"
+    merged_path = tmp_path / "2fast2relax_merged.txt"
     assert merged_path.is_file()
     first_content = merged_path.read_text(encoding="utf-8")
 

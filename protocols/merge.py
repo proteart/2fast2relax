@@ -108,7 +108,7 @@ def merge_repository(
     if output_path is not None:
         out_file = Path(windows_to_wsl_path(str(output_path))).expanduser().resolve()
     else:
-        out_file = (repo_root / "_merged.txt").resolve()
+        out_file = (repo_root / "2fast2relax_merged.txt").resolve()
 
     collected: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(repo_root):
@@ -167,7 +167,7 @@ def main() -> None:
     parser.add_argument(
         "--output",
         default=None,
-        help="Output merged text file (default: <repo_root>/_merged.txt).",
+        help="Output merged text file (default: <repo_root>/2fast2relax_merged.txt).",
     )
     parser.add_argument(
         "--quiet",

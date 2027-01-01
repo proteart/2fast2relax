@@ -21,6 +21,7 @@
 | `test_console.py` | Pure | Tests `core.console` formatters (`section`, `protocol_banner`, multi-line `kv_block`, `warn`, `join_parts`, `format_table`, `StreamTable`) and `conftest.py` pytest terminal formatting. |
 | `test_merge.py` | Pure | Tests `protocols.merge` determinism, directory/file exclusions, binary and broken-symlink skipping, idempotent overwrite/self-exclusion, CLI banner padding, `--quiet` 0-byte stdout, and missing-root exit handling. |
 | `test_params.py` | `openmm` | Tests `setup.params` dihedral/ICOOR round-trip math and `parse_rosetta_params`. |
+| `test_physics.py` | Pure + `openmm`, `pyrosetta` | Physics-invariant guardrails pinning core physical constants, torsion/Cartesian score weights, coordinate restraint scaling/anchoring, tether scaling, OpenMM PBC wrapping/metal variants/quench mass selection/PTM charges, and PyRosetta water pruning, `CYZ`/`HIS_D` patching, additive interface $\Delta G$, and `--tether` pull physics. |
 | `test_primitives.py` | Pure | Tests `engine.primitives` math/parsers/ranking and all `engine.export` `build_*_export` schemas (including `score --ddg`). |
 | `test_reformat.py` | `openmm` | Tests `setup.reformat.sanitize_raw_pdb` and `prepare_cleaned_solute` (AltLocs, waters, 5'-phosphate strip, gap splitting, chromophore `CONECT`, NaN/0-occ, grid-node sanitization, repaired-atom tracking). |
 | `test_regressions.py` | Pure + `openmm`, `pyrosetta` | Regression coverage for formatting, residue sets, digit-chain parsing, interface overlap rejection, `ref_pose` base-pair and chromophore-link constraints, `_sanitize_rosetta_cif_lines`, non-protein RMSD fallbacks, fail-fast CLI/API validation, batch output collision checks, direct `dump_all_dir` overrides, and disulfide-safe subposes. |
@@ -58,6 +59,7 @@
 ruff check .
 ruff format --check .
 pytest -v -m "not pyrosetta and not openmm"
+pytest -v tests/test_physics.py
 pytest -v
 pytest -v -m audit --audit-offline --audit-verbosity all --audit-seed 42
 ```
