@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import math
 import os
 import time
 from typing import TYPE_CHECKING
@@ -44,8 +43,11 @@ from core.cli import (
     resolve_execution_flags,
     resolve_input_files,
     resolve_output_file,
+    validate_finite_float,
+    validate_positive_int,
     validate_relax_cli_args,
     validate_relax_scale,
+    validate_shell_cutoff,
 )
 from core.console import (
     StreamTable,
@@ -381,7 +383,7 @@ def _build_tether_dock_runner(
             movemap_torsion=mm_stage1_torsion,
             movemap_cartesian=mm_stage1_cartesian,
             repack_residues_fn=_stage1_repack,
-            verbose_constraints_once=(show_detail and clone == 0),
+            constraint_log_mode="once" if (show_detail and clone == 0) else "none",
             **tether_relax_shared,
         )
 
@@ -399,7 +401,7 @@ def _build_tether_dock_runner(
             movemap_torsion=mm_stage2_torsion,
             movemap_cartesian=mm_stage2_cartesian,
             repack_residues_fn=_stage2_repack,
-            verbose_constraints_once=(show_detail and clone == 0),
+            constraint_log_mode="once" if (show_detail and clone == 0) else "none",
             **tether_relax_shared,
         )
 
@@ -472,7 +474,7 @@ def _build_interface_dock_runner(
         "base_scorefxn_torsion": base_scorefxn_torsion,
         "base_scorefxn_cartesian": base_scorefxn_cartesian,
         "chromophore_res_indices": chromophore_residues,
-        "verbose_constraints_once": show_detail,
+        "constraint_log_mode": "once" if show_detail else "none",
         "detailed": detailed,
         "verbose": False,
     }
@@ -589,31 +591,22 @@ def define_protocol(
         do_cartesian=do_cartesian,
         smallshear=smallshear,
     )
-    if num_clones < 1:
-        raise ValueError(f"num_clones must be >= 1 (got {num_clones}).")
-    if not math.isfinite(float(tether_stddev)) or float(tether_stddev) <= 0.0:
-        raise ValueError(f"--tether-stddev must be a finite number > 0 (got {tether_stddev}).")
-    if tether_offset is not None and (
-        not math.isfinite(float(tether_offset)) or float(tether_offset) <= 0.0
-    ):
-        raise ValueError(f"--tether-offset must be a finite number > 0 (got {tether_offset}).")
+    num_clones = validate_positive_int(num_clones, "num_clones")
+    tether_stddev = validate_finite_float(tether_stddev, "--tether-stddev")
+    if tether_offset is not None:
+        tether_offset = validate_finite_float(tether_offset, "--tether-offset")
     relax_scale = validate_relax_scale(relax_scale)
 
-    pose = prepared.pose
-    group_a, group_b = resolve_interface_chains(pose, prepared.chain_ids, group_a, group_b)
+    group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
     is_tether_mode = bool(tether_residues)
     if not is_tether_mode:
         if tether_offset is not None:
             raise ValueError("--tether-offset requires --tether.")
         if stage2_mobile_jump:
             raise ValueError("--stage2-mobile-jump requires --tether.")
-    j_scale = float(jitter_scale)
-    if not math.isfinite(j_scale) or j_scale < 0.0:
-        raise ValueError(f"jitter_scale must be >= 0 and finite (got {jitter_scale}).")
-    if shell_cutoff is not None and (
-        not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0
-    ):
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
+    j_scale = validate_finite_float(jitter_scale, "jitter_scale", allow_zero=True)
+    if shell_cutoff is not None:
+        shell_cutoff = validate_shell_cutoff(shell_cutoff)
     if is_tether_mode and full_relax:
         raise ValueError(
             "--relax full is only supported in default interface mode, not with --tether."
@@ -639,15 +632,16 @@ def define_protocol(
             "(Stage 1 rigid-body docking requires Partner B jump motion)."
         )
 
-    if not math.isfinite(float(translation_jitter)) or float(translation_jitter) < 0.0:
-        raise ValueError(f"translation_jitter must be >= 0 and finite (got {translation_jitter}).")
-    if not math.isfinite(float(rotation_jitter)) or float(rotation_jitter) < 0.0:
-        raise ValueError(f"rotation_jitter must be >= 0 and finite (got {rotation_jitter}).")
-    eff_trans_jitter = float(translation_jitter) * j_scale
-    eff_rot_jitter = float(rotation_jitter) * j_scale
+    translation_jitter = validate_finite_float(
+        translation_jitter, "translation_jitter", allow_zero=True
+    )
+    rotation_jitter = validate_finite_float(rotation_jitter, "rotation_jitter", allow_zero=True)
+    eff_trans_jitter = translation_jitter * j_scale
+    eff_rot_jitter = rotation_jitter * j_scale
     show_detail = bool(verbose and detailed)
     show_stream = bool(verbose and not detailed)
 
+    pose = prepared.pose.clone()
     _, jump_a_id, jump_b_id = build_interface_fold_tree(
         pose,
         prepared.virtual_root,
@@ -656,7 +650,7 @@ def define_protocol(
         verbose=False,
         detailed=False,
     )
-    prepared.initial = pose.clone()
+    initial_pose = pose.clone()
 
     eff_scorefxn_name, base_scorefxn_torsion, base_scorefxn_cartesian = resolve_base_scorefunctions(
         prepared, scorefxn_name
@@ -841,7 +835,7 @@ def define_protocol(
         print_interface_fold_tree(pose, prepared.virtual_root)
         score_and_report_dry(
             pose,
-            prepared.initial,
+            initial_pose,
             terms=None,
             leading_blank=True,
             scorefxn_name=eff_scorefxn_name,
@@ -850,9 +844,7 @@ def define_protocol(
         )
 
     combined_chains = list(group_a) + list(group_b)
-    initial_subpose = extract_subpose_by_chains(
-        prepared.initial, combined_chains, exclude_waters=True
-    )
+    initial_subpose = extract_subpose_by_chains(initial_pose, combined_chains, exclude_waters=True)
 
     if seed is not None:
         rosetta.numeric.random.rg().set_seed(int(seed))
@@ -964,12 +956,12 @@ def define_protocol(
             weight_sc=INTERFACE_RANK_WEIGHT_SC,
         )
     best = ranked[0]
-    prepared.pose = best["pose"]
+    best_pose = best["pose"]
 
     if verbose:
         winner_score, _, _, rmsd_map = score_and_report_dry(
-            prepared.pose,
-            prepared.initial,
+            best_pose,
+            initial_pose,
             terms=None,
             leading_blank=True,
             scorefxn_name=eff_scorefxn_name,
@@ -990,7 +982,7 @@ def define_protocol(
         )
 
     return {
-        "best_pose": prepared.pose,
+        "best_pose": best_pose,
         "best_metrics": best,
         "ranked_poses": ranked,
     }
@@ -1050,6 +1042,7 @@ def run_protocol(
     dumped_path = dump_prepared_pose(
         prepared,
         output_pdb_path,
+        pose=dock_result.get("best_pose"),
         verbose=False,
         start_time=None,
     )
@@ -1208,10 +1201,8 @@ def main() -> None:
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and (
-        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0
-    ):
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None:
+        validate_shell_cutoff(args.shell_cutoff)
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

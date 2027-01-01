@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import argparse
-import math
 import os
 import time
 from collections.abc import Iterable
+from typing import Literal
 
 from pyrosetta.rosetta.core.kinematics import MoveMap
 from pyrosetta.rosetta.core.pose import Pose
@@ -34,9 +34,12 @@ from core.cli import (
     is_cif_path,
     normalize_prepare_kwargs,
     parse_residue_labels,
+    resolve_execution_flags,
     resolve_input_files,
     resolve_output_file,
     validate_relax_cli_args,
+    validate_relax_scale,
+    validate_shell_cutoff,
 )
 from core.console import (
     pluralize,
@@ -59,25 +62,21 @@ from core.constants import (
 from engine import (
     BatchExporter,
     ConstraintConfig,
+    PreparedPose,
     RelaxConfig,
     build_relax_export,
     dump_prepared_pose,
     emit_export,
+    format_mobility_summary,
     format_prep_summary_lines,
+    format_relax_schedule_lines,
+    format_restraint_overrides,
     format_rmsd_summary_lines,
+    format_scorefunction_label,
+    prepare_pose,
     resolve_relax_schedule,
     run_batch_cli,
     run_constrained_relax,
-)
-from engine.prepare import (
-    PreparedPose,
-    prepare_pose,
-)
-from engine.reporting import (
-    format_mobility_summary,
-    format_relax_schedule_lines,
-    format_restraint_overrides,
-    format_scorefunction_label,
 )
 
 __all__ = [
@@ -129,15 +128,98 @@ def define_protocol(
     record_history: bool = True,
     dump_all_dir: str | None = None,
     output_format: str = "auto",
-    verbose_constraints_once: bool = False,
+    constraint_log_mode: Literal["none", "once", "every_cycle"] | None = None,
+    in_place: bool = False,
     detailed: bool = False,
     verbose: bool = True,
 ) -> Pose:
-    if shell_cutoff is not None and (
-        not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0
-    ):
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
+    validate_shell_cutoff(shell_cutoff, allow_zero=False)
+    relax_scale = validate_relax_scale(relax_scale)
+    if reference is not None and reference not in ("initial", "current", "blend"):
+        raise ValueError(
+            f"Invalid reference={reference!r}; expected None, 'initial', 'current', or 'blend'."
+        )
+    resolve_execution_flags(
+        pack_only=pack_only,
+        min_only=min_only,
+        torsion_only=torsion_only,
+        cartesian_only=cartesian_only,
+        sidechain_only=sidechain_only,
+        backbone_only=backbone_only,
+        do_pack=do_pack,
+        do_torsion=do_torsion,
+        do_cartesian=do_cartesian,
+        smallshear=smallshear,
+    )
     eff_use_pymol = (prepared.pmm is not None) if use_pymol is None else bool(use_pymol)
+
+    if verbose:
+        total_cycles, _, _ = resolve_relax_schedule(relax_scale)
+        is_local = bool(shell_cutoff is not None or mobile_residues)
+        relax_label = "local relax" if is_local else "full relax"
+        eff_sfxn = scorefxn_name or getattr(prepared, "scorefxn_name", None)
+        ps = getattr(prepared, "prep_summary", None) or {}
+        sfxn_label = (
+            format_scorefunction_label(
+                eff_sfxn, score_waters=bool(getattr(prepared, "score_waters", False))
+            )
+            if eff_sfxn
+            else None
+        )
+        schedule_lines = format_relax_schedule_lines(
+            leading_lines=(relax_label,),
+            num_cycles=total_cycles,
+            relax_scale=relax_scale,
+            pack_only=pack_only,
+            min_only=min_only,
+            torsion_only=torsion_only,
+            cartesian_only=cartesian_only,
+            sidechain_only=sidechain_only,
+            backbone_only=backbone_only,
+            reference=reference,
+            smallshear=float(smallshear or 0.0),
+            smallshear_constant=bool(smallshear_constant),
+            torsion_max_iter=torsion_max_iter,
+            cartesian_max_iter=cartesian_max_iter,
+            tolerance=tolerance,
+            seed=ps.get("seed"),
+            threads=ps.get("threads", 1),
+            use_pymol=eff_use_pymol,
+            extra_flags=ps.get("extra_flags", ""),
+            trailing_lines=("dump = all cycles",) if dump_all_dir is not None else (),
+        )
+        mobility_val = format_mobility_summary(
+            mobile_residues,
+            fixed_residues,
+            shell_cutoff,
+            default_scope="all residues",
+        )
+        restraints_val = format_restraint_overrides(
+            {
+                "add_coordinate": add_coordinate,
+                "coordinate_scale": coordinate_scale,
+                "coord_tolerance": coord_tolerance,
+                "add_interface": add_interface,
+                "interface_scale": interface_scale,
+                "interface_tolerance": interface_tolerance,
+                "scale_pocket": scale_pocket,
+                "scale_ligand": scale_ligand,
+                "add_metal": add_metal,
+                "add_basepair": add_basepair,
+            }
+        )
+        in_path = getattr(prepared, "input_pdb_path", None)
+        print_kv_block(
+            [
+                ("Input", os.path.basename(in_path) if in_path else None),
+                *format_prep_summary_lines(ps),
+                ("Scorefunction", sfxn_label),
+                ("Schedule", schedule_lines),
+                ("Mobility", mobility_val),
+                ("Restraints", restraints_val),
+            ]
+        )
+
     return run_constrained_relax(
         prepared,
         use_pymol=eff_use_pymol,
@@ -180,7 +262,8 @@ def define_protocol(
         record_history=record_history,
         dump_all_dir=dump_all_dir,
         output_format=output_format,
-        verbose_constraints_once=verbose_constraints_once,
+        constraint_log_mode=constraint_log_mode,
+        in_place=in_place,
         detailed=detailed,
         verbose=verbose,
     )
@@ -248,61 +331,8 @@ def run_protocol(
 
     r_scale = proto_kw.get("relax_scale", RELAX_POSE_DEFAULT_SCALE)
     total_cycles, _, _ = resolve_relax_schedule(r_scale)
-    is_local = bool(proto_kw.get("shell_cutoff") is not None or proto_kw.get("mobile_residues"))
-    relax_label = "local relax" if is_local else "full relax"
-    eff_sfxn = proto_kw.get("scorefxn_name") or prepared.scorefxn_name
-    if verbose:
-        ps = prepared.prep_summary or {}
-        sfxn_label = format_scorefunction_label(eff_sfxn, score_waters=bool(prepared.score_waters))
-        schedule_lines = format_relax_schedule_lines(
-            leading_lines=(relax_label,),
-            num_cycles=total_cycles,
-            relax_scale=r_scale,
-            pack_only=bool(proto_kw.get("pack_only", False)),
-            min_only=bool(proto_kw.get("min_only", False)),
-            torsion_only=bool(proto_kw.get("torsion_only", False)),
-            cartesian_only=bool(proto_kw.get("cartesian_only", False)),
-            sidechain_only=bool(proto_kw.get("sidechain_only", False)),
-            backbone_only=bool(proto_kw.get("backbone_only", False)),
-            reference=proto_kw.get("reference"),
-            smallshear=float(proto_kw.get("smallshear", 0.0) or 0.0),
-            smallshear_constant=bool(proto_kw.get("smallshear_constant", False)),
-            torsion_max_iter=proto_kw.get(
-                "torsion_max_iter", CONSTRAINED_TORSION_MINIMIZER_ITERATIONS
-            ),
-            cartesian_max_iter=proto_kw.get(
-                "cartesian_max_iter", CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS
-            ),
-            tolerance=proto_kw.get("tolerance", CONSTRAINED_MINIMIZER_TOLERANCE),
-            seed=ps.get("seed", prep_kw.get("seed")),
-            threads=ps.get("threads", prep_kw.get("threads", 1)),
-            use_pymol=bool(
-                proto_kw.get("use_pymol")
-                if proto_kw.get("use_pymol") is not None
-                else ps.get("use_pymol", prepared.pmm is not None)
-            ),
-            extra_flags=ps.get("extra_flags", prep_kw.get("extra_flags", "")),
-            trailing_lines=("dump = all cycles",) if dump_all_dir is not None else (),
-        )
-        mobility_val = format_mobility_summary(
-            proto_kw.get("mobile_residues"),
-            proto_kw.get("fixed_residues"),
-            proto_kw.get("shell_cutoff"),
-            default_scope="all residues",
-        )
-        restraints_val = format_restraint_overrides(proto_kw)
-        print_kv_block(
-            [
-                ("Input", os.path.basename(prepared.input_pdb_path)),
-                *format_prep_summary_lines(ps),
-                ("Scorefunction", sfxn_label),
-                ("Schedule", schedule_lines),
-                ("Mobility", mobility_val),
-                ("Restraints", restraints_val),
-            ]
-        )
 
-    define_protocol(prepared, **proto_kw)
+    define_protocol(prepared, in_place=True, **proto_kw)
 
     dumped_path = dump_prepared_pose(
         prepared,
@@ -421,10 +451,8 @@ def main() -> None:
             "Cannot specify --output with multiple input files; use --output-directory instead."
         )
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and (
-        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0
-    ):
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None:
+        validate_shell_cutoff(args.shell_cutoff)
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

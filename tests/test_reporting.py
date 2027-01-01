@@ -740,6 +740,7 @@ def test_relax_use_pymol_forwarding_and_quiet_mode(
         relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=object()), use_pymol=False)
         relax_proto.define_protocol(SimpleNamespace(pose="p", pmm=None), use_pymol=True)
     assert captured == [True, False, False, True]
+    capsys.readouterr()
 
     # 2. Quiet mode emits 0 stdout bytes
     def _make_prepared():
@@ -755,7 +756,7 @@ def test_relax_use_pymol_forwarding_and_quiet_mode(
         )
 
     monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: _make_prepared())
-    monkeypatch.setattr(relax_proto, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_proto, "run_constrained_relax", lambda p, **_kw: p.pose)
     monkeypatch.setattr(relax_proto, "dump_prepared_pose", lambda _p, out_p, **_kw: out_p)
 
     relax_proto.run_protocol(
@@ -847,7 +848,7 @@ def test_relax_schedule_banner_smallshear(
         )
 
     monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: _make_prepared())
-    monkeypatch.setattr(relax_proto, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_proto, "run_constrained_relax", lambda p, **_kw: p.pose)
     monkeypatch.setattr(relax_proto, "dump_prepared_pose", lambda _p, out_p, **_kw: out_p)
 
     # 1. smallshear = 0 omits smallshear from > Schedule :
@@ -1048,13 +1049,16 @@ def test_protocol_banner_permutations(
         relax_history=[],
     )
     captured_define_kw: dict[str, object] = {}
+    orig_define = relax_proto.define_protocol
 
-    def _capture_define(_prepared, **kw):
+    def _capture_define(prepared, **kw):
         captured_define_kw.clear()
         captured_define_kw.update(kw)
+        return orig_define(prepared, **kw)
 
     monkeypatch.setattr(relax_proto, "prepare_pose", lambda *_a, **_kw: prep_relax)
     monkeypatch.setattr(relax_proto, "define_protocol", _capture_define)
+    monkeypatch.setattr(relax_proto, "run_constrained_relax", lambda p, **_kw: p.pose)
     monkeypatch.setattr(relax_proto, "dump_prepared_pose", lambda _p, out_p, **_kw: out_p)
 
     relax_proto.run_protocol(

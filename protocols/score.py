@@ -21,6 +21,7 @@ from core.cli import (
     parse_chain_group,
     resolve_input_files,
     validate_relax_cli_args,
+    validate_shell_cutoff,
     windows_to_wsl_path,
 )
 from core.console import (
@@ -78,8 +79,7 @@ def define_protocol(
     verbose: bool = True,
 ) -> dict:
     """Score a single dry/hydrated pose, or compute whole-pose and per-residue ΔΔG (Mut - WT)."""
-    if not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) < 0.0:
-        raise ValueError(f"--shell-cutoff must be a finite number >= 0 (got {shell_cutoff}).")
+    shell_cutoff = validate_shell_cutoff(shell_cutoff, allow_zero=True)
     eff_scorefxn_name = scorefxn_name or prepared_wt.scorefxn_name or SCORE_DEFAULT_SCOREFXN
     include_waters = prepared_wt.score_waters
     sfxn_label = format_scorefunction_label(eff_scorefxn_name, score_waters=bool(include_waters))
@@ -417,10 +417,8 @@ def main() -> None:
         if not os.path.isfile(ddg_path):
             raise FileNotFoundError(f"Mutant structure not found: {ddg_path}")
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and (
-        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) < 0.0
-    ):
-        raise ValueError(f"--shell-cutoff must be a finite number >= 0 (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None:
+        validate_shell_cutoff(args.shell_cutoff, allow_zero=True)
 
     prepare_kwargs = extract_prepare_kwargs(args)
     group_a = parse_chain_group(args.group_a)

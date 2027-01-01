@@ -1803,7 +1803,7 @@ def test_protocol_kwargs_dump_all_dir_override_without_dump_all_flag(
 
     relax_mod = import_with_pyrosetta_stub("protocols.relax")
     monkeypatch.setattr(relax_mod, "prepare_pose", lambda *_a, **_kw: fake_prepared)
-    monkeypatch.setattr(relax_mod, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_mod, "run_constrained_relax", lambda p, **_kw: p.pose)
     monkeypatch.setattr(
         relax_mod, "dump_prepared_pose", lambda *_a, **_kw: str(tmp_path / "in_relaxed.pdb")
     )
@@ -2019,3 +2019,204 @@ def test_add_chromophore_link_constraints_resolves_atoms_by_name(
     dih_cst = next(c for c in pose.constraints if c[0] == "DIH")
     # Dihedral AtomIDs must use pose neighbor indices (res1 CA=1, res2 CA1=1)
     assert dih_cst[1:5] == ((1, 1), (2, 1), (2, 2), (1, 2))
+
+
+def test_relax_define_protocol_suppresses_banner_on_validation_error(
+    capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
+) -> None:
+    from types import SimpleNamespace
+
+    relax_mod = import_with_pyrosetta_stub("protocols.relax")
+    prep = SimpleNamespace(
+        pose="p",
+        initial="p0",
+        input_pdb_path="in.pdb",
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        pmm=None,
+        prep_summary={"n_residues": 10},
+        relax_history=[],
+    )
+
+    with pytest.raises(ValueError, match="--shell-cutoff"):
+        relax_mod.define_protocol(prep, shell_cutoff=0.0, verbose=True)
+    assert capsys.readouterr().out == ""
+
+    with pytest.raises(ValueError, match="Invalid reference"):
+        relax_mod.define_protocol(prep, reference="bogus", verbose=True)
+    assert capsys.readouterr().out == ""
+
+    with pytest.raises(ValueError, match="Cannot combine"):
+        relax_mod.define_protocol(prep, pack_only=True, torsion_only=True, verbose=True)
+    assert capsys.readouterr().out == ""
+
+
+def test_init_pyrosetta_warns_on_mismatched_reinit_flags(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
+) -> None:
+    prepare_mod = import_with_pyrosetta_stub("engine.prepare")
+    init_calls: list[dict] = []
+    initialized = False
+
+    def _fake_was_init() -> bool:
+        return initialized
+
+    def _fake_init(*_a, **kw) -> None:
+        nonlocal initialized
+        initialized = True
+        init_calls.append(kw)
+
+    monkeypatch.setattr(prepare_mod, "init", _fake_init)
+    monkeypatch.setattr(
+        prepare_mod.pyrosetta.rosetta.basic, "was_init_called", _fake_was_init, raising=False
+    )
+    monkeypatch.setattr(prepare_mod, "_INIT_STATE", {})
+
+    # First call initializes and records state silently
+    prepare_mod.init_pyrosetta(threads=2, extra_flags="-ex1")
+    assert len(init_calls) == 1
+    assert capsys.readouterr().out == ""
+
+    # Matching re-init stays silent
+    prepare_mod.init_pyrosetta(threads=2, extra_flags="-ex1")
+    assert len(init_calls) == 1
+    assert capsys.readouterr().out == ""
+
+    # Mismatched threads and extra_flags emit a warning
+    prepare_mod.init_pyrosetta(threads=4, extra_flags="-ex2")
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert "threads=4" in out
+    assert "extra_flags='-ex2'" in out
+
+
+def test_run_constrained_relax_non_mutating_default_and_invalid_constraint_log_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    from types import SimpleNamespace
+
+    relax_mod = import_with_pyrosetta_stub("engine.relaxation")
+
+    class _FakePose:
+        def __init__(self, tag: str = "orig") -> None:
+            self.tag = tag
+            self.cloned = False
+
+        def clone(self) -> _FakePose:
+            return _FakePose(f"{self.tag}_clone")
+
+        def remove_constraints(self) -> None:
+            pass
+
+        def update_residue_neighbors(self) -> None:
+            pass
+
+        def energies(self) -> SimpleNamespace:
+            return SimpleNamespace(clear=lambda: None)
+
+    class _FakeSfxn:
+        def get_weight(self, *_a) -> float:
+            return 0.55
+
+        def set_weight(self, *_a) -> None:
+            pass
+
+    orig_pose = _FakePose("orig")
+    orig_history: list[dict] = []
+    prep = SimpleNamespace(
+        input_pdb_path="in.pdb",
+        pose=orig_pose,
+        initial=_FakePose("init"),
+        virtual_root=1,
+        anchor_atom_id=(1, 1),
+        chain_ids=["A"],
+        chain_starts=set(),
+        chain_ends=set(),
+        pocket_res_indices=set(),
+        chromophore_res_indices=set(),
+        coordinating_res_indices=set(),
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        pmm=None,
+        relax_history=orig_history,
+    )
+
+    with pytest.raises(ValueError, match="Invalid constraint_log_mode"):
+        relax_mod.run_constrained_relax(prep, constraint_log_mode="bogus")
+
+    monkeypatch.setattr(
+        relax_mod,
+        "resolve_base_scorefunctions",
+        lambda _p, name=None: (name or "beta_nov16_cart", _FakeSfxn(), _FakeSfxn()),
+    )
+    monkeypatch.setattr(relax_mod, "score_type_from_name", lambda n: n)
+    monkeypatch.setattr(
+        relax_mod,
+        "get_residue_sets",
+        lambda _p: {
+            "all": {1},
+            "protein": set(),
+            "water": set(),
+            "ligand": set(),
+            "metal": set(),
+            "chromophore": set(),
+            "virtual": {1},
+        },
+    )
+    monkeypatch.setattr(relax_mod, "get_jump_map", lambda *_a, **_kw: {})
+    monkeypatch.setattr(relax_mod, "resolve_mobility_selection", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_mod, "select_jumps", lambda *_a, **_kw: set())
+    monkeypatch.setattr(
+        relax_mod, "build_movemap", lambda *_a, **_kw: SimpleNamespace(get_bb=lambda _r: False)
+    )
+    monkeypatch.setattr(relax_mod, "get_secondary_structure", lambda _p: None)
+    monkeypatch.setattr(relax_mod, "collect_interface_residues", lambda *_a, **_kw: {})
+    monkeypatch.setattr(relax_mod, "add_constraints", lambda *_a, **_kw: {})
+    monkeypatch.setattr(
+        relax_mod,
+        "rosetta",
+        SimpleNamespace(core=SimpleNamespace(scoring=SimpleNamespace(coordinate_constraint="c"))),
+    )
+    monkeypatch.setattr(relax_mod, "reset_score_weights", lambda *_a, **_kw: _FakeSfxn())
+    monkeypatch.setattr(relax_mod, "run_minimization", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        relax_mod,
+        "score_and_report_dry",
+        lambda *_a, **_kw: (-10.0, [], {}, {}),
+    )
+
+    # Default in_place=False returns a cloned pose and does not mutate prepared fields
+    out_pose = relax_mod.run_constrained_relax(
+        prep,
+        relax_scale=1,
+        scorefxn_name="beta_nov16_cart",
+        do_pack=False,
+        do_torsion=False,
+        do_cartesian=False,
+        verbose=False,
+    )
+    assert out_pose is not orig_pose
+    assert out_pose.tag == "orig_clone"
+    assert prep.pose is orig_pose
+    assert prep.scorefxn_name == "ref2015_cart"
+    assert prep.relax_history is orig_history
+    assert prep.relax_history == []
+
+    # Opt-in in_place=True mutates prepared in place
+    out_in_place = relax_mod.run_constrained_relax(
+        prep,
+        relax_scale=1,
+        scorefxn_name="beta_nov16_cart",
+        do_pack=False,
+        do_torsion=False,
+        do_cartesian=False,
+        in_place=True,
+        verbose=False,
+    )
+    assert out_in_place is orig_pose
+    assert prep.scorefxn_name == "beta_nov16_cart"
+    assert len(prep.relax_history) > 0

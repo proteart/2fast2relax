@@ -1014,6 +1014,7 @@ def run_audit(
             if not cleanup_root:
                 kept_root = str(root_dir)
 
+            skip_solvation = is_offline and _is_cpu_platform(platform)
             for sub_v, sub_res, sub_elapsed, sub_exports in sub_summaries:
                 print_section(f"{sub_v.upper()} AUDIT SUMMARY")
                 table_rows = [
@@ -1033,6 +1034,7 @@ def run_audit(
                 print_kv_block(
                     [
                         ("Passed", f"{sub_passed}/{len(sub_res)} steps"),
+                        ("Solvation", "off (CPU offline mode)" if skip_solvation else None),
                         ("Directory", str(root_dir / sub_v) if kept_root is not None else None),
                         (
                             "Logs",
@@ -1086,6 +1088,9 @@ def run_audit(
             fetch_1atp_cif(resolved_input)
             input_source = f"{RCSB_1ATP_URL} -> {resolved_input.name}"
 
+        skip_solvation = is_offline and _is_cpu_platform(platform)
+        solvation_flags = ["--solvation", "off"] if skip_solvation else []
+
         if not quiet:
             print_protocol_banner("AUDIT", leading_blank=True)
             if is_offline:
@@ -1096,6 +1101,7 @@ def run_audit(
                         ("Input", input_source),
                         ("Directory", str(workdir)),
                         ("Platform", platform),
+                        ("Solvation", "off (CPU offline mode)" if skip_solvation else None),
                         ("Seed", str(eff_seed)),
                         ("Keep files", "on" if keep_files else None),
                     ]
@@ -1170,8 +1176,6 @@ def run_audit(
         # Step 2: process
         log2 = logs_dir / "02_process.log"
         t0 = time.perf_counter()
-        skip_solvation = is_offline and _is_cpu_platform(platform)
-        solvation_flags = ["--solvation", "off"] if skip_solvation else []
         if is_offline:
             process_cmd = _module_cmd(
                 "process",
@@ -1667,6 +1671,7 @@ def run_audit(
             print_kv_block(
                 [
                     ("Passed", f"{passed_count}/{len(results)} steps"),
+                    ("Solvation", "off (CPU offline mode)" if skip_solvation else None),
                     ("Directory", kept_dir),
                     ("Logs", str(logs_dir) if kept_dir is not None else None),
                     ("Exports", run_exports or None),

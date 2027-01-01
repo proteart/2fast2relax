@@ -1989,3 +1989,46 @@ def test_audit_rejects_chainless_metal_swap_in_step3(
     step3 = next(r for r in results if r.index == 3 and r.name == "relax")
     assert step3.status == "FAIL"
     assert any("chain-prefixed mock metal swap" in err for err in step3.errors)
+
+
+def test_audit_reports_cpu_offline_solvation_off(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def _fail_step2(
+        cmd,
+        log_path,
+        *,
+        quiet,
+        step_index=1,
+        banner_name="",
+        total_steps=8,
+        suppress_output_section=False,
+    ):
+        del cmd, quiet, banner_name, total_steps, suppress_output_section
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("log\n", encoding="utf-8")
+        return (0, "patched\n") if step_index == 1 else (1, "boom\n")
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fail_step2)
+
+    st.run_audit(
+        mode="offline",
+        verbosity="default",
+        output_dir=str(tmp_path / "cpu_off"),
+        platform="CPU",
+        seed=42,
+    )
+    out_cpu = capsys.readouterr().out
+    assert out_cpu.count("off (CPU offline mode)") == 2
+
+    st.run_audit(
+        mode="offline",
+        verbosity="default",
+        output_dir=str(tmp_path / "cuda_on"),
+        platform="CUDA",
+        seed=42,
+    )
+    out_cuda = capsys.readouterr().out
+    assert "off (CPU offline mode)" not in out_cuda

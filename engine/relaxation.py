@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterable
+from typing import Literal
 
 from pyrosetta import rosetta
 from pyrosetta.rosetta.core.kinematics import MoveMap
@@ -565,7 +566,8 @@ def run_constrained_relax(
     record_history: bool = True,
     dump_all_dir: str | None = None,
     output_format: str = "auto",
-    verbose_constraints_once: bool = False,
+    constraint_log_mode: Literal["none", "once", "every_cycle"] | None = None,
+    in_place: bool = False,
     verbose: bool = True,
     detailed: bool = False,
 ) -> Pose:
@@ -573,6 +575,11 @@ def run_constrained_relax(
     Centralized 4+1 constrained torsion + Cartesian relaxation engine
     (standalone or sub-pose).
     """
+    if constraint_log_mode not in (None, "none", "once", "every_cycle"):
+        raise ValueError(
+            f"Invalid constraint_log_mode={constraint_log_mode!r}; "
+            "expected None, 'none', 'once', or 'every_cycle'."
+        )
     eff_do_pack, eff_do_torsion, eff_do_cartesian = resolve_execution_flags(
         pack_only=pack_only,
         min_only=min_only,
@@ -588,7 +595,7 @@ def run_constrained_relax(
     num_cycles, ramp_len, plateau_len = resolve_relax_schedule(relax_scale)
 
     is_standalone = target_pose is None
-    pose = prepared.pose if is_standalone else target_pose
+    pose = (prepared.pose if in_place else prepared.pose.clone()) if is_standalone else target_pose
     initial = (
         initial_pose
         if initial_pose is not None
@@ -604,7 +611,7 @@ def run_constrained_relax(
             prepared, scorefxn_name
         )
 
-    if is_standalone:
+    if is_standalone and in_place:
         prepared.scorefxn_name = eff_scorefxn_name
 
     native_fa_rep = float(sfxn_base_torsion.get_weight(score_type_from_name("fa_rep")))
@@ -612,13 +619,18 @@ def run_constrained_relax(
 
     show_detail = bool(verbose and detailed)
     show_table = bool(verbose and not detailed)
+    eff_cstr_mode = (
+        constraint_log_mode
+        if constraint_log_mode is not None
+        else ("every_cycle" if show_detail else "none")
+    )
     need_scores = bool(verbose or record_history)
     terms = None
     init_score = 0.0
     prev_score = 0.0
     init_rmsd_map: dict[str, float] = {}
     history: list[dict] = []
-    if is_standalone:
+    if is_standalone and in_place:
         prepared.relax_history = history
 
     if need_scores:
@@ -862,7 +874,7 @@ def run_constrained_relax(
             alpha = alpha_ramp[cycle]
 
         eff_add_coordinate = bool(add_coordinate) and (coordinate_scale is not None)
-        verb_cstr = show_detail or (verbose_constraints_once and cycle == 0)
+        verb_cstr = (eff_cstr_mode == "every_cycle") or (eff_cstr_mode == "once" and cycle == 0)
 
         c_counts = add_constraints(
             pose,
@@ -1100,7 +1112,7 @@ def run_local_relax(
     movemap_cartesian: MoveMap | None = None,
     repack_residues: Iterable[int] | None = None,
     interface_residues_dict: dict[str, dict] | None = None,
-    verbose_constraints_once: bool = False,
+    constraint_log_mode: Literal["none", "once", "every_cycle"] | None = None,
     verbose: bool = False,
     detailed: bool = False,
 ) -> set[int] | None:
@@ -1143,7 +1155,7 @@ def run_local_relax(
             repack_residues=repack_residues,
             fixed_packer_residues=fixed_packer_residues,
             interface_residues_dict=interface_residues_dict,
-            verbose_constraints_once=verbose_constraints_once,
+            constraint_log_mode=constraint_log_mode,
             verbose=verbose,
             detailed=detailed,
         )
@@ -1264,7 +1276,7 @@ def run_local_relax(
         repack_residues=shell_residues,
         fixed_packer_residues=local_fixed_packer,
         interface_residues_dict=interface_residues_dict,
-        verbose_constraints_once=verbose_constraints_once,
+        constraint_log_mode=constraint_log_mode,
         verbose=verbose,
         detailed=detailed,
     )
@@ -1309,7 +1321,7 @@ def run_full_relax(
     movemap_cartesian: MoveMap | None = None,
     repack_residues: Iterable[int] | None = None,
     interface_residues_dict: dict[str, dict] | None = None,
-    verbose_constraints_once: bool = False,
+    constraint_log_mode: Literal["none", "once", "every_cycle"] | None = None,
     verbose: bool = False,
     detailed: bool = False,
 ) -> None:
@@ -1386,7 +1398,7 @@ def run_full_relax(
         repack_residues=repack_residues,
         fixed_packer_residues=eff_fixed_packer,
         interface_residues_dict=interface_residues_dict,
-        verbose_constraints_once=verbose_constraints_once,
+        constraint_log_mode=constraint_log_mode,
         verbose=verbose,
         detailed=detailed,
     )

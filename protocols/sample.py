@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import math
 import os
 import time
 
@@ -41,8 +40,11 @@ from core.cli import (
     resolve_execution_flags,
     resolve_input_files,
     resolve_output_file,
+    validate_finite_float,
+    validate_positive_int,
     validate_relax_cli_args,
     validate_relax_scale,
+    validate_shell_cutoff,
 )
 from core.console import (
     StreamTable,
@@ -181,32 +183,23 @@ def define_protocol(
         do_cartesian=do_cartesian,
         smallshear=smallshear,
     )
-    if num_clones < 1:
-        raise ValueError(f"num_clones must be >= 1 (got {num_clones}).")
+    num_clones = validate_positive_int(num_clones, "num_clones")
     relax_scale = validate_relax_scale(relax_scale)
 
-    pose = prepared.pose
-    group_a, group_b = resolve_interface_chains(pose, prepared.chain_ids, group_a, group_b)
+    group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
-    if not math.isfinite(float(separation_distance)) or float(separation_distance) <= 0.0:
-        raise ValueError(
-            f"separation_distance (--separation) must be > 0 and finite "
-            f"(got {separation_distance})."
-        )
-
-    j_scale = float(jitter_scale)
-    if not math.isfinite(j_scale) or j_scale < 0.0:
-        raise ValueError(f"jitter_scale must be >= 0 and finite (got {jitter_scale}).")
-    if not math.isfinite(float(translation_jitter)) or float(translation_jitter) < 0.0:
-        raise ValueError(f"translation_jitter must be >= 0 and finite (got {translation_jitter}).")
-    if not math.isfinite(float(rotation_jitter)) or float(rotation_jitter) < 0.0:
-        raise ValueError(f"rotation_jitter must be >= 0 and finite (got {rotation_jitter}).")
-    if shell_cutoff is not None and (
-        not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0
-    ):
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
-    eff_trans_jitter = float(translation_jitter) * j_scale
-    eff_rot_jitter = float(rotation_jitter) * j_scale
+    separation_distance = validate_finite_float(
+        separation_distance, "separation_distance (--separation)"
+    )
+    j_scale = validate_finite_float(jitter_scale, "jitter_scale", allow_zero=True)
+    translation_jitter = validate_finite_float(
+        translation_jitter, "translation_jitter", allow_zero=True
+    )
+    rotation_jitter = validate_finite_float(rotation_jitter, "rotation_jitter", allow_zero=True)
+    if shell_cutoff is not None:
+        shell_cutoff = validate_shell_cutoff(shell_cutoff)
+    eff_trans_jitter = translation_jitter * j_scale
+    eff_rot_jitter = rotation_jitter * j_scale
 
     if interface_name is None:
         interface_name = f"{''.join(group_a)}-{''.join(group_b)} interface"
@@ -218,6 +211,7 @@ def define_protocol(
     show_detail = bool(verbose and detailed)
     show_stream = bool(verbose and not detailed)
 
+    pose = prepared.pose.clone()
     _, jump_a_id, jump_b_id = build_interface_fold_tree(
         pose,
         prepared.virtual_root,
@@ -226,7 +220,7 @@ def define_protocol(
         verbose=False,
         detailed=False,
     )
-    prepared.initial = pose.clone()
+    initial_pose = pose.clone()
 
     eff_scorefxn_name, base_scorefxn_torsion, base_scorefxn_cartesian = resolve_base_scorefunctions(
         prepared, scorefxn_name
@@ -322,7 +316,7 @@ def define_protocol(
         print_interface_fold_tree(pose, prepared.virtual_root)
         score_and_report_dry(
             pose,
-            prepared.initial,
+            initial_pose,
             terms=None,
             leading_blank=True,
             scorefxn_name=eff_scorefxn_name,
@@ -388,7 +382,7 @@ def define_protocol(
         "do_torsion": eff_do_torsion,
         "do_cartesian": eff_do_cartesian,
         "reference": reference,
-        "verbose_constraints_once": show_detail,
+        "constraint_log_mode": "once" if show_detail else "none",
         "detailed": detailed,
         "verbose": False,
     }
@@ -766,10 +760,8 @@ def main() -> None:
             ]
         )
     validate_relax_cli_args(args)
-    if args.shell_cutoff is not None and (
-        not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0
-    ):
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
+    if args.shell_cutoff is not None:
+        validate_shell_cutoff(args.shell_cutoff)
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

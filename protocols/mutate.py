@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import math
 import os
 import time
 
@@ -39,6 +38,7 @@ from core.cli import (
     resolve_output_file,
     validate_relax_cli_args,
     validate_relax_scale,
+    validate_shell_cutoff,
     windows_to_wsl_path,
 )
 from core.console import (
@@ -207,8 +207,7 @@ def define_protocol(
     )
     scorefxn_clean = ScoreFunctionFactory.create_score_function(eff_scorefxn_name)
 
-    if not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {shell_cutoff}).")
+    shell_cutoff = validate_shell_cutoff(shell_cutoff)
     if local_relax and full_relax:
         raise ValueError("Cannot specify both local_relax and full_relax.")
 
@@ -367,7 +366,7 @@ def define_protocol(
         "scorefxn_name": eff_scorefxn_name,
         "base_scorefxn_torsion": base_scorefxn_torsion,
         "base_scorefxn_cartesian": base_scorefxn_cartesian,
-        "verbose_constraints_once": bool(verbose and detailed),
+        "constraint_log_mode": "once" if (verbose and detailed) else "none",
         "detailed": detailed,
         "verbose": False,
     }
@@ -706,7 +705,6 @@ def define_protocol(
         print_mutation_ensemble_report(results, has_interface=do_iface)
 
     best = min(results, key=lambda e: e["ddg"])
-    prepared.pose = best["pose"]
 
     return {
         "variants": results,
@@ -999,8 +997,7 @@ def main() -> None:
     validate_relax_cli_args(args)
     if not (args.mutate or args.saturate):
         raise ValueError("Specify at least one of --mutate or --saturate.")
-    if not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0:
-        raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
+    validate_shell_cutoff(args.shell_cutoff)
     is_multi_variant = bool(args.saturate) or (
         bool(args.mutate) and len(parse_mutate_variants(args.mutate)) > 1
     )

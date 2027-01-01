@@ -572,3 +572,34 @@ class TestAuditHardeningCLI:
 
         found = resolve_input_files(None, str(bracket_dir))
         assert found == [str(p1), str(p2)]
+
+    def test_shared_numeric_validators(self) -> None:
+        from core.cli import (
+            validate_finite_float,
+            validate_positive_int,
+            validate_shell_cutoff,
+        )
+
+        assert validate_finite_float(2.5, "x") == 2.5
+        assert validate_finite_float(0.0, "x", allow_zero=True) == 0.0
+        for bad in (0.0, -1.0, float("nan"), float("inf")):
+            with pytest.raises(ValueError, match="x must be > 0 and finite"):
+                validate_finite_float(bad, "x")
+        for bad in (-0.1, float("nan"), float("-inf")):
+            with pytest.raises(ValueError, match="x must be >= 0 and finite"):
+                validate_finite_float(bad, "x", allow_zero=True)
+
+        assert validate_shell_cutoff(None) is None
+        assert validate_shell_cutoff(6.0) == 6.0
+        assert validate_shell_cutoff(0.0, allow_zero=True) == 0.0
+        with pytest.raises(ValueError, match="--shell-cutoff"):
+            validate_shell_cutoff(0.0)
+        with pytest.raises(ValueError, match="--shell-cutoff"):
+            validate_shell_cutoff(-1.0, allow_zero=True)
+
+        assert validate_positive_int(3, "num_clones") == 3
+        assert validate_positive_int(0, "top_n", minimum=0) == 0
+        with pytest.raises(ValueError, match="num_clones must be >= 1"):
+            validate_positive_int(0, "num_clones")
+        with pytest.raises(ValueError, match="top_n must be >= 0"):
+            validate_positive_int(-1, "top_n", minimum=0)

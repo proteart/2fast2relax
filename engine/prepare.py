@@ -282,6 +282,9 @@ def _resolve_colliding_params(
     return resolved
 
 
+_INIT_STATE: dict[str, object] = {}
+
+
 def init_pyrosetta(
     extra_params: list[str] | None = None,
     *,
@@ -293,7 +296,24 @@ def init_pyrosetta(
     Initialize PyRosetta with multithreading, water retention, rotamer flags,
     and muted log channels.
     """
+    norm_threads = int(threads)
+    norm_flags = str(extra_flags or "").strip()
     if pyrosetta.rosetta.basic.was_init_called():
+        if _INIT_STATE:
+            mismatches: list[str] = []
+            if _INIT_STATE.get("threads") != norm_threads:
+                mismatches.append(
+                    f"threads={norm_threads} (initialized with {_INIT_STATE['threads']})"
+                )
+            if _INIT_STATE.get("extra_flags") != norm_flags:
+                mismatches.append(
+                    f"extra_flags={norm_flags!r} (initialized with {_INIT_STATE['extra_flags']!r})"
+                )
+            if mismatches:
+                print_warn(
+                    "PyRosetta is already initialized in this process; ignoring mismatched "
+                    + ", ".join(mismatches)
+                )
         if seed is not None:
             pyrosetta.rosetta.numeric.random.rg().set_seed(int(seed))
         return
@@ -314,13 +334,13 @@ def init_pyrosetta(
     tail_parts: list[str] = []
     if seed is not None:
         tail_parts.append(f"-run:constant_seed -run:jran {int(seed)}")
-    if extra_flags.strip():
-        tail_parts.append(extra_flags.strip())
+    if norm_flags:
+        tail_parts.append(norm_flags)
     extra_tail = (" " + " ".join(tail_parts)) if tail_parts else ""
 
     mute_flags = " ".join(PYROSETTA_MUTE_CHANNELS)
     init(
-        f"-multithreading:total_threads {threads} "
+        f"-multithreading:total_threads {norm_threads} "
         "-ignore_waters false -ignore_zero_occupancy false "
         f"{extra_res_flag}"
         "-ex1 -extrachi_cutoff 18 "
@@ -328,6 +348,8 @@ def init_pyrosetta(
         f"-mute {mute_flags}{extra_tail}",
         silent=True,
     )
+    _INIT_STATE["threads"] = norm_threads
+    _INIT_STATE["extra_flags"] = norm_flags
     _LOADED_INIT_PARAMS.update(os.path.abspath(p) for p in raw_params)
 
 

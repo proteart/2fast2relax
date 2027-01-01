@@ -986,6 +986,47 @@ def normalize_prepare_kwargs(prepare_kwargs: dict | None) -> dict:
     return prep_kw
 
 
+def validate_finite_float(
+    value: float,
+    label: str,
+    *,
+    allow_zero: bool = False,
+) -> float:
+    """Validate that a numeric argument is finite and > 0 (or >= 0 when allow_zero=True)."""
+    val = float(value)
+    if allow_zero:
+        if not math.isfinite(val) or val < 0.0:
+            raise ValueError(f"{label} must be >= 0 and finite (got {value}).")
+    else:
+        if not math.isfinite(val) or val <= 0.0:
+            raise ValueError(f"{label} must be > 0 and finite (got {value}).")
+    return val
+
+
+def validate_shell_cutoff(
+    value: float | None,
+    *,
+    allow_zero: bool = False,
+) -> float | None:
+    """Validate optional --shell-cutoff (finite > 0 by default, or >= 0 for score)."""
+    if value is None:
+        return None
+    return validate_finite_float(value, "--shell-cutoff", allow_zero=allow_zero)
+
+
+def validate_positive_int(
+    value: int,
+    label: str,
+    *,
+    minimum: int = 1,
+) -> int:
+    """Validate that an integer argument is >= minimum."""
+    val = int(value)
+    if val < minimum:
+        raise ValueError(f"{label} must be >= {minimum} (got {value}).")
+    return val
+
+
 def validate_relax_cli_args(args: argparse.Namespace) -> None:
     """Validate common numeric CLI arguments across PyRosetta protocol scripts."""
     shell_cutoff = getattr(args, "shell_cutoff", None)
@@ -993,12 +1034,8 @@ def validate_relax_cli_args(args: argparse.Namespace) -> None:
         raise ValueError(f"--shell-cutoff must be a finite number (got {shell_cutoff}).")
 
     interface_cutoff = getattr(args, "interface_cutoff", None)
-    if interface_cutoff is not None and (
-        not math.isfinite(float(interface_cutoff)) or float(interface_cutoff) <= 0.0
-    ):
-        raise ValueError(
-            f"--interface-cutoff must be a finite number > 0 (got {interface_cutoff})."
-        )
+    if interface_cutoff is not None:
+        validate_finite_float(interface_cutoff, "--interface-cutoff", allow_zero=False)
 
     relax_scale = getattr(args, "relax_scale", None)
     if relax_scale is not None:
@@ -1012,64 +1049,48 @@ def validate_relax_cli_args(args: argparse.Namespace) -> None:
         raise ValueError("--torsion-iterations and --cartesian-iterations must be >= 0.")
 
     tolerance = getattr(args, "tolerance", None)
-    if tolerance is not None and (not math.isfinite(float(tolerance)) or float(tolerance) < 0.0):
-        raise ValueError(f"--tolerance must be a finite number >= 0 (got {tolerance}).")
+    if tolerance is not None:
+        validate_finite_float(tolerance, "--tolerance", allow_zero=True)
 
     top = getattr(args, "top", None)
-    if top is not None and int(top) < 0:
-        raise ValueError(f"--top must be >= 0 (got {top}).")
+    if top is not None:
+        validate_positive_int(top, "--top", minimum=0)
 
     min_ddg = getattr(args, "min_ddg", None)
-    if min_ddg is not None and (not math.isfinite(float(min_ddg)) or float(min_ddg) < 0.0):
-        raise ValueError(f"--min-ddg must be a finite number >= 0 (got {min_ddg}).")
+    if min_ddg is not None:
+        validate_finite_float(min_ddg, "--min-ddg", allow_zero=True)
 
     tether_stddev = getattr(args, "tether_stddev", None)
-    if tether_stddev is not None and (
-        not math.isfinite(float(tether_stddev)) or float(tether_stddev) <= 0.0
-    ):
-        raise ValueError(f"--tether-stddev must be a finite number > 0 (got {tether_stddev}).")
+    if tether_stddev is not None:
+        validate_finite_float(tether_stddev, "--tether-stddev", allow_zero=False)
 
     tether_offset = getattr(args, "tether_offset", None)
-    if tether_offset is not None and (
-        not math.isfinite(float(tether_offset)) or float(tether_offset) <= 0.0
-    ):
-        raise ValueError(f"--tether-offset must be a finite number > 0 (got {tether_offset}).")
+    if tether_offset is not None:
+        validate_finite_float(tether_offset, "--tether-offset", allow_zero=False)
 
     clones = getattr(args, "clones", None)
-    if clones is not None and int(clones) < 1:
-        raise ValueError(f"--clones must be >= 1 (got {clones}).")
+    if clones is not None:
+        validate_positive_int(clones, "--clones", minimum=1)
 
     translation_jitter = getattr(args, "translation_jitter", None)
-    if translation_jitter is not None and (
-        not math.isfinite(float(translation_jitter)) or float(translation_jitter) < 0.0
-    ):
-        raise ValueError(
-            f"--translation-jitter must be a finite number >= 0 (got {translation_jitter})."
-        )
+    if translation_jitter is not None:
+        validate_finite_float(translation_jitter, "--translation-jitter", allow_zero=True)
 
     rotation_jitter = getattr(args, "rotation_jitter", None)
-    if rotation_jitter is not None and (
-        not math.isfinite(float(rotation_jitter)) or float(rotation_jitter) < 0.0
-    ):
-        raise ValueError(f"--rotation-jitter must be a finite number >= 0 (got {rotation_jitter}).")
+    if rotation_jitter is not None:
+        validate_finite_float(rotation_jitter, "--rotation-jitter", allow_zero=True)
 
     jitter_scale = getattr(args, "jitter_scale", None)
-    if jitter_scale is not None and (
-        not math.isfinite(float(jitter_scale)) or float(jitter_scale) < 0.0
-    ):
-        raise ValueError(f"--jitter-scale must be a finite number >= 0 (got {jitter_scale}).")
+    if jitter_scale is not None:
+        validate_finite_float(jitter_scale, "--jitter-scale", allow_zero=True)
 
     separation = getattr(args, "separation", None)
-    if separation is not None and (
-        not math.isfinite(float(separation)) or float(separation) <= 0.0
-    ):
-        raise ValueError(f"--separation must be a finite number > 0 (got {separation}).")
+    if separation is not None:
+        validate_finite_float(separation, "--separation", allow_zero=False)
 
     distance_scale = getattr(args, "distance_scale", None)
-    if distance_scale is not None and (
-        not math.isfinite(float(distance_scale)) or float(distance_scale) <= 0.0
-    ):
-        raise ValueError(f"--distance-scale must be a finite number > 0 (got {distance_scale}).")
+    if distance_scale is not None:
+        validate_finite_float(distance_scale, "--distance-scale", allow_zero=False)
 
     distances = getattr(args, "distances", None)
     if distances is not None:
