@@ -16,6 +16,7 @@ from core.cli import (
     add_scorefunction_flag,
     add_verbosity_flags,
     extract_prepare_kwargs,
+    format_elapsed,
     normalize_prepare_kwargs,
     parse_chain_group,
     resolve_input_files,
@@ -34,15 +35,19 @@ from core.constants import (
 )
 from engine import (
     BatchExporter,
+    PreparedPose,
     build_score_export,
     compare_interface_metrics,
     compute_dock_metrics,
     compute_per_residue_energies,
     compute_pose_ddg,
+    discover_rosetta_params,
     emit_export,
     extract_subpose_by_chains,
-    format_elapsed,
     format_prep_summary_lines,
+    format_scorefunction_label,
+    init_pyrosetta,
+    prepare_pose,
     print_interface_comparison,
     print_per_residue_energy_report,
     print_pose_ddg_report,
@@ -51,13 +56,6 @@ from engine import (
     score_and_report_dry,
     score_pose_dry,
 )
-from engine.prepare import (
-    PreparedPose,
-    discover_rosetta_params,
-    init_pyrosetta,
-    prepare_pose,
-)
-from engine.reporting import format_scorefunction_label
 
 __all__ = [
     "define_protocol",
@@ -77,11 +75,9 @@ def define_protocol(
     top_n: int = 25,
     shell_cutoff: float = DDG_LOCAL_SHELL_CUTOFF,
     min_abs_ddg: float = DDG_MIN_ABS_THRESHOLD,
-    detailed: bool = False,
     verbose: bool = True,
 ) -> dict:
     """Score a single dry/hydrated pose, or compute whole-pose and per-residue ΔΔG (Mut - WT)."""
-    del detailed
     if not math.isfinite(float(shell_cutoff)) or float(shell_cutoff) < 0.0:
         raise ValueError(f"--shell-cutoff must be a finite number >= 0 (got {shell_cutoff}).")
     eff_scorefxn_name = scorefxn_name or prepared_wt.scorefxn_name or SCORE_DEFAULT_SCOREFXN
@@ -159,9 +155,7 @@ def define_protocol(
                 include_waters=include_waters,
             )
             if verbose:
-                print_interface_comparison(
-                    f"{''.join(resolved_a)}-{''.join(resolved_b)}", iface_metrics
-                )
+                print_interface_comparison(iface_metrics)
 
         return {
             "mode": "single",
@@ -229,9 +223,7 @@ def define_protocol(
         )
         iface_comparison = compare_interface_metrics(wt_iface, mut_iface)
         if verbose:
-            print_interface_comparison(
-                f"{''.join(resolved_a)}-{''.join(resolved_b)}", wt_iface, mut_iface
-            )
+            print_interface_comparison(wt_iface, mut_iface)
 
     return {
         "mode": "ddg",
@@ -257,7 +249,7 @@ def run_protocol(
     prep_kw = normalize_prepare_kwargs(prepare_kwargs)
     proto_kw = dict(protocol_kwargs or {})
     proto_kw.setdefault("verbose", prep_kw.get("verbose", True))
-    detailed = bool(proto_kw.setdefault("detailed", prep_kw.get("detailed", False)))
+    proto_kw.pop("detailed", None)
     verbose = bool(proto_kw["verbose"])
     is_batch = _exporter is not None and _exporter.is_batch
 
@@ -275,8 +267,6 @@ def run_protocol(
             threads=prep_kw.get("threads", 1),
             seed=prep_kw.get("seed"),
             extra_flags=prep_kw.get("extra_flags", ""),
-            verbose=verbose,
-            detailed=detailed,
         )
 
     load_kw = {
@@ -442,7 +432,6 @@ def main() -> None:
         "top_n": args.top,
         "shell_cutoff": args.shell_cutoff,
         "min_abs_ddg": args.min_ddg,
-        "detailed": bool(args.verbose),
         "verbose": not args.quiet,
     }
 

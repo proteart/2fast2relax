@@ -431,8 +431,6 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     assert "['A']" not in out_sum
 
     print_dissociation_summary_report(
-        "AB",
-        2,
         [{"distance": 0.0, "mean_dg": -10.0, "sd_dg": 0.5}],
         {
             "mean_bound_dg_reu": -10.0,
@@ -442,7 +440,6 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
             "mean_auc_reu_ang": -20.0,
             "sd_auc_reu_ang": 1.0,
         },
-        250.0,
     )
     out_diss = capsys.readouterr().out
     assert "=== PER-DISTANCE DISSOCIATION ANALYSIS SUMMARY ===\n\n" in out_diss
@@ -451,7 +448,6 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
     assert "> Bound ΔG" in out_diss
 
     print_dock_summary_report(
-        "AB",
         [
             {
                 "clone": 1,
@@ -570,13 +566,13 @@ def test_standardized_report_printers(capsys: pytest.CaptureFixture[str]) -> Non
         "hbond_bb": -1.0,
         "fa_rep": 8.0,
     }
-    print_interface_comparison("AB", wt_m)
+    print_interface_comparison(wt_m)
     out_ic1 = capsys.readouterr().out
     assert "=== INTERFACE METRICS ===\n\n" in out_ic1
     assert "> Interface energy" in out_ic1
 
     mut_m = {**wt_m, "interface_energy": -12.0}
-    print_interface_comparison("AB", wt_m, mut_m)
+    print_interface_comparison(wt_m, mut_m)
     out_ic2 = capsys.readouterr().out
     assert "=== INTERFACE ΔΔG COMPARISON ===\n\n" in out_ic2
     assert "Wildtype" in out_ic2
@@ -613,7 +609,7 @@ def test_init_pyrosetta_is_silent_and_mutes_init_tracers(
         prepare_mod = importlib.import_module("engine.prepare")
         monkeypatch.setattr(prepare_mod, "init", _fake_init)
         monkeypatch.setattr(pyrosetta.rosetta.basic, "was_init_called", lambda: False)
-        prepare_mod.init_pyrosetta(verbose=False)
+        prepare_mod.init_pyrosetta()
     else:
         placeholder = type("_Placeholder", (), {})
 
@@ -659,7 +655,7 @@ def test_init_pyrosetta_is_silent_and_mutes_init_tracers(
             for mod_name in submodules:
                 monkeypatch.setitem(sys.modules, mod_name, _StubModule(mod_name))
             prepare_mod = importlib.import_module("engine.prepare")
-            prepare_mod.init_pyrosetta(verbose=False)
+            prepare_mod.init_pyrosetta()
         finally:
             for name in list(sys.modules):
                 if name.startswith("engine.") and name not in saved_engine_mods:
@@ -1604,7 +1600,7 @@ def test_print_dissociation_summary_report_empty_is_noop(
 ) -> None:
     from engine.reporting import print_dissociation_summary_report
 
-    print_dissociation_summary_report("AB", 3, [], {}, 250.0)
+    print_dissociation_summary_report([], {})
     assert capsys.readouterr().out == ""
 
 
@@ -1622,7 +1618,7 @@ def test_print_interface_comparison_handles_float_nres_int(
         "fa_rep": 8.0,
     }
     mut_m = {**wt_m, "nres_int": 23.0}
-    print_interface_comparison("AB", wt_m, mut_m)
+    print_interface_comparison(wt_m, mut_m)
     out = capsys.readouterr().out
     assert "Interface residues" in out
     assert "+3" in out

@@ -766,8 +766,8 @@ def test_pyrosetta_water_pruning_metal_cyz_and_his_tautomer(tmp_path: Path) -> N
     pytest.importorskip("pyrosetta")
 
     from core.grid_nodes import build_mock_pdb
-    from engine.constraints import is_water
     from engine.prepare import prepare_pose
+    from engine.primitives import is_water
 
     pdb_path = tmp_path / "metal_water_mock.pdb"
     pdb_path.write_text(

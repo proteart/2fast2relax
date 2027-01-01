@@ -71,10 +71,10 @@ def test_water_residues_derived_from_rosetta_constants() -> None:
 def test_digit_chain_123_ambiguity_fixed() -> None:
     pytest.importorskip("pyrosetta")
     from engine import (
-        _parse_site_fields,
         pdb_labels_to_indices,
         resolve_site_token,
     )
+    from engine.primitives import _parse_site_fields
 
     assert _parse_site_fields("123") == ("num", ("123", None))
     assert _parse_site_fields("1:23") == ("colon", ("1", None, "23", None))
@@ -224,7 +224,7 @@ def test_disulfide_subpose_and_quiet_score(tmp_path: Path) -> None:
     from engine.prepare import init_pyrosetta, prepare_pose
     from engine.scoring import compute_dock_metrics, score_pose_dry
 
-    init_pyrosetta(verbose=False)
+    init_pyrosetta()
 
     # Build a 2-chain complex (chains E and I) with a disulfide bond involving residue 1
     pose = pyrosetta.pose_from_sequence("CAAAAC/AAAAAA")
@@ -732,7 +732,7 @@ def test_apply_point_mutations_preserves_terminus_variants() -> None:
     from engine.prepare import init_pyrosetta
     from engine.scoring import create_base_scorefunctions
 
-    init_pyrosetta(verbose=False)
+    init_pyrosetta()
     pose = pyrosetta.pose_from_sequence("CGTPQ")
     sfxn_t, _ = create_base_scorefunctions("ref2015_cart")
 
@@ -1074,7 +1074,7 @@ def test_compute_dock_metrics_non_protein_finite_rmsd(tmp_path: Path) -> None:
     from engine.prepare import init_pyrosetta
     from engine.scoring import compute_dock_metrics, create_base_scorefunctions
 
-    init_pyrosetta(verbose=False)
+    init_pyrosetta()
     dna_pdb = tmp_path / "dna_wc.pdb"
     dna_pdb.write_text(build_mock_pdb(["dna_wc"]), encoding="utf-8")
     pose = pyrosetta.pose_from_pdb(str(dna_pdb))

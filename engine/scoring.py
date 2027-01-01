@@ -30,10 +30,8 @@ from core.constants import (
     RNA_TORSION,
     SCORE_DEFAULT_SCOREFXN,
 )
-from engine.constraints import is_chromophore, is_ligand, is_metal, is_water
 from engine.operations import (
     _get_disulfide_pairs,
-    _residue_display_label,
     _restore_disulfides,
     delete_residues_fast,
     extract_subpose_by_chains,
@@ -44,6 +42,13 @@ from engine.operations import (
     partition_interface_waters,
     residue_composition,
     residue_pdb_key,
+)
+from engine.primitives import (
+    _residue_display_label,
+    is_chromophore,
+    is_ligand,
+    is_metal,
+    is_water,
 )
 from engine.primitives import (
     compute_dissociation_metrics as compute_dissociation_metrics,

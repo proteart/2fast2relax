@@ -32,6 +32,7 @@ from core.cli import (
     check_unique_output_paths,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
+    format_elapsed,
     infer_output_ext,
     input_stem,
     normalize_prepare_kwargs,
@@ -81,10 +82,10 @@ from engine import (
     compute_interface_metrics,
     dump_prepared_pose,
     emit_export,
-    format_elapsed,
     format_prep_summary_lines,
     get_secondary_structure,
     perturb_jump,
+    print_interface_fold_tree,
     print_interface_iteration_report,
     print_interface_summary_report,
     resolve_base_scorefunctions,
@@ -102,7 +103,6 @@ from engine.prepare import (
     PreparedPose,
     build_interface_fold_tree,
     prepare_pose,
-    print_interface_fold_tree,
 )
 from engine.reporting import (
     format_jitter_line,

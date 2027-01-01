@@ -26,18 +26,13 @@ from core.constants import (
     NATIVE_PTM_RESIDUES,
     POCKET_RESIDUE_DISTANCE_CUTOFF,
 )
-from engine.constraints import (
-    collect_interface_residues,
+from engine.constraints import collect_interface_residues
+from engine.primitives import (
+    _parse_site_fields,
     is_chromophore,
     is_ligand,
     is_metal,
     is_water,
-)
-from engine.primitives import (
-    _parse_site_fields as _parse_site_fields,
-)
-from engine.primitives import (
-    _residue_display_label as _residue_display_label,
 )
 
 
@@ -763,30 +758,13 @@ def resolve_mobility_selection(
             raise ValueError("No valid residues resolved from --mobile-residues.")
         base_set = set(resolved)
 
-    class_tokens = {
-        "protein",
-        "proteins",
-        "ligand",
-        "ligands",
-        "metal",
-        "metals",
-        "water",
-        "waters",
-        "solvent",
-        "nucleic",
-        "nucleics",
-        "dna",
-        "rna",
-        "chromophore",
-        "chromophores",
-        "polymer",
-        "polymers",
-    }
     fixed_set: set[int] = set()
     if fixed_labels:
         resolved_fixed = pdb_labels_to_indices(pose, fixed_labels, verbose=verbose)
         has_discrete = any(
-            tok.strip().lower() not in class_tokens for tok in fixed_labels if tok.strip()
+            tok.strip().lower() not in _RESIDUE_CLASS_ALIAS_MAP
+            for tok in fixed_labels
+            if tok.strip()
         )
         if not resolved_fixed and has_discrete:
             raise ValueError("No valid residues resolved from --fixed-residues.")
@@ -822,6 +800,27 @@ def resolve_mobility_selection(
     return base_set
 
 
+_RESIDUE_CLASS_ALIAS_MAP: dict[str, str] = {
+    "protein": "protein",
+    "proteins": "protein",
+    "ligand": "ligand",
+    "ligands": "ligand",
+    "metal": "metal",
+    "metals": "metal",
+    "water": "water",
+    "waters": "water",
+    "solvent": "water",
+    "nucleic": "nucleic",
+    "nucleics": "nucleic",
+    "dna": "dna",
+    "rna": "rna",
+    "chromophore": "chromophore",
+    "chromophores": "chromophore",
+    "polymer": "polymer",
+    "polymers": "polymer",
+}
+
+
 def pdb_labels_to_indices(
     pose: Pose,
     labels: Iterable[str],
@@ -845,25 +844,6 @@ def pdb_labels_to_indices(
     seen: set[int] = set()
 
     res_sets = get_residue_sets(pose)
-    class_aliases: dict[str, set[int]] = {
-        "protein": res_sets["protein"],
-        "proteins": res_sets["protein"],
-        "ligand": res_sets["ligand"],
-        "ligands": res_sets["ligand"],
-        "metal": res_sets["metal"],
-        "metals": res_sets["metal"],
-        "water": res_sets["water"],
-        "waters": res_sets["water"],
-        "solvent": res_sets["water"],
-        "nucleic": res_sets["nucleic"],
-        "nucleics": res_sets["nucleic"],
-        "dna": res_sets["dna"],
-        "rna": res_sets["rna"],
-        "chromophore": res_sets["chromophore"],
-        "chromophores": res_sets["chromophore"],
-        "polymer": res_sets["polymer"],
-        "polymers": res_sets["polymer"],
-    }
 
     def _add_idx(idx: int, label_desc: str) -> None:
         if idx > 0:
@@ -879,8 +859,9 @@ def pdb_labels_to_indices(
             continue
 
         low_tok = tok.lower()
-        if low_tok in class_aliases:
-            matched = sorted(class_aliases[low_tok])
+        class_key = _RESIDUE_CLASS_ALIAS_MAP.get(low_tok)
+        if class_key is not None:
+            matched = sorted(res_sets[class_key])
             if not matched and verbose:
                 print_warn(f"No '{tok}' residues found in pose")
             for r_idx in matched:

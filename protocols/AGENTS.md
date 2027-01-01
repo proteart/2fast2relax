@@ -36,7 +36,7 @@
 
 - **Every protocol module** exposes a top-level `def main()`, matched 1-to-1 with `pyproject.toml:[project.scripts]`, `tests/test_architecture.py:PROTOCOL_MODULES`, and `.github/workflows/ci.yml`.
 - **PyRosetta protocols (`relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`):** `__all__ = ["define_protocol", "run_protocol"]`.
-- **`process.py`:** Re-exports `setup`/`core` helpers in `__all__` (`consolidate_and_renumber_waters`, `fetch_ccd_template_mol`, `generate_rosetta_params`, `get_metal_aware_variants`, `parse_rosetta_params`, `prepare_cleaned_solute`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`, `standardize_solute_topology`, `windows_to_wsl_path`, `wrap_waters_minimum_image`).
+- **`process.py`:** `__all__ = ["main"]`.
 - **`cyzpatch.py`:** `get_cyz_params_path`, `apply_cyz_patch`, `main`.
 - **`audit.py`:** `StepResult`, `MockScenario`, `build_mock_scenario`, `fetch_1atp_cif`, `validate_log_contracts`, `validate_csv_and_json`, `validate_physics_bounds`, `run_audit`, `main`.
 - **`merge.py`:** `MergeResult`, `SKIP_DIRS`, `SKIP_DIR_GLOBS`, `SKIP_FILE_GLOBS`, `resolve_repo_root`, `merge_repository`, `main`.

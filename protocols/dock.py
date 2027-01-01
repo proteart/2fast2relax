@@ -34,6 +34,7 @@ from core.cli import (
     check_unique_output_paths,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
+    format_elapsed,
     infer_output_ext,
     input_stem,
     is_cif_path,
@@ -92,7 +93,6 @@ from engine import (
     dump_prepared_pose,
     emit_export,
     extract_subpose_by_chains,
-    format_elapsed,
     format_prep_summary_lines,
     format_rmsd_summary_lines,
     get_jump_map,
@@ -104,6 +104,7 @@ from engine import (
     pdb_labels_to_indices,
     perturb_jump,
     print_dock_summary_report,
+    print_interface_fold_tree,
     rank_dock_poses,
     resolve_base_scorefunctions,
     resolve_clone_interface_setup,
@@ -121,7 +122,6 @@ from engine.prepare import (
     PreparedPose,
     build_interface_fold_tree,
     prepare_pose,
-    print_interface_fold_tree,
 )
 from engine.reporting import (
     format_jitter_line,
@@ -648,7 +648,6 @@ def define_protocol(
     show_detail = bool(verbose and detailed)
     show_stream = bool(verbose and not detailed)
 
-    interface_name = f"{''.join(group_a)}-{''.join(group_b)}"
     _, jump_a_id, jump_b_id = build_interface_fold_tree(
         pose,
         prepared.virtual_root,
@@ -985,7 +984,6 @@ def define_protocol(
             *format_rmsd_summary_lines(rmsd_map),
         ]
         print_dock_summary_report(
-            interface_name,
             ranked,
             top_n=top_n,
             winner_rows=winner_rows,

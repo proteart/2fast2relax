@@ -28,7 +28,7 @@ from pyrosetta.rosetta.core.scoring import ScoreFunction
 from pyrosetta.rosetta.utility import vector1_core_chemical_VariantType
 
 from core.cli import is_cif_path, windows_to_wsl_path
-from core.console import pluralize, print_section, print_warn
+from core.console import print_warn
 from core.constants import (
     METAL_COORDINATION_CUTOFF,
     METAL_COORDINATION_PREFILTER_PAD,
@@ -42,18 +42,19 @@ from core.constants import (
     WATER_MIN_POLAR_RESIDUES,
     WATER_POLAR_ELEMENTS,
 )
-from engine.constraints import (
-    is_chromophore,
-    is_ligand,
-    is_metal,
-    is_water,
-)
 from engine.operations import (
     delete_residues_fast,
     get_coordinating_residues,
     get_pocket_residues,
     is_ptm,
 )
+from engine.primitives import (
+    is_chromophore,
+    is_ligand,
+    is_metal,
+    is_water,
+)
+from engine.reporting import _summarize_chain_tags, print_interface_fold_tree
 from engine.scoring import create_base_scorefunctions
 from engine.structures import (
     discover_fixed_chromophore_remarks,
@@ -287,14 +288,11 @@ def init_pyrosetta(
     threads: int = 1,
     seed: int | None = None,
     extra_flags: str = "",
-    verbose: bool = True,
-    detailed: bool = False,
 ) -> None:
     """
     Initialize PyRosetta with multithreading, water retention, rotamer flags,
     and muted log channels.
     """
-    del verbose, detailed
     if pyrosetta.rosetta.basic.was_init_called():
         if seed is not None:
             pyrosetta.rosetta.numeric.random.rg().set_seed(int(seed))
@@ -333,14 +331,8 @@ def init_pyrosetta(
     _LOADED_INIT_PARAMS.update(os.path.abspath(p) for p in raw_params)
 
 
-def init_pymol_mover(
-    keep_history: bool = True,
-    verbose: bool = True,
-    *,
-    detailed: bool = False,
-) -> PyMOLMover:
+def init_pymol_mover(keep_history: bool = True) -> PyMOLMover:
     """Create and configure a PyMOLMover."""
-    del verbose, detailed
     pmm = PyMOLMover()
     pmm.keep_history(keep_history)
     return pmm
@@ -349,9 +341,6 @@ def init_pymol_mover(
 def load_pose(
     input_pdb_path: str,
     extra_params: Iterable[str] | None = None,
-    verbose: bool = True,
-    *,
-    detailed: bool = False,
 ) -> Pose:
     """Load a pose from PDB, registering any post-init .params on PoseResidueTypeSet if needed."""
     params_list = [p for p in (extra_params or ()) if os.path.isfile(p)]
@@ -418,7 +407,6 @@ def load_pose(
     if pose.total_residue() == 0:
         raise ValueError(f"Loaded empty pose (0 residues) from {input_pdb_path}.")
 
-    del verbose, detailed
     return pose
 
 
@@ -429,9 +417,7 @@ def strip_non_interacting_waters(
     min_polar_residues: int = WATER_MIN_POLAR_RESIDUES,
     polar_only: bool = True,
     polar_elements: tuple[str, ...] = WATER_POLAR_ELEMENTS,
-    verbose: bool = True,
     *,
-    detailed: bool = False,
     counts_out: list[int] | None = None,
 ) -> Pose:
     """
@@ -441,7 +427,6 @@ def strip_non_interacting_waters(
          `min_polar_residues` distinct non-water residues (protein, DNA/RNA, or ligands).
     Singly-bound surface waters and isolated bulk waters are stripped.
     """
-    del verbose, detailed
     pose.update_residue_neighbors()
     polar_set = {el.upper() for el in polar_elements}
 
@@ -603,38 +588,6 @@ def build_fold_tree(pose: Pose, virtual_root: int) -> FoldTree:
     pose.fold_tree(ft)
 
     return ft
-
-
-def print_interface_fold_tree(pose: Pose, virtual_root: int) -> None:
-    """Print non-water FoldTree jumps under an INTERFACE FOLD TREE section."""
-    ft = pose.fold_tree()
-    pdb_info = pose.pdb_info()
-
-    def _chain_of(res_idx: int) -> str:
-        return pdb_info.chain(res_idx) if pdb_info is not None else str(pose.chain(res_idx))
-
-    water_jumps = 0
-    jump_rows: list[tuple[str, str, str]] = []
-    for j in range(1, ft.num_jump() + 1):
-        edge = ft.jump_edge(j)
-        start = edge.start()
-        stop = edge.stop()
-        if stop < virtual_root and is_water(pose.residue(stop)):
-            water_jumps += 1
-            continue
-        start_chain = _chain_of(start) if start < virtual_root else "virtual"
-        stop_chain = _chain_of(stop) if stop < virtual_root else "virtual"
-        jump_rows.append((f"Jump {j}", f"{start_chain} ({start})", f"{stop_chain} ({stop})"))
-    if not jump_rows and not water_jumps:
-        return
-    print_section("INTERFACE FOLD TREE")
-    if jump_rows:
-        j_w = max(len(jlbl) for jlbl, _, _ in jump_rows)
-        l_w = max(len(left) for _, left, _ in jump_rows)
-        for jlbl, left, right in jump_rows:
-            print(f"{jlbl:<{j_w}} : {left:<{l_w}} -> {right}", flush=True)
-    if water_jumps:
-        print(f"(+ {pluralize(water_jumps, 'structural water jump')} omitted)", flush=True)
 
 
 def build_interface_fold_tree(
@@ -836,7 +789,6 @@ def deprotonate_all_coordinating_residues(
     deprotonate_residues: tuple[str, ...] = METAL_DEPROTONATE_RESIDUES,
     verbose: bool = True,
     *,
-    detailed: bool = False,
     swaps_out: list[tuple[int, str, str]] | None = None,
 ) -> Pose:
     """
@@ -848,7 +800,6 @@ def deprotonate_all_coordinating_residues(
     Backbone carbonyl/amide coordination, waters, ligands, and neutral hydroxyls
     (SER/THR/TYR unless opted in) are left untouched.
     """
-    del detailed
     metal_indices = [
         i
         for i in range(1, pose.total_residue() + 1)
@@ -1018,54 +969,6 @@ def deprotonate_all_coordinating_residues(
     return pose
 
 
-def _summarize_chain_tags(pose: Pose, chain_starts: list[int], chain_ends: list[int]) -> list[str]:
-    """Build compact per-chain summary tags like 'A (185 protein)', 'C (ATP)', or 'E (18 HOH)'."""
-    pdb_info = pose.pdb_info()
-    tags: list[str] = []
-    for i, (start, end) in enumerate(zip(chain_starts, chain_ends, strict=True), start=1):
-        res_indices = [r for r in range(start, end + 1) if not pose.residue(r).is_virtual_residue()]
-        if not res_indices:
-            continue
-        cid = pdb_info.chain(res_indices[0]).strip() if pdb_info is not None else str(i)
-        n_prot = 0
-        n_dna = 0
-        n_rna = 0
-        n_wat = 0
-        het_names: list[str] = []
-        for r in res_indices:
-            res = pose.residue(r)
-            if is_water(res):
-                n_wat += 1
-            elif res.is_DNA():
-                n_dna += 1
-            elif res.is_RNA():
-                n_rna += 1
-            elif res.is_protein() and not is_chromophore(res):
-                n_prot += 1
-            else:
-                het_names.append(res.name3().strip())
-        total = len(res_indices)
-        if n_wat == total:
-            tags.append(f"{cid} ({total} HOH)")
-        elif n_prot == total:
-            tags.append(f"{cid} ({total} protein)")
-        elif n_dna == total:
-            tags.append(f"{cid} ({total} DNA)")
-        elif n_rna == total:
-            tags.append(f"{cid} ({total} RNA)")
-        elif len(het_names) == total:
-            uniq = list(dict.fromkeys(het_names))
-            if total == 1:
-                tags.append(f"{cid} ({uniq[0]})")
-            elif len(uniq) == 1:
-                tags.append(f"{cid} ({total} {uniq[0]})")
-            else:
-                tags.append(f"{cid} ({','.join(uniq)})")
-        else:
-            tags.append(f"{cid} ({pluralize(total, 'residue')})")
-    return tags
-
-
 def prepare_pose(
     input_pdb: str,
     *,
@@ -1109,18 +1012,12 @@ def prepare_pose(
             threads=threads,
             seed=seed,
             extra_flags=extra_flags,
-            verbose=verbose,
-            detailed=detailed,
         )
     elif seed is not None:
         pyrosetta.rosetta.numeric.random.rg().set_seed(int(seed))
 
-    pmm = (
-        init_pymol_mover(keep_history=True, verbose=verbose, detailed=detailed)
-        if use_pymol
-        else None
-    )
-    pose = load_pose(input_pdb_path, extra_params=extra_params, verbose=verbose, detailed=detailed)
+    pmm = init_pymol_mover(keep_history=True) if use_pymol else None
+    pose = load_pose(input_pdb_path, extra_params=extra_params)
 
     waters_kept = 0
     waters_removed = 0
@@ -1140,8 +1037,6 @@ def prepare_pose(
             metal_cutoff=metal_cutoff,
             min_polar_residues=min_polar_residues,
             polar_only=polar_only,
-            verbose=verbose,
-            detailed=detailed,
             counts_out=wat_counts,
         )
         waters_kept, waters_removed = wat_counts
@@ -1182,7 +1077,6 @@ def prepare_pose(
             pose,
             distance_cutoff=metal_cutoff,
             verbose=verbose,
-            detailed=detailed,
             swaps_out=metal_swaps_raw,
         )
 
@@ -1308,8 +1202,6 @@ def init_batch_pyrosetta(
             threads=prepare_kwargs.get("threads", 1),
             seed=prepare_kwargs.get("seed"),
             extra_flags=prepare_kwargs.get("extra_flags", ""),
-            verbose=verbose,
-            detailed=bool(prepare_kwargs.get("detailed", False)),
         )
         return {**prepare_kwargs, "init_rosetta": False}
     return prepare_kwargs

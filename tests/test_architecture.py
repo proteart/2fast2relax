@@ -41,126 +41,6 @@ SETUP_LAYERS = {
     "solvate": 2,
 }
 
-EXPECTED_EXPORTS = {
-    "BatchExporter",
-    "ConstraintConfig",
-    "RelaxConfig",
-    "_aligned_ca_rmsd",
-    "_aligned_ca_rmsd_by_pdb_key",
-    "_build_remark3_lines",
-    "_format_mutation_table",
-    "_parse_site_fields",
-    "_pose_solute_chains",
-    "_residue_display_label",
-    "_sanitize_for_json",
-    "_score_subpose_with_map",
-    "aggregate_group_interface_residues",
-    "apply_point_mutations",
-    "apply_smallshear_moves",
-    "build_dissociate_export",
-    "build_dock_export",
-    "build_interface_sampling_setup",
-    "build_movemap",
-    "build_mutate_export",
-    "build_packer_task",
-    "build_relax_export",
-    "build_sample_interface_export",
-    "build_score_export",
-    "build_separated_interface_dict",
-    "collect_group_interface_residues",
-    "compare_interface_metrics",
-    "compute_contact_delta_metrics",
-    "compute_dissociation_metrics",
-    "compute_dock_metrics",
-    "compute_interface_metrics",
-    "compute_mutation_shell_residues",
-    "compute_patch_normal_frame",
-    "compute_per_residue_energies",
-    "compute_pose_ddg",
-    "compute_rmsd_metrics",
-    "create_base_scorefunctions",
-    "delete_residues_fast",
-    "discover_fixed_chromophore_remarks",
-    "discover_rosetta_params",
-    "dump_final_pose",
-    "dump_prepared_pose",
-    "emit_export",
-    "extract_subpose_by_chains",
-    "extract_subpose_by_residues",
-    "format_constraints_summary",
-    "format_elapsed",
-    "format_prep_summary_lines",
-    "format_rmsd_summary_lines",
-    "format_sidechain_summary",
-    "format_table",
-    "get_coordinating_residues",
-    "get_group_centroid",
-    "get_jump_downstream_residues",
-    "get_jump_map",
-    "get_mutation_wt_baseline",
-    "get_pocket_residues",
-    "get_residue_sets",
-    "get_residues_by_chain",
-    "get_residues_within_cutoff",
-    "get_secondary_structure",
-    "get_solute_chains",
-    "is_chromophore",
-    "is_ligand",
-    "is_metal",
-    "is_ptm",
-    "is_water",
-    "make_dry_pose",
-    "open_text_maybe_gz",
-    "parse_aa_list",
-    "parse_mutate_variants",
-    "parse_saturate_groups",
-    "partition_interface_waters",
-    "pdb_labels_to_indices",
-    "perturb_jump",
-    "print_dissociation_summary_report",
-    "print_dock_summary_report",
-    "print_interface_comparison",
-    "print_interface_iteration_report",
-    "print_interface_summary_report",
-    "print_mutation_ensemble_report",
-    "print_per_residue_energy_report",
-    "print_pose_ddg_report",
-    "print_rmsd_report",
-    "rank_dock_poses",
-    "refresh_sidechain_info",
-    "reset_score_weights",
-    "residue_composition",
-    "residue_pdb_key",
-    "resolve_base_scorefunctions",
-    "resolve_clone_interface_setup",
-    "resolve_dump_all_dir",
-    "resolve_interface_chains",
-    "resolve_mobility_selection",
-    "resolve_mutation_token",
-    "resolve_relax_schedule",
-    "resolve_scorefunction_names",
-    "resolve_site_token",
-    "resolve_smallshear_scale",
-    "run_batch_cli",
-    "run_constrained_relax",
-    "run_full_relax",
-    "run_interface_relax",
-    "run_local_relax",
-    "run_minimization",
-    "run_repacking",
-    "score_and_report_dry",
-    "score_pose_dry",
-    "score_subpose_chains",
-    "score_subpose_residues",
-    "select_jumps",
-    "separate_jump",
-    "sinusoidal_ramp",
-    "strip_virtual_root",
-    "validate_mutation_target",
-    "write_csv_export",
-    "write_json_export",
-}
-
 PROTOCOL_MODULES = [
     "process",
     "relax",
@@ -175,14 +55,32 @@ PROTOCOL_MODULES = [
 ]
 
 
+def _extract_engine_type_checking_names() -> set[str]:
+    tree = ast.parse((PKG_DIR / "__init__.py").read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in tree.body:
+        if (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "TYPE_CHECKING"
+        ):
+            for stmt in node.body:
+                if isinstance(stmt, ast.ImportFrom):
+                    for alias in stmt.names:
+                        names.add(alias.asname or alias.name)
+    return names
+
+
 @pytest.mark.pyrosetta
 def test_engine_all_parity() -> None:
     pytest.importorskip("pyrosetta")
     import engine
 
     exported = set(engine.__all__)
-    assert exported == EXPECTED_EXPORTS
-    for name in EXPECTED_EXPORTS:
+    assert exported == set(engine._SYMBOL_MAP)
+    assert exported == _extract_engine_type_checking_names()
+    assert not [name for name in exported if name.startswith("_")]
+    for name in exported:
         assert hasattr(engine, name), f"Missing export: {name}"
 
 
@@ -341,18 +239,20 @@ def test_engine_lazy_import_no_pyrosetta() -> None:
     import engine
 
     assert set(engine._SYMBOL_MAP) == set(engine.__all__)
-    assert set(engine.__all__) == EXPECTED_EXPORTS
+    assert set(engine.__all__) == _extract_engine_type_checking_names()
+    assert not [name for name in engine.__all__ if name.startswith("_")]
 
     code = (
         "import sys; "
         "from engine import ("
         "ConstraintConfig, RelaxConfig, format_table, print_rmsd_report, "
         "format_constraints_summary, format_rmsd_summary_lines, format_prep_summary_lines, "
+        "format_scorefunction_label, format_relax_schedule_lines, format_mobility_summary, "
+        "format_restraint_overrides, format_jitter_line, print_interface_fold_tree, "
         "is_water, is_metal, is_ligand, is_chromophore, "
         "sinusoidal_ramp, resolve_smallshear_scale, resolve_relax_schedule, "
         "rank_dock_poses, compute_dissociation_metrics, "
         "parse_mutate_variants, parse_saturate_groups, parse_aa_list, "
-        "_parse_site_fields, _residue_display_label, "
         "build_score_export, build_mutate_export, build_sample_interface_export, "
         "run_batch_cli"
         "); "

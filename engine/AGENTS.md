@@ -10,13 +10,13 @@
 
 | File | Layer | Responsibility |
 | --- | --- | --- |
-| `__init__.py` | `—` | PEP 562 lazy converger (`TYPE_CHECKING`, `_SYMBOL_MAP`, `__all__`, `__getattr__`) re-exporting public `engine` symbols plus `core.cli.format_elapsed`. |
+| `__init__.py` | `—` | PEP 562 lazy converger (`TYPE_CHECKING`, `_SYMBOL_MAP`, `__all__ = sorted(_SYMBOL_MAP)`, `__getattr__`) re-exporting public-only `engine` symbols. |
 | `config.py` | `L0` | Frozen `ConstraintConfig` and `RelaxConfig` dataclasses (`from_args`, `as_kwargs`) with zero top-level `pyrosetta` imports. |
 | `structures.py` | `L0` | `strip_virtual_root`, `.gz` text reader, `REMARK 3` discovery/injection (`ROSETTA_PARAMS`, `FIXED_CHROMOPHORE`), Rosetta mmCIF `_sanitize_rosetta_cif_lines`, `dump_prepared_pose`, `dump_final_pose`, and `resolve_dump_all_dir`. |
 | `primitives.py` | `L0` | Pure stdlib (no NumPy, no `pyrosetta`) residue predicates, `sinusoidal_ramp`, relax/smallshear schedule math, site/mutation/saturation parsers, `rank_dock_poses`, and `compute_dissociation_metrics`. |
 | `constraints.py` | `L1` | Coordinate (DSSP/pocket/ligand/water/chromophore), interface, reference-anchored Watson-Crick base-pair, metal coordination, chromophore-link, and hotspot-tether constraint builders. |
 | `operations.py` | `L2` | Residue/chain selectors, jump maps, rigid-body perturbation/separation, disulfide-safe subpose slicing (`_get_disulfide_pairs`, `_restore_disulfides`), SVD patch-normal frames, overlap-checked `resolve_interface_chains`, and mobility selection. |
-| `reporting.py` | `L3` | Pure-Python (no top-level `pyrosetta`) shared banner formatters (`format_scorefunction_label`, `format_relax_schedule_lines`, `format_mobility_summary`, `format_restraint_overrides`, `format_jitter_line`), `format_table` wrapper, `format_*_summary*` helpers, `print_rmsd_report`, and structured console report printers. |
+| `reporting.py` | `L3` | Pure-Python (no top-level `pyrosetta`) shared banner formatters (`format_scorefunction_label`, `format_relax_schedule_lines`, `format_mobility_summary`, `format_restraint_overrides`, `format_jitter_line`), `format_table` wrapper, `format_*_summary*` helpers, `print_interface_fold_tree`, `_summarize_chain_tags`, `print_rmsd_report`, and structured console report printers. |
 | `export.py` | `L3` | NumPy + stdlib (no top-level `pyrosetta`) `BatchExporter`, `emit_export`, `format_export_summary`, `_sanitize_for_json`, CSV/JSON writers, and `build_{score,mutate,sample_interface,dissociate,dock,relax}_export`. |
 | `scoring.py` | `L4` | Torsion/Cartesian `ScoreFunction` factories, weight reset, dry scoring (`score_pose_dry`, `score_and_report_dry`), aligned Cα/nucleic/heavy RMSD fallbacks, disulfide-safe `InterfaceAnalyzerMover` metrics, `compute_dock_metrics`, per-residue energies, and pose ΔΔG. |
 | `prepare.py` | `L5` | `PreparedPose`, silent `init_pyrosetta` / `init_batch_pyrosetta`, colliding `.params` resolution (`_get_tmp_params_dir`, `_resolve_colliding_params`, per-pose `PoseResidueTypeSet`), `load_pose`, water pruning, star/interface `FoldTree`, and metal deprotonation / `CYZ` `RamaPrePro` patching. |
@@ -34,14 +34,12 @@
 
 ## 4. Public Exports & API Surface
 
-- **Lazy converger (`engine/__init__.py`):** `TYPE_CHECKING` imports, `_SYMBOL_MAP`, and `__all__` must remain identical sets matching `tests/test_architecture.py:EXPECTED_EXPORTS`. `__getattr__` imports target submodules lazily and caches resolved attributes on module globals.
-- **Cross-package export:** `format_elapsed` is mapped from `core.cli` into `engine.__init__`.
-- **Direct banner-formatter imports:** Protocols also import shared banner helpers (`format_scorefunction_label`, `format_relax_schedule_lines`, `format_mobility_summary`, `format_restraint_overrides`, `format_jitter_line`) from `engine.reporting` without bloating `engine.__all__`.
+- **Lazy converger (`engine/__init__.py`):** `__all__ = sorted(_SYMBOL_MAP)` contains public-only symbols (zero `_`-prefixed exports). `TYPE_CHECKING` imports and `_SYMBOL_MAP` must stay identical sets, enforced via AST in `tests/test_architecture.py`. `__getattr__` imports target submodules lazily and caches resolved attributes on module globals.
 - **Explicit re-export aliases:** Higher-layer modules that re-export `engine.primitives` helpers must use explicit `from engine.primitives import fn as fn` aliases so Ruff `F401` treats them as intentional public re-exports.
 
 ## 5. Task Routing ("Where to Edit")
 
-- **Add/change a lazy export:** Edit the source submodule, `engine/__init__.py` (`TYPE_CHECKING`, `_SYMBOL_MAP`, `__all__`), and `EXPECTED_EXPORTS` in `tests/test_architecture.py`.
+- **Add/change a lazy export:** Edit the source submodule and `engine/__init__.py` (`TYPE_CHECKING` and `_SYMBOL_MAP`; `__all__` derives automatically).
 - **Add pure math, parsing, or ranking helpers:** Place in `engine/primitives.py` (`L0`, stdlib only); test in `tests/test_primitives.py`.
 - **Change constraint geometry or `off` scale handling:** Edit `engine/constraints.py` (`L1`) and `engine/config.py` (`L0`); keep `float | None` annotations through `relaxation.py` and `protocols/`.
 - **Change subpose slicing, disulfides, jump selection, or interface validation:** Edit `engine/operations.py` (`L2`).

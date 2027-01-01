@@ -11,13 +11,18 @@ from pyrosetta.rosetta.protocols.simple_moves import MutateResidue
 from pyrosetta.rosetta.utility import vector1_core_chemical_VariantType
 
 from core.constants import CANONICAL_AA_1TO3
-from engine.constraints import is_chromophore, is_ligand, is_metal, is_water
 from engine.operations import (
-    _parse_site_fields,
     _pose_solute_chains,
     extract_subpose_by_chains,
     get_residues_within_cutoff,
     is_ptm,
+)
+from engine.primitives import (
+    _parse_site_fields,
+    is_chromophore,
+    is_ligand,
+    is_metal,
+    is_water,
 )
 from engine.primitives import (
     parse_aa_list as parse_aa_list,

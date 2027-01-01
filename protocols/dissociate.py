@@ -32,6 +32,7 @@ from core.cli import (
     check_unique_output_paths,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
+    format_elapsed,
     infer_output_ext,
     input_stem,
     normalize_prepare_kwargs,
@@ -81,13 +82,13 @@ from engine import (
     compute_interface_metrics,
     dump_prepared_pose,
     emit_export,
-    format_elapsed,
     format_prep_summary_lines,
     get_residues_by_chain,
     get_secondary_structure,
     partition_interface_waters,
     perturb_jump,
     print_dissociation_summary_report,
+    print_interface_fold_tree,
     resolve_base_scorefunctions,
     resolve_clone_interface_setup,
     resolve_dump_all_dir,
@@ -105,7 +106,6 @@ from engine.prepare import (
     PreparedPose,
     build_interface_fold_tree,
     prepare_pose,
-    print_interface_fold_tree,
 )
 from engine.reporting import (
     format_jitter_line,
@@ -650,13 +650,7 @@ def define_protocol(
     per_distance, summary = compute_dissociation_metrics(clone_curves, all_dists)
 
     if verbose:
-        print_dissociation_summary_report(
-            interface_name,
-            num_clones,
-            per_distance,
-            summary,
-            ref_distance=float(ref_distance),
-        )
+        print_dissociation_summary_report(per_distance, summary)
 
     return {
         "clone_curves": clone_curves,

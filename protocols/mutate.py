@@ -28,6 +28,7 @@ from core.cli import (
     add_verbosity_flags,
     check_unique_output_paths,
     extract_prepare_kwargs,
+    format_elapsed,
     infer_output_ext,
     input_stem,
     normalize_prepare_kwargs,
@@ -76,7 +77,6 @@ from engine import (
     compute_pose_ddg,
     dump_prepared_pose,
     emit_export,
-    format_elapsed,
     format_prep_summary_lines,
     get_mutation_wt_baseline,
     get_residue_sets,
@@ -698,15 +698,12 @@ def define_protocol(
             )
             if iface_comp is not None:
                 print_interface_comparison(
-                    f"{''.join(resolved_a)}-{''.join(resolved_b)}",
                     iface_comp["wt"],
                     iface_comp["mut"],
                 )
 
     if verbose and not is_single:
-        print_mutation_ensemble_report(
-            results, has_interface=do_iface, local_relax=local_relax, full_relax=full_relax
-        )
+        print_mutation_ensemble_report(results, has_interface=do_iface)
 
     best = min(results, key=lambda e: e["ddg"])
     prepared.pose = best["pose"]

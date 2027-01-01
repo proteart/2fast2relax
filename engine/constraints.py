@@ -65,10 +65,7 @@ from core.constants import (
     WATSON_CRICK_HBOND_MIN_VALID,
     WATSON_CRICK_PATTERNS,
 )
-from engine.primitives import is_chromophore as is_chromophore
-from engine.primitives import is_ligand as is_ligand
-from engine.primitives import is_metal as is_metal
-from engine.primitives import is_water as is_water
+from engine.primitives import is_chromophore, is_ligand, is_metal, is_water
 
 
 def detect_residue_types(pose: Pose) -> tuple[bool, bool, bool, bool, bool, bool, bool]:

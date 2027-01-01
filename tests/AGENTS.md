@@ -34,7 +34,7 @@
 ## 4. Public Exports & API Surface
 
 - **`conftest.py`:** `pytest_addoption`, `pytest_collection_modifyitems`, `pytest_configure`, and the `import_with_pyrosetta_stub` fixture.
-- **`test_architecture.py`:** Authoritative constants `LAYERS`, `SETUP_LAYERS`, `EXPECTED_EXPORTS`, `PROTOCOL_MODULES`, `PROTOCOL_ALLOWED_PACKAGES`, and helper `_load_pyproject_packaging`.
+- **`test_architecture.py`:** Authoritative constants `LAYERS`, `SETUP_LAYERS`, `PROTOCOL_MODULES`, `PROTOCOL_ALLOWED_PACKAGES`, and helper `_load_pyproject_packaging`.
 
 ## 5. Task Routing ("Where to Edit")
 

@@ -26,7 +26,6 @@
 - **`setup/reformat.py`:** `sanitize_raw_pdb`, `standardize_solute_topology`, `consolidate_and_renumber_waters`, `prepare_cleaned_solute`, plus OpenMM-specific residue sets (`PROTEIN_RESIDUES`, `NUCLEIC_RESIDUES`, `BULK_ION_RESIDUES`, `GLYCAN_RESIDUES`, `STANDARD_RESIDUES`, `RESNAME_NORMALIZATION`).
 - **`setup/params.py`:** `parse_rosetta_params`, `generate_rosetta_params`, `fetch_ccd_template_mol`, `register_unknown_ligands`.
 - **`setup/solvate.py`:** `get_metal_aware_variants`, `wrap_waters_minimum_image`, `solvate_fixed_pose`.
-- **Re-exported by `protocols/process.py`:** `consolidate_and_renumber_waters`, `fetch_ccd_template_mol`, `generate_rosetta_params`, `get_metal_aware_variants`, `parse_rosetta_params`, `prepare_cleaned_solute`, `register_unknown_ligands`, `sanitize_raw_pdb`, `solvate_fixed_pose`, `standardize_solute_topology`, `wrap_waters_minimum_image` (alongside `core.cli.windows_to_wsl_path`).
 
 ## 5. Task Routing ("Where to Edit")
 

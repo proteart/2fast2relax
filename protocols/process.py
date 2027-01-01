@@ -29,38 +29,10 @@ from core.console import (
     print_section,
 )
 from core.constants import CHAIN_ID_POOL
-from setup.params import (
-    fetch_ccd_template_mol,
-    generate_rosetta_params,
-    parse_rosetta_params,
-    register_unknown_ligands,
-)
-from setup.reformat import (
-    consolidate_and_renumber_waters,
-    prepare_cleaned_solute,
-    sanitize_raw_pdb,
-    standardize_solute_topology,
-)
-from setup.solvate import (
-    get_metal_aware_variants,
-    solvate_fixed_pose,
-    wrap_waters_minimum_image,
-)
+from setup.params import parse_rosetta_params
+from setup.solvate import solvate_fixed_pose
 
-__all__ = [
-    "consolidate_and_renumber_waters",
-    "fetch_ccd_template_mol",
-    "generate_rosetta_params",
-    "get_metal_aware_variants",
-    "parse_rosetta_params",
-    "prepare_cleaned_solute",
-    "register_unknown_ligands",
-    "sanitize_raw_pdb",
-    "solvate_fixed_pose",
-    "standardize_solute_topology",
-    "windows_to_wsl_path",
-    "wrap_waters_minimum_image",
-]
+__all__ = ["main"]
 
 
 def main() -> None:
@@ -344,7 +316,6 @@ def main() -> None:
         "structural_waters": args.hydration == "structural",
         "solvate": args.solvation == "on",
         "ph": args.ph,
-        "output_format": args.output_format,
         "verbose": verbose,
         "detailed": detailed,
     }

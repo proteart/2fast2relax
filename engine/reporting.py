@@ -9,7 +9,6 @@ from core.console import (
     format_table as format_table,
 )
 from core.console import (
-    join_parts,
     pluralize,
     print_kv_block,
     print_section,
@@ -27,7 +26,7 @@ from core.constants import (
     POCKET_CONSTRAINT_SCALE,
     POCKET_RESIDUE_DISTANCE_CUTOFF,
 )
-from engine.primitives import _residue_display_label
+from engine.primitives import _residue_display_label, is_chromophore, is_water
 
 if TYPE_CHECKING:
     from pyrosetta.rosetta.core.pose import Pose
@@ -680,14 +679,10 @@ def print_interface_summary_report(
 
 
 def print_dissociation_summary_report(
-    interface_name: str,
-    num_clones: int,
     per_distance: list[dict],
     summary: dict[str, float],
-    ref_distance: float,
 ) -> None:
     """Print aggregate per-distance ΔG and pure-REU gradient summary across replicate clones."""
-    del interface_name, num_clones, ref_distance
     if not per_distance:
         return
     print_section("PER-DISTANCE DISSOCIATION ANALYSIS SUMMARY")
@@ -738,14 +733,12 @@ def print_dissociation_summary_report(
 
 
 def print_dock_summary_report(
-    interface_name: str,
     ranked_entries: list[dict],
     *,
     top_n: int = 50,
     winner_rows: list[tuple[str, str]] | None = None,
 ) -> None:
     """Print ranked docking clone summary table and optional winner KV summary."""
-    del interface_name
     if not ranked_entries:
         return
     shown = ranked_entries[:top_n] if top_n > 0 else ranked_entries
@@ -1043,14 +1036,11 @@ def print_mutation_ensemble_report(
     entries: list[dict],
     *,
     has_interface: bool = False,
-    local_relax: bool = False,
-    full_relax: bool = False,
 ) -> None:
     """
     Print per-site mutagenesis rankings (when multiple sites are present)
     and global job ranking.
     """
-    del local_relax, full_relax
     if not entries:
         return
 
@@ -1086,12 +1076,10 @@ def print_mutation_ensemble_report(
 
 
 def print_interface_comparison(
-    interface_name: str,
     wt_metrics: dict[str, float],
     mut_metrics: dict[str, float] | None = None,
 ) -> None:
     """Print single-pose InterfaceAnalyzerMover metrics or a Wildtype vs Mutant delta table."""
-    del interface_name
     if mut_metrics is None:
         print_section("INTERFACE METRICS")
         print_kv_block(
@@ -1149,15 +1137,81 @@ def print_interface_comparison(
     print(format_table(headers, rows, sep="  ", alignments=("<", ">", ">", ">")))
 
 
-def format_sidechain_summary(sidechains: list[dict]) -> list[str]:
-    """Format per-mutation sidechain chi angles and 4 Å contact counts for terminal output."""
-    lines: list[str] = []
-    for sc in sidechains:
-        chi_str = (
-            ", ".join(f"chi{i + 1} = {val:.1f}°" for i, val in enumerate(sc["chis"]))
-            if sc["chis"]
-            else "no sidechain chi"
-        )
-        detail = join_parts(chi_str, f"contacts (<= 4 Å) = {sc['contacts_4A']}")
-        lines.append(f"> {sc['label']} : {detail}")
-    return lines
+def print_interface_fold_tree(pose: Pose, virtual_root: int) -> None:
+    """Print non-water FoldTree jumps under an INTERFACE FOLD TREE section."""
+    ft = pose.fold_tree()
+    pdb_info = pose.pdb_info()
+
+    def _chain_of(res_idx: int) -> str:
+        return pdb_info.chain(res_idx) if pdb_info is not None else str(pose.chain(res_idx))
+
+    water_jumps = 0
+    jump_rows: list[tuple[str, str, str]] = []
+    for j in range(1, ft.num_jump() + 1):
+        edge = ft.jump_edge(j)
+        start = edge.start()
+        stop = edge.stop()
+        if stop < virtual_root and is_water(pose.residue(stop)):
+            water_jumps += 1
+            continue
+        start_chain = _chain_of(start) if start < virtual_root else "virtual"
+        stop_chain = _chain_of(stop) if stop < virtual_root else "virtual"
+        jump_rows.append((f"Jump {j}", f"{start_chain} ({start})", f"{stop_chain} ({stop})"))
+    if not jump_rows and not water_jumps:
+        return
+    print_section("INTERFACE FOLD TREE")
+    if jump_rows:
+        j_w = max(len(jlbl) for jlbl, _, _ in jump_rows)
+        l_w = max(len(left) for _, left, _ in jump_rows)
+        for jlbl, left, right in jump_rows:
+            print(f"{jlbl:<{j_w}} : {left:<{l_w}} -> {right}", flush=True)
+    if water_jumps:
+        print(f"(+ {pluralize(water_jumps, 'structural water jump')} omitted)", flush=True)
+
+
+def _summarize_chain_tags(pose: Pose, chain_starts: list[int], chain_ends: list[int]) -> list[str]:
+    """Build compact per-chain summary tags like 'A (185 protein)', 'C (ATP)', or 'E (18 HOH)'."""
+    pdb_info = pose.pdb_info()
+    tags: list[str] = []
+    for i, (start, end) in enumerate(zip(chain_starts, chain_ends, strict=True), start=1):
+        res_indices = [r for r in range(start, end + 1) if not pose.residue(r).is_virtual_residue()]
+        if not res_indices:
+            continue
+        cid = pdb_info.chain(res_indices[0]).strip() if pdb_info is not None else str(i)
+        n_prot = 0
+        n_dna = 0
+        n_rna = 0
+        n_wat = 0
+        het_names: list[str] = []
+        for r in res_indices:
+            res = pose.residue(r)
+            if is_water(res):
+                n_wat += 1
+            elif res.is_DNA():
+                n_dna += 1
+            elif res.is_RNA():
+                n_rna += 1
+            elif res.is_protein() and not is_chromophore(res):
+                n_prot += 1
+            else:
+                het_names.append(res.name3().strip())
+        total = len(res_indices)
+        if n_wat == total:
+            tags.append(f"{cid} ({total} HOH)")
+        elif n_prot == total:
+            tags.append(f"{cid} ({total} protein)")
+        elif n_dna == total:
+            tags.append(f"{cid} ({total} DNA)")
+        elif n_rna == total:
+            tags.append(f"{cid} ({total} RNA)")
+        elif len(het_names) == total:
+            uniq = list(dict.fromkeys(het_names))
+            if total == 1:
+                tags.append(f"{cid} ({uniq[0]})")
+            elif len(uniq) == 1:
+                tags.append(f"{cid} ({total} {uniq[0]})")
+            else:
+                tags.append(f"{cid} ({','.join(uniq)})")
+        else:
+            tags.append(f"{cid} ({pluralize(total, 'residue')})")
+    return tags
