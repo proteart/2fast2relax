@@ -186,8 +186,8 @@ def test_whitelist_overrides_strip_heterogens(tmp_path: Path) -> None:
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
     from openmm import app
-    from tests.fixtures.grid_nodes import build_mock_pdb
 
+    from core.grid_nodes import build_mock_pdb
     from setup.params import register_unknown_ligands
     from setup.reformat import prepare_cleaned_solute
 
@@ -405,7 +405,7 @@ def test_find_non_structural_waters_retains_element_based_metal_waters() -> None
 
 
 def test_sanitize_altloc_and_bad_atoms(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
-    from tests.fixtures.grid_nodes import build_mock_pdb
+    from core.grid_nodes import build_mock_pdb
 
     pdb_path = tmp_path / "altloc_bad.pdb"
     pdb_path.write_text(build_mock_pdb(["altloc_and_bad_atoms"]), encoding="utf-8")
