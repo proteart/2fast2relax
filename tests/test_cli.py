@@ -439,6 +439,14 @@ class TestParseLigandParams:
         with pytest.raises(FileNotFoundError, match="not found"):
             parse_ligand_params([f"LIG={tmp_path / 'missing.params'}"])
 
+    def test_bare_path_uses_callback_and_rejects_missing_callback(self, tmp_path: Path) -> None:
+        p = tmp_path / "atp.params"
+        p.write_text("NAME ATP\nIO_STRING ATP Z\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="parse_params_fn"):
+            parse_ligand_params([str(p)])
+        parsed = parse_ligand_params([str(p)], parse_params_fn=lambda _path: {"name3": "ATP"})
+        assert parsed == {"ATP": str(p)}
+
 
 class TestAuditHardeningCLI:
     def test_resolve_input_files_missing_positional_raises(self, tmp_path: Path) -> None:

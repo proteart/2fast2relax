@@ -867,9 +867,7 @@ def _write_standardized_mock_grid_cif(path: Path) -> Path:
 
 def test_core_grid_nodes_mock_audit_pdb_valid() -> None:
     from core.grid_nodes import MOCK_AUDIT_NODES, build_mock_pdb
-    from tests.fixtures import grid_nodes as fixture_gn
 
-    assert fixture_gn.MOCK_AUDIT_NODES == MOCK_AUDIT_NODES
     pdb_text = build_mock_pdb(list(MOCK_AUDIT_NODES))
     assert pdb_text.endswith("END\n")
     for token in ("CYS", "CRO", "DG", "DC", "LIG", "ZN", "GOL", "GAL", "HOH", "nan"):

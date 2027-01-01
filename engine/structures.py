@@ -8,6 +8,7 @@ from collections.abc import Iterable
 
 from pyrosetta.rosetta.core.pose import Pose
 
+from core.cif import tokenize_cif_line
 from core.cli import format_elapsed, is_cif_path, windows_to_wsl_path
 from core.console import print_kv_block, print_warn
 
@@ -139,35 +140,6 @@ _REQUIRED_CELL_KEYS = (
 _CELL_RELATED_PREFIXES = ("_cell.", "_symmetry.", "_space_group.")
 
 
-def _tokenize_cif_line(line: str) -> list[str]:
-    """Tokenize a single mmCIF line, respecting whitespace-delimited quoted strings."""
-    tokens: list[str] = []
-    n = len(line)
-    i = 0
-    while i < n:
-        while i < n and line[i].isspace():
-            i += 1
-        if i >= n or line[i] == "#":
-            break
-        if line[i] in ("'", '"'):
-            quote = line[i]
-            i += 1
-            start = i
-            while i < n:
-                if line[i] == quote and (i + 1 == n or line[i + 1].isspace()):
-                    break
-                i += 1
-            tokens.append(line[start:i])
-            if i < n and line[i] == quote:
-                i += 1
-        else:
-            start = i
-            while i < n and not line[i].isspace():
-                i += 1
-            tokens.append(line[start:i])
-    return tokens
-
-
 def _is_cif_block_boundary(stripped_line: str) -> bool:
     """Return True if a stripped line ends an active mmCIF loop_ data block."""
     if not stripped_line:
@@ -223,7 +195,7 @@ def _skip_cif_loop_data(
         if _is_cif_block_boundary(stripped):
             break
         if collect_tokens:
-            tokens.extend(_tokenize_cif_line(stripped))
+            tokens.extend(tokenize_cif_line(stripped))
         i += 1
     return i, tokens
 
@@ -268,7 +240,7 @@ def _sanitize_rosetta_cif_lines(lines: list[str]) -> list[str]:
             i = end_idx
             continue
         if stripped.startswith("_"):
-            parts = _tokenize_cif_line(stripped)
+            parts = tokenize_cif_line(stripped)
             tag = parts[0].lower() if parts else ""
             if tag.startswith("_cell."):
                 has_cell = True
@@ -276,7 +248,7 @@ def _sanitize_rosetta_cif_lines(lines: list[str]) -> list[str]:
                 if len(parts) >= 2:
                     val = parts[1]
                 elif i + 1 < n and not _is_cif_block_boundary(lines[i + 1].strip()):
-                    next_parts = _tokenize_cif_line(lines[i + 1].strip())
+                    next_parts = tokenize_cif_line(lines[i + 1].strip())
                     val = next_parts[0] if next_parts else ""
                 if tag in _REQUIRED_CELL_KEYS:
                     cell_values.setdefault(tag, []).append(val)
@@ -312,7 +284,7 @@ def _sanitize_rosetta_cif_lines(lines: list[str]) -> list[str]:
             i = end_idx
             continue
         if stripped.startswith("_"):
-            parts = _tokenize_cif_line(stripped)
+            parts = tokenize_cif_line(stripped)
             tag = parts[0].lower() if parts else ""
             if tag.startswith(_CELL_RELATED_PREFIXES):
                 i += 1

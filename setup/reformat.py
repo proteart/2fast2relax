@@ -10,10 +10,13 @@ import openmm as mm
 from openmm import app, unit
 from pdbfixer import PDBFixer
 
+from core.cif import tokenize_cif_line
 from core.console import pluralize, print_warn
 from core.constants import (
     CHAIN_ID_POOL,
     CHROMOPHORE_RESIDUES,
+    METAL_RESIDUES,
+    NATIVE_PTM_RESIDUES,
 )
 from core.constants import (
     WATER_RESIDUES as ROSETTA_WATER_RESIDUES,
@@ -107,7 +110,6 @@ NUCLEIC_RESIDUES = {
 }
 
 WATER_RESIDUES = ROSETTA_WATER_RESIDUES | {"TIP3", "T3P", "SOL", "SPC", "DOD", "H2O"}
-METAL_RESIDUES = {"ZN", "MG", "CA", "FE", "FE2", "MN", "CO", "NI", "CU", "CU1"}
 BULK_ION_RESIDUES = {"NA", "CL", "NA+", "CL-", "K", "K+", "SOD", "CLA", "POT"}
 
 GLYCAN_RESIDUES = {
@@ -131,17 +133,6 @@ GLYCAN_RESIDUES = {
     "SUC",
     "MAL",
     "TRE",
-}
-
-NATIVE_PTM_RESIDUES = {
-    "SEP",
-    "TPO",
-    "PTR",
-    "ALY",
-    "MLZ",
-    "MLY",
-    "M3L",
-    "HYP",
 }
 
 STANDARD_RESIDUES = (
@@ -432,33 +423,6 @@ TWO_LETTER_LIGAND_ELEMENTS = {
 }
 
 
-def _tokenize_cif_row(line: str) -> list[str]:
-    """Tokenize a single mmCIF data line, handling single/double quoted strings."""
-    tokens: list[str] = []
-    n = len(line)
-    i = 0
-    while i < n:
-        while i < n and line[i].isspace():
-            i += 1
-        if i >= n or line[i] == "#":
-            break
-        if line[i] in ("'", '"'):
-            quote = line[i]
-            i += 1
-            start = i
-            while i < n and not (line[i] == quote and (i + 1 == n or line[i + 1].isspace())):
-                i += 1
-            tokens.append(line[start:i])
-            if i < n and line[i] == quote:
-                i += 1
-        else:
-            start = i
-            while i < n and not line[i].isspace():
-                i += 1
-            tokens.append(line[start:i])
-    return tokens
-
-
 def _parse_cif_tables(cif_text: str) -> dict[str, list[dict[str, str]]]:
     """Extract lightweight row dicts for selected mmCIF categories."""
     wanted = ("_entity_poly_seq.", "_entity_poly.", "_struct_asym.", "_atom_site.")
@@ -503,7 +467,7 @@ def _parse_cif_tables(cif_text: str) -> dict[str, list[dict[str, str]]]:
                 ):
                     break
                 if cat is not None:
-                    data_tokens.extend(_tokenize_cif_row(st))
+                    data_tokens.extend(tokenize_cif_line(st))
                 i += 1
             if cat is not None and cols:
                 ncols = len(cols)
@@ -516,7 +480,7 @@ def _parse_cif_tables(cif_text: str) -> dict[str, list[dict[str, str]]]:
                     )
             continue
         if stripped.startswith("_"):
-            toks = _tokenize_cif_row(stripped)
+            toks = tokenize_cif_line(stripped)
             if toks:
                 tag = toks[0].lower()
                 cat = next((p[:-1] for p in wanted if tag.startswith(p)), None)
@@ -524,7 +488,7 @@ def _parse_cif_tables(cif_text: str) -> dict[str, list[dict[str, str]]]:
                     field = tag[len(cat) + 1 :]
                     val = toks[1] if len(toks) >= 2 else ""
                     if not val and i + 1 < n and not lines[i + 1].strip().startswith(("_", "#")):
-                        nxt = _tokenize_cif_row(lines[i + 1].strip())
+                        nxt = tokenize_cif_line(lines[i + 1].strip())
                         val = nxt[0] if nxt else ""
                     kv_buckets.setdefault(cat, {})[field] = val
         i += 1

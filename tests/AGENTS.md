@@ -11,9 +11,7 @@
 | File | Markers | Coverage Scope |
 | --- | --- | --- |
 | `conftest.py` | `—` | Registers `--audit-*` CLI options, auto-skips `@pytest.mark.audit` unless `--audit-offline`/`--audit-online` is given (errors if both), formats non-quiet pytest terminal spacing, and provides `import_with_pyrosetta_stub`. |
-| `fixtures/__init__.py` | `—` | Package marker for static test fixtures. |
-| `fixtures/grid_nodes.py` | `—` | Thin re-export of `core.grid_nodes` (`AtomTuple`, `MOCK_AUDIT_NODES`, `NODES`, `build_mock_pdb`). |
-| `test_architecture.py` | Pure + `openmm`, `pyrosetta` | Enforces `engine` downward DAG, 4-package layer boundaries, lazy `engine` imports, `engine.__all__` parity, `setup` decomposed helpers, `pyproject.toml`/`protocols` sync, and sector `AGENTS.md` manifest sync. |
+| `test_architecture.py` | Pure + `openmm`, `pyrosetta` | Enforces `engine` downward DAG, full-AST 4-package layer boundaries and per-protocol allowlists, lazy `engine` imports, `engine.__all__` parity, `setup` decomposed helpers, `pyproject.toml`/`protocols` sync, and sector `AGENTS.md` manifest sync. |
 | `test_audit.py` | Pure + `openmm`, `pyrosetta`, `audit` | Unit tests for `protocols.audit`, `protocols.cyzpatch`, and `core.grid_nodes` (geometry, CLI validation, log contracts, physics bounds, streaming suppression, export collection, `--all` summaries) plus opt-in `test_audit`. |
 | `test_cif.py` | `openmm` | Tests `setup.solvate._sanitize_openmm_cif_lines` occupancy normalization, `_struct_conn` filtering, quench relaxation, and `--solvation off --addh off` bare-water preservation. |
 | `test_cli.py` | Pure | Tests `core.cli` parsers, output resolution, glob escaping, execution flags, relax scales, standardized CLI flags, and `--ligand-params` error paths. |
@@ -30,14 +28,13 @@
 ## 3. Import Rules & Layer Boundaries
 
 - **Fixtures & stubs:** Prefer the shared `import_with_pyrosetta_stub` fixture in `conftest.py` when testing PyRosetta-adjacent import/validation paths in pure-Python CI.
-- **Fixture reuse:** `fixtures/grid_nodes.py` stays a thin re-export of `core.grid_nodes` rather than duplicating coordinate tables.
+- **Offline geometry:** Import `core.grid_nodes` directly (`build_mock_pdb`, `NODES`, `MOCK_AUDIT_NODES`).
 - **Ruff ignore:** `pyproject.toml` ignores `E402` inside `tests/*.py` to allow marker/import ordering when needed.
 
 ## 4. Public Exports & API Surface
 
 - **`conftest.py`:** `pytest_addoption`, `pytest_collection_modifyitems`, `pytest_configure`, and the `import_with_pyrosetta_stub` fixture.
-- **`test_architecture.py`:** Authoritative constants `LAYERS`, `SETUP_LAYERS`, `EXPECTED_EXPORTS`, `PROTOCOL_MODULES`, and helper `_load_pyproject_packaging`.
-- **`fixtures/grid_nodes.py`:** Re-exports `AtomTuple`, `MOCK_AUDIT_NODES`, `NODES`, and `build_mock_pdb` from `core.grid_nodes`.
+- **`test_architecture.py`:** Authoritative constants `LAYERS`, `SETUP_LAYERS`, `EXPECTED_EXPORTS`, `PROTOCOL_MODULES`, `PROTOCOL_ALLOWED_PACKAGES`, and helper `_load_pyproject_packaging`.
 
 ## 5. Task Routing ("Where to Edit")
 

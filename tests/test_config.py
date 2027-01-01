@@ -11,10 +11,9 @@ import pytest
 from core.cli import (
     add_verbosity_flags,
     extract_prepare_kwargs,
-    run_batch_cli,
     validate_relax_cli_args,
 )
-from engine import ConstraintConfig, RelaxConfig
+from engine import ConstraintConfig, RelaxConfig, run_batch_cli
 
 
 def _base_prepare_args(**overrides) -> argparse.Namespace:

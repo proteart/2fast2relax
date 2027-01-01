@@ -24,9 +24,9 @@ You are tasked with architectural containment, test-gate verification, and secto
 
 | Sector | Manifest | Heavy Runtime Deps | Responsibility |
 | --- | --- | --- | --- |
-| `core/` | [`core/AGENTS.md`](core/AGENTS.md) | None (stdlib only at top level) | Shared constants, CLI flag builders/validators, batch runner, console formatting, and wheel-safe mock grid nodes. |
+| `core/` | [`core/AGENTS.md`](core/AGENTS.md) | None (stdlib only at top level) | Shared constants, mmCIF tokenizer, CLI flag builders/validators, console formatting, and wheel-safe mock grid nodes. |
 | `setup/` | [`setup/AGENTS.md`](setup/AGENTS.md) | OpenMM, PDBFixer, RDKit, OpenFF/GAFF2, NumPy, SciPy | Raw structure sanitization, 3-tier ligand/PTM/chromophore parameterization, TIP3P solvation, and `REMARK 3` emission. |
-| `engine/` | [`engine/AGENTS.md`](engine/AGENTS.md) | PyRosetta, NumPy (four submodules stay free of top-level `pyrosetta`) | Lazy PyRosetta runtime covering configs, primitives, constraints, pose ops, reporting, exports, scoring, preparation, 4+1 relaxation, and mutagenesis. |
+| `engine/` | [`engine/AGENTS.md`](engine/AGENTS.md) | PyRosetta, NumPy (five submodules stay free of top-level `pyrosetta`) | Lazy PyRosetta runtime covering configs, primitives, constraints, pose ops, reporting, exports, scoring, preparation, 4+1 relaxation, mutagenesis, and batch CLI runner. |
 | `protocols/` | [`protocols/AGENTS.md`](protocols/AGENTS.md) | Split by module (`setup`, `engine`, spec lookup, or stdlib subprocesses) | Installable `2fast2relax-*` CLI protocols and Python entrypoints (`process`, `relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`, `cyzpatch`, `audit`, `merge`). |
 | `tests/` | [`tests/AGENTS.md`](tests/AGENTS.md) | Pure-Python CI plus `@pytest.mark.{openmm,pyrosetta,audit}` | Architecture/manifest enforcement, CLI/config/console/reporting unit tests, domain regressions, and opt-in end-to-end audit testing. |
 
@@ -38,13 +38,13 @@ You are tasked with architectural containment, test-gate verification, and secto
 
 | Package | Allowed Internal Imports | Forbidden Imports (`test_four_package_layer_boundaries`) |
 | --- | --- | --- |
-| `core/` | `core.*` (plus two documented function-local lazy imports in `core/cli.py`) | No top-level `setup`, `engine`, or `protocols` imports; never imports `protocols` anywhere. |
+| `core/` | `core.*` only | Never imports `setup`, `engine`, or `protocols` anywhere (full AST). |
 | `setup/` | `core.*`, strictly lower `setup.*` layers | Never imports `engine` or `protocols` anywhere. |
 | `engine/` | `core.*`, strictly lower `engine.*` layers | Never imports `protocols` anywhere; `engine/*.py` never imports from the `engine` converger. |
-| `protocols/` | `core.*`, plus either `setup.*` (`process.py`), `engine.*` (the PyRosetta protocols), spec lookup with lazy `pyrosetta` fallback (`cyzpatch.py`), stdlib + `core.*` (`audit.py`, `merge.py`) | `protocols/process.py` never imports `engine`; all other protocol modules never import `setup`. |
+| `protocols/` | Per-module allowlists: `process` (`core`, `setup`), PyRosetta protocols (`core`, `engine`), `cyzpatch`/`audit`/`merge` (`core`) | Enforced via full-AST per-module allowlists (`PROTOCOL_ALLOWED_PACKAGES`). |
 
 - **`setup/` downward DAG (`L0`–`L2`):** `reformat` (`L0`) -> `params` (`L1`) -> `solvate` (`L2`).
-- **`engine/` downward DAG (`L0`–`L6`):** `config`, `structures`, `primitives` (`L0`) -> `constraints` (`L1`) -> `operations` (`L2`) -> `reporting`, `export` (`L3`) -> `scoring` (`L4`) -> `prepare`, `relaxation` (`L5`) -> `mutagenesis` (`L6`).
+- **`engine/` downward DAG (`L0`–`L6`):** `config`, `structures`, `primitives` (`L0`) -> `constraints` (`L1`) -> `operations` (`L2`) -> `reporting`, `export` (`L3`) -> `scoring` (`L4`) -> `prepare`, `relaxation` (`L5`) -> `mutagenesis`, `runner` (`L6`).
 - **Decoupled package roots:** `engine/__init__.py` is a PEP 562 lazy converger (`TYPE_CHECKING`, `_SYMBOL_MAP`, `__all__`) so pure-Python submodules load without importing `pyrosetta`; `protocols/__init__.py` performs no eager imports so OpenMM and PyRosetta commands stay isolated under `python -m protocols.<module>`.
 - **Wheel hygiene:** Packaging discovers `core*`, `setup*`, `engine*`, and `protocols*` via `pyproject.toml`. No `AGENTS.md` file may be packaged into `dist/*.whl`.
 
@@ -53,7 +53,7 @@ You are tasked with architectural containment, test-gate verification, and secto
 ## End-to-End Pipeline Handoff
 
 - **Flow A — Structure Setup (`2fast2relax-process`):** `setup/reformat.py` sanitizes raw `.pdb`/`.cif` (and `.gz`) inputs, repairs missing atoms/optional loops via PDBFixer, and standardizes chains/residue numbering -> `setup/params.py` registers non-standard ligands, PTMs, and chromophores across the 3-tier stack (user `.params`, SMILES/CCD + GAFF2, Tier-3 frozen XML) and emits `.params` -> `setup/solvate.py` applies metal-aware protonation, equilibrates/quenches TIP3P solvent, prunes waters, sanitizes mmCIF output, and writes `<stem>_processed.<ext>` plus `<output_stem>_<RES>.params` with `REMARK 3 ROSETTA_PARAMS` and `REMARK 3 FIXED_CHROMOPHORE` headers.
-- **Flow B — PyRosetta Protocols (`relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`):** `core/cli.py` validates CLI arguments fail-fast and manages batch initialization (`init_batch_pyrosetta`) and `BatchExporter` -> `engine/prepare.py` constructs a `PreparedPose` with a virtual root, star/interface `FoldTree`, metal deprotonation, and resolved `.params` -> `engine/relaxation.py` executes the centralized 4+1 constrained relaxation schedule while `engine/scoring.py` evaluates clean dry scores -> `engine/structures.py:dump_final_pose` strips the virtual root, sanitizes Rosetta mmCIF metadata, and preserves `REMARK 3` headers while `engine/export.py` emits CSV/JSON artifacts.
+- **Flow B — PyRosetta Protocols (`relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`):** `core/cli.py` validates CLI arguments fail-fast while `engine/runner.py` (`run_batch_cli`) manages batch initialization (`init_batch_pyrosetta`) and `BatchExporter` -> `engine/prepare.py` constructs a `PreparedPose` with a virtual root, star/interface `FoldTree`, metal deprotonation, and resolved `.params` -> `engine/relaxation.py` executes the centralized 4+1 constrained relaxation schedule while `engine/scoring.py` evaluates clean dry scores -> `engine/structures.py:dump_final_pose` strips the virtual root, sanitizes Rosetta mmCIF metadata, and preserves `REMARK 3` headers while `engine/export.py` emits CSV/JSON artifacts.
 
 Standalone utilities: `2fast2relax-cyz-correction` (`protocols/cyzpatch.py`) patches or reverts PyRosetta's `CYZ.params`, `2fast2relax-audit` (`protocols/audit.py`) runs the end-to-end subprocess suite in required `--offline` or `--online` mode with required verbosity selection (`--quiet`, `--default`, `--verbose`, or `--all`), and `2fast2relax-merge` (`protocols/merge.py`) writes a deterministic UTF-8 repository text snapshot to `<repo_root>/2fast2relax_merged.txt`.
 

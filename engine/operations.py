@@ -23,6 +23,7 @@ from core.constants import (
     INTERFACE_DISTANCE_CUTOFF,
     METAL_COORDINATION_CUTOFF,
     METAL_DONOR_ELEMENTS,
+    NATIVE_PTM_RESIDUES,
     POCKET_RESIDUE_DISTANCE_CUTOFF,
 )
 from engine.constraints import (
@@ -46,7 +47,7 @@ def is_ptm(res: Residue) -> bool:
         return False
     variants = {v.upper() for v in res.type().properties().get_list_of_variants()}
     non_term = {v for v in variants if "TERM" not in v and "LOWER" not in v and "UPPER" not in v}
-    if res.name3().strip().upper() in {"SEP", "TPO", "PTR", "ALY", "MLZ", "MLY", "M3L", "HYP"}:
+    if res.name3().strip().upper() in NATIVE_PTM_RESIDUES:
         return True
     return any(
         kw in v

@@ -32,6 +32,7 @@ LAYERS = {
     "prepare": 5,
     "relaxation": 5,
     "mutagenesis": 6,
+    "runner": 6,
 }
 
 SETUP_LAYERS = {
@@ -140,6 +141,7 @@ EXPECTED_EXPORTS = {
     "resolve_scorefunction_names",
     "resolve_site_token",
     "resolve_smallshear_scale",
+    "run_batch_cli",
     "run_constrained_relax",
     "run_full_relax",
     "run_interface_relax",
@@ -219,9 +221,11 @@ def test_submodules_and_top_level_scripts_import_cleanly() -> None:
         importlib.import_module(f"engine.{mod_name}")
     for mod_name in (
         "core",
+        "core.cif",
         "core.constants",
         "core.console",
         "core.cli",
+        "core.grid_nodes",
         "setup",
         "setup.reformat",
         "setup.params",
@@ -245,17 +249,31 @@ def _iter_imported_modules(nodes) -> list[str]:
     return modules
 
 
+PROTOCOL_ALLOWED_PACKAGES: dict[str, set[str]] = {
+    "process": {"core", "setup"},
+    "relax": {"core", "engine"},
+    "score": {"core", "engine"},
+    "mutate": {"core", "engine"},
+    "sample": {"core", "engine"},
+    "dissociate": {"core", "engine"},
+    "dock": {"core", "engine"},
+    "cyzpatch": {"core"},
+    "audit": {"core"},
+    "merge": {"core"},
+}
+
+
 def test_four_package_layer_boundaries() -> None:
-    # core/ must not import setup, engine, or protocols at module top level,
-    # and must never import protocols anywhere.
+    internal_packages = {"core", "setup", "engine", "protocols"}
+
+    # core/ must never import setup, engine, or protocols anywhere (full AST, incl. lazy imports).
     for path in (ROOT_DIR / "core").glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for mod in _iter_imported_modules(tree.body):
-            assert not mod.startswith(("setup", "engine", "protocols")), (
-                f"core/{path.name} has top-level import from {mod}"
-            )
         for mod in _iter_imported_modules(ast.walk(tree)):
-            assert not mod.startswith("protocols"), f"core/{path.name} must not import {mod}"
+            top_pkg = mod.split(".", 1)[0]
+            assert top_pkg not in ("setup", "engine", "protocols"), (
+                f"core/{path.name} must not import {mod}"
+            )
 
     # setup/ must never import engine or protocols and must obey downward order
     for mod_name, src_layer in SETUP_LAYERS.items():
@@ -277,13 +295,18 @@ def test_four_package_layer_boundaries() -> None:
         for mod in _iter_imported_modules(ast.walk(tree)):
             assert not mod.startswith("protocols"), f"engine/{path.name} must not import {mod}"
 
-    # protocols/: process stays OpenMM-only; all other protocols stay decoupled from setup
+    # protocols/: enforce explicit per-module internal-package allowlists (full AST)
+    assert set(PROTOCOL_ALLOWED_PACKAGES) == set(PROTOCOL_MODULES)
     for mod_name in PROTOCOL_MODULES:
         path = ROOT_DIR / "protocols" / f"{mod_name}.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        forbidden = ("engine",) if mod_name == "process" else ("setup",)
+        allowed = PROTOCOL_ALLOWED_PACKAGES[mod_name]
         for mod in _iter_imported_modules(ast.walk(tree)):
-            assert not mod.startswith(forbidden), f"protocols/{mod_name}.py must not import {mod}"
+            top_pkg = mod.split(".", 1)[0]
+            if top_pkg in internal_packages:
+                assert top_pkg in allowed, (
+                    f"protocols/{mod_name}.py must not import {mod} (allowed: {sorted(allowed)})"
+                )
 
 
 @pytest.mark.openmm
@@ -330,7 +353,8 @@ def test_engine_lazy_import_no_pyrosetta() -> None:
         "rank_dock_poses, compute_dissociation_metrics, "
         "parse_mutate_variants, parse_saturate_groups, parse_aa_list, "
         "_parse_site_fields, _residue_display_label, "
-        "build_score_export, build_mutate_export, build_sample_interface_export"
+        "build_score_export, build_mutate_export, build_sample_interface_export, "
+        "run_batch_cli"
         "); "
         "assert 'pyrosetta' not in sys.modules, 'pyrosetta was imported eagerly'"
     )

@@ -106,6 +106,7 @@ if TYPE_CHECKING:
         print_pose_ddg_report,
         print_rmsd_report,
     )
+    from engine.runner import run_batch_cli
     from engine.scoring import (
         _aligned_ca_rmsd,
         _aligned_ca_rmsd_by_pdb_key,
@@ -289,6 +290,7 @@ _SYMBOL_MAP: dict[str, tuple[str, str]] = {
     "resolve_scorefunction_names": ("engine.scoring", "resolve_scorefunction_names"),
     "resolve_site_token": ("engine.mutagenesis", "resolve_site_token"),
     "resolve_smallshear_scale": ("engine.primitives", "resolve_smallshear_scale"),
+    "run_batch_cli": ("engine.runner", "run_batch_cli"),
     "run_constrained_relax": ("engine.relaxation", "run_constrained_relax"),
     "run_full_relax": ("engine.relaxation", "run_full_relax"),
     "run_interface_relax": ("engine.relaxation", "run_interface_relax"),
@@ -408,6 +410,7 @@ __all__ = [
     "resolve_scorefunction_names",
     "resolve_site_token",
     "resolve_smallshear_scale",
+    "run_batch_cli",
     "run_constrained_relax",
     "run_full_relax",
     "run_interface_relax",

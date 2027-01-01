@@ -24,7 +24,11 @@ from core.console import (
 )
 from core.constants import (
     CHAIN_ID_POOL,
+    COORDINATING_METAL_ELEMENTS,
     METAL_COORDINATION_CUTOFF,
+    METAL_RESIDUES,
+    NATIVE_PTM_RESIDUES,
+    STRUCTURAL_METAL_ELEMENTS,
     WATER_HBOND_CUTOFF,
     WATER_METAL_CUTOFF,
     WATER_MIN_POLAR_RESIDUES,
@@ -33,8 +37,6 @@ from core.constants import (
 from setup.params import register_unknown_ligands
 from setup.reformat import (
     BULK_ION_RESIDUES,
-    METAL_RESIDUES,
-    NATIVE_PTM_RESIDUES,
     NUCLEIC_RESIDUES,
     PROTEIN_RESIDUES,
     RESNAME_NORMALIZATION,
@@ -96,12 +98,11 @@ def get_metal_aware_variants(
     residues coordinating metal ions.
     """
     pos_nm = np.array([[p.x, p.y, p.z] for p in positions.value_in_unit(unit.nanometers)])
-    coord_metal_symbols = {"Fe", "Zn", "Mg", "Ca", "Mn", "Co", "Ni", "Cu"}
     metal_indices = [
         atom.index
         for atom in topology.atoms()
         if atom.residue.name.strip().upper() in METAL_RESIDUES
-        or (atom.element is not None and atom.element.symbol in coord_metal_symbols)
+        or (atom.element is not None and atom.element.symbol.upper() in COORDINATING_METAL_ELEMENTS)
     ]
     if not metal_indices:
         return [None] * topology.getNumResidues()
@@ -443,7 +444,6 @@ def _find_non_structural_waters(
     )
     polar_elems = {el.upper() for el in WATER_POLAR_ELEMENTS}
     structural_metal_res = METAL_RESIDUES | {"NA", "K"}
-    structural_metal_elems = {"FE", "ZN", "MG", "CA", "MN", "CO", "NI", "CU", "NA", "K"}
 
     metal_coords_nm = []
     polar_coords_nm = []
@@ -455,7 +455,7 @@ def _find_non_structural_waters(
         if rname in WATER_RESIDUES:
             continue
         elem_sym = a.element.symbol.upper() if a.element is not None else ""
-        if rname in structural_metal_res or elem_sym in structural_metal_elems:
+        if rname in structural_metal_res or elem_sym in STRUCTURAL_METAL_ELEMENTS:
             metal_coords_nm.append(pos_nm[a.index])
         elif elem_sym in polar_elems:
             polar_coords_nm.append(pos_nm[a.index])

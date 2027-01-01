@@ -15,10 +15,10 @@ import openmm as mm
 from openmm import app, unit
 
 from core.console import print_warn
+from core.constants import NATIVE_PTM_RESIDUES
 from setup.reformat import (
     CHROMOPHORE_RESIDUES,
     GLYCAN_RESIDUES,
-    NATIVE_PTM_RESIDUES,
     PROTEIN_RESIDUES,
     RESNAME_NORMALIZATION,
     STANDARD_RESIDUES,

@@ -4,11 +4,9 @@ import argparse
 import glob
 import math
 import os
-import time
 from collections.abc import Callable
 from typing import Any
 
-from core.console import print_kv_block, print_protocol_banner, print_section
 from core.constants import (
     COORDINATE_CONSTRAINT_SCALE,
     DEFAULT_PULL_MODE,
@@ -141,7 +139,11 @@ def parse_ligand_smiles(entries: list[str] | None) -> dict[str, str]:
     return result
 
 
-def parse_ligand_params(entries: list[str] | None) -> dict[str, str]:
+def parse_ligand_params(
+    entries: list[str] | None,
+    *,
+    parse_params_fn: Callable[[str], dict[str, Any]] | None = None,
+) -> dict[str, str]:
     result = {}
     for entry in entries or []:
         stripped = entry.strip()
@@ -160,10 +162,12 @@ def parse_ligand_params(entries: list[str] | None) -> dict[str, str]:
             norm_path = windows_to_wsl_path(stripped)
             if not os.path.isfile(norm_path):
                 raise FileNotFoundError(f"Rosetta .params file not found: {norm_path}")
-            # Lazy import keeps OpenMM/NumPy out of PyRosetta-only CLI startup
-            from setup.params import parse_rosetta_params
-
-            pdata = parse_rosetta_params(norm_path)
+            if parse_params_fn is None:
+                raise ValueError(
+                    f"Cannot infer residue name from bare .params path '{entry}' "
+                    "without parse_params_fn; use RES=PATH."
+                )
+            pdata = parse_params_fn(norm_path)
             result[pdata["name3"]] = norm_path
     return result
 
@@ -1074,51 +1078,3 @@ def validate_relax_cli_args(args: argparse.Namespace) -> None:
             raise ValueError(f"--distances must be finite numbers >= 0 (got {dist_vals}).")
         if not any(d > 0.0 for d in dist_vals):
             raise ValueError("Provide at least one positive separation distance in --distances.")
-
-
-def run_batch_cli(
-    input_files: list[str],
-    prepare_kwargs: dict,
-    args: argparse.Namespace,
-    run_one_fn: Callable[[str, dict, Any], Any],
-    *,
-    protocol_name: str | None = None,
-) -> None:
-    """Shared PyRosetta batch initialization, exporter lifecycle, and input loop."""
-    from engine.export import BatchExporter
-    from engine.prepare import init_batch_pyrosetta
-
-    verbose = not bool(getattr(args, "quiet", False))
-    t_batch = time.perf_counter()
-    prepare_kwargs = init_batch_pyrosetta(input_files, prepare_kwargs, verbose=verbose)
-    is_batch = len(input_files) > 1
-    exporter = BatchExporter(
-        getattr(args, "output_csv", None),
-        getattr(args, "output_json", None),
-        is_batch=is_batch,
-        verbose=verbose,
-    )
-
-    if is_batch and verbose:
-        print_protocol_banner(protocol_name or "BATCH", batch_count=len(input_files))
-
-    for idx, in_path in enumerate(input_files, start=1):
-        if is_batch and verbose:
-            print_section(
-                f"[{idx}/{len(input_files)}] {os.path.basename(in_path)}",
-                leading_blank=(idx > 1),
-            )
-        run_one_fn(in_path, prepare_kwargs, exporter)
-
-    export_summary = exporter.finalize()
-    if is_batch and verbose:
-        print_section("BATCH SUMMARY")
-        print_kv_block(
-            [
-                ("Completed", f"{len(input_files)}/{len(input_files)} structures"),
-                ("Export", export_summary if isinstance(export_summary, str) else None),
-                ("Elapsed", format_elapsed(time.perf_counter() - t_batch)),
-            ]
-        )
-    if verbose and input_files:
-        print(flush=True)

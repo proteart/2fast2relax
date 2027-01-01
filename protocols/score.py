@@ -19,7 +19,6 @@ from core.cli import (
     normalize_prepare_kwargs,
     parse_chain_group,
     resolve_input_files,
-    run_batch_cli,
     validate_relax_cli_args,
     windows_to_wsl_path,
 )
@@ -48,6 +47,7 @@ from engine import (
     print_per_residue_energy_report,
     print_pose_ddg_report,
     resolve_interface_chains,
+    run_batch_cli,
     score_and_report_dry,
     score_pose_dry,
 )

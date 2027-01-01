@@ -35,7 +35,6 @@ from core.cli import (
     parse_residue_labels,
     resolve_input_files,
     resolve_output_file,
-    run_batch_cli,
     validate_relax_cli_args,
 )
 from core.console import (
@@ -67,6 +66,7 @@ from engine import (
     format_prep_summary_lines,
     format_rmsd_summary_lines,
     resolve_relax_schedule,
+    run_batch_cli,
     run_constrained_relax,
 )
 from engine.prepare import (

@@ -40,7 +40,6 @@ from core.cli import (
     resolve_execution_flags,
     resolve_input_files,
     resolve_output_file,
-    run_batch_cli,
     validate_relax_cli_args,
     validate_relax_scale,
 )
@@ -95,6 +94,7 @@ from engine import (
     resolve_interface_chains,
     resolve_mobility_selection,
     resolve_relax_schedule,
+    run_batch_cli,
     run_interface_relax,
     score_and_report_dry,
     score_subpose_chains,

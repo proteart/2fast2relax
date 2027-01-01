@@ -4,7 +4,7 @@
 
 `engine/` provides the lazy-loaded PyRosetta runtime for pose preparation, restraint construction, pose/chain operations, terminal reporting, CSV/JSON exporting, clean dry scoring, centralized 4+1 constrained relaxation, and mutagenesis.
 
-- **Runtime dependencies:** PyRosetta and NumPy, plus `core.*`. Four submodules (`config.py`, `primitives.py`, `reporting.py`, `export.py`) carry **zero top-level `pyrosetta` imports** so pure-Python CI executes without PyRosetta (`primitives.py` uses stdlib `math`, with no NumPy dependency).
+- **Runtime dependencies:** PyRosetta and NumPy, plus `core.*`. Five submodules (`config.py`, `primitives.py`, `reporting.py`, `export.py`, `runner.py`) carry **zero top-level `pyrosetta` imports** so pure-Python CI executes without PyRosetta (`primitives.py` uses stdlib `math`, with no NumPy dependency).
 
 ## 2. Directory Inventory
 
@@ -22,13 +22,14 @@
 | `prepare.py` | `L5` | `PreparedPose`, silent `init_pyrosetta` / `init_batch_pyrosetta`, colliding `.params` resolution (`_get_tmp_params_dir`, `_resolve_colliding_params`, per-pose `PoseResidueTypeSet`), `load_pose`, water pruning, star/interface `FoldTree`, and metal deprotonation / `CYZ` `RamaPrePro` patching. |
 | `relaxation.py` | `L5` | `MoveMap` / `PackerTask` builders, Small/Shear moves, centralized 4+1 `run_constrained_relax`, and `run_{local,full,interface}_relax` wrappers. |
 | `mutagenesis.py` | `L6` | Site/mutation token resolution against `Pose`, terminus/cutpoint-variant-preserving `apply_point_mutations`, sidechain χ/contact refresh, target validation, and cached WT baseline relaxation (`get_mutation_wt_baseline`). |
+| `runner.py` | `L6` | Pure-Python top-level (`pyrosetta`-free at import time) PyRosetta batch CLI runner (`run_batch_cli`) coordinating `init_batch_pyrosetta`, `BatchExporter`, and batch banners/summaries. |
 
 ## 3. Import Rules & Layer Boundaries
 
 - **Strict downward DAG:** Submodules in `engine/` may import only `engine.<sibling>` at a strictly lower layer number (`target < src`).
 - **No self-converger imports:** Never write `from engine import ...` or direct `import engine...` inside `engine/*.py`.
 - **No protocol imports:** Never import `protocols` anywhere in `engine/`.
-- **No eager `pyrosetta` in pure submodules:** `config.py`, `primitives.py`, `reporting.py`, and `export.py` must not import `pyrosetta` at top level (`export.py` checks `Pose` via `_is_rosetta_pose` only when `"pyrosetta" in sys.modules`).
+- **No eager `pyrosetta` in pure submodules:** `config.py`, `primitives.py`, `reporting.py`, `export.py`, and `runner.py` must not import `pyrosetta` at top level (`export.py` checks `Pose` via `_is_rosetta_pose` only when `"pyrosetta" in sys.modules`; `runner.py` imports `engine.prepare.init_batch_pyrosetta` lazily inside `run_batch_cli`).
 - Enforced by `tests/test_architecture.py` (`test_engine_strict_downward_imports`, `test_four_package_layer_boundaries`, `test_engine_lazy_import_no_pyrosetta`).
 
 ## 4. Public Exports & API Surface

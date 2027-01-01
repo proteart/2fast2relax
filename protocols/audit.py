@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from core.cif import tokenize_cif_line
 from core.cli import format_elapsed, windows_to_wsl_path
 from core.console import (
     format_table,
@@ -28,7 +29,7 @@ from core.console import (
     print_section,
     print_warn,
 )
-from core.constants import CANONICAL_AA_1TO3, CANONICAL_AA_ORDER, WATER_RESIDUES
+from core.constants import CANONICAL_AA_1TO3, CANONICAL_AA_ORDER, METAL_RESIDUES, WATER_RESIDUES
 from core.grid_nodes import MOCK_AUDIT_NODES, build_mock_pdb
 
 RCSB_1ATP_URL = "https://files.rcsb.org/download/1ATP.cif.gz"
@@ -43,7 +44,6 @@ DEFAULT_SEED = 42
 MOCK_MIN_ITERS = 10
 MOCK_PROCESS_STEPS = 500
 _MOCK_DISTANCE_POOL = ("0.5", "1", "1.5", "2", "3", "4", "5")
-_METAL_RESNAMES = frozenset({"ZN", "MG", "CA", "FE", "MN", "CO", "NI", "CU"})
 _CANONICAL_AA_3TO1 = {v: k for k, v in CANONICAL_AA_1TO3.items()}
 
 _SECTION_HEADER_RE = re.compile(r"^=== .+ ===$")
@@ -96,36 +96,6 @@ class MockScenario:
     reference: str | None
 
 
-def _tokenize_cif_line(line: str) -> list[str]:
-    """Tokenize a single mmCIF data row, preserving unquoted apostrophes (e.g. O5')."""
-    tokens: list[str] = []
-    i = 0
-    n = len(line)
-    while i < n:
-        while i < n and line[i].isspace():
-            i += 1
-        if i >= n or line[i] == "#":
-            break
-        ch = line[i]
-        if ch in ("'", '"'):
-            quote = ch
-            i += 1
-            start = i
-            while i < n:
-                if line[i] == quote and (i + 1 == n or line[i + 1].isspace()):
-                    break
-                i += 1
-            tokens.append(line[start:i])
-            if i < n and line[i] == quote:
-                i += 1
-        else:
-            start = i
-            while i < n and not line[i].isspace():
-                i += 1
-            tokens.append(line[start:i])
-    return tokens
-
-
 def _parse_processed_atoms(
     path: Path,
 ) -> list[tuple[str, int, str, str, tuple[float, float, float]]]:
@@ -172,7 +142,7 @@ def _parse_processed_atoms(
                     reading_atom_site = False
                     cols = []
                     continue
-                toks = _tokenize_cif_line(stripped)
+                toks = tokenize_cif_line(stripped)
                 if len(toks) < len(cols):
                     continue
                 col_idx = {c: idx for idx, c in enumerate(cols)}
@@ -254,12 +224,12 @@ def build_mock_scenario(processed_path: Path, seed: int) -> MockScenario:
     for chain, resnum, resname, _elem, xyz in heavy_atoms:
         chain_resnames.setdefault(chain, set()).add(resname)
         chain_heavy.setdefault(chain, []).append(xyz)
-        if resname in _METAL_RESNAMES:
+        if resname in METAL_RESIDUES:
             metal_coords.append(xyz)
         residue_heavy.setdefault((chain, resnum, resname), []).append(xyz)
 
     excluded_chains = {
-        ch for ch, rns in chain_resnames.items() if rns <= WATER_RESIDUES or rns <= _METAL_RESNAMES
+        ch for ch, rns in chain_resnames.items() if rns <= WATER_RESIDUES or rns <= METAL_RESIDUES
     }
     eligible_chains = sorted(ch for ch in chain_heavy if ch not in excluded_chains)
 

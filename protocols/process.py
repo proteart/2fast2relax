@@ -298,7 +298,7 @@ def main() -> None:
             raise ValueError(f"--timestep-fs must be a finite number > 0 (got {args.timestep_fs}).")
 
     ligand_smiles = parse_ligand_smiles(args.ligand_smiles)
-    ligand_params = parse_ligand_params(args.ligand_params)
+    ligand_params = parse_ligand_params(args.ligand_params, parse_params_fn=parse_rosetta_params)
     keep_het = parse_keep_het(args.whitelist)
     verbose = not args.quiet
     detailed = bool(args.verbose)
