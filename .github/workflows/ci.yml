@@ -31,7 +31,8 @@ jobs:
           import importlib.metadata, importlib.util, shutil
           assert importlib.metadata.version('2fast2relax')
           for pkg in (
-              'core', 'core.grid_nodes', 'setup', 'engine', 'protocols',
+              'core', 'core.cif', 'core.grid_nodes',
+              'setup', 'engine', 'engine.runner', 'protocols',
               'protocols.process', 'protocols.relax',
               'protocols.score', 'protocols.mutate',
               'protocols.sample', 'protocols.dissociate',
@@ -54,6 +55,10 @@ jobs:
           import glob, zipfile
 
           expected = {
+              "core/cif.py",
+              "setup/icoor.py",
+              "setup/reporting.py",
+              "engine/runner.py",
               "protocols/__init__.py",
               "protocols/process.py",
               "protocols/relax.py",
@@ -74,5 +79,5 @@ jobs:
           assert not missing, f"Missing CLI modules in wheel: {missing}"
           leaked_agents = sorted(n for n in names if n.endswith("AGENTS.md"))
           assert not leaked_agents, f"AGENTS.md files leaked into wheel: {leaked_agents}"
-          print("Verified all 11 protocols/ modules inside", wheels[0])
+          print("Verified all expected modules inside", wheels[0])
           PY

@@ -2,7 +2,7 @@
 
 ## 1. Sector Role & Runtime Dependencies
 
-`core/` is the shared Layer-0 foundation for `setup/`, `engine/`, and `protocols/`. It provides domain constants, `argparse` CLI flag builders and validators, shared batch orchestration, terminal formatting primitives, and carved offline test structures.
+`core/` is the shared Layer-0 foundation for `setup/`, `engine/`, and `protocols/`. It provides domain constants, an mmCIF tokenizer, `argparse` CLI flag builders and validators, terminal formatting primitives, and carved offline test structures.
 
 - **Runtime dependencies:** Python standard library only at module top level (no OpenMM, PDBFixer, RDKit, NumPy, SciPy, or PyRosetta imports).
 

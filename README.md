@@ -466,9 +466,9 @@ Walks the repository root deterministically and overwrites `<repo_root>/2fast2re
 
 ```text
 2fast2relax/
-├── core/                 # Shared constants, console formatters, CLI helpers, and carved motif nodes (cli.py, console.py, constants.py, grid_nodes.py)
-├── setup/                # OpenMM / PDBFixer / RDKit structure setup stack (params.py, reformat.py, solvate.py)
-├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
+├── core/                 # Shared constants, mmCIF tokenizer, console formatters, CLI helpers, and carved motif nodes (cif.py, cli.py, console.py, constants.py, grid_nodes.py)
+├── setup/                # OpenMM / PDBFixer / RDKit structure setup stack (icoor.py, params.py, reformat.py, reporting.py, solvate.py)
+├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, runner, scoring, and structures)
 ├── protocols/            # 10 importable CLI protocol & utility modules
 │   ├── audit.py
 │   ├── cyzpatch.py
