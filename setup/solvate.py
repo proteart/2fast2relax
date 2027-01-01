@@ -1088,19 +1088,20 @@ def solvate_fixed_pose(
                 if res.name.strip().upper() in BULK_ION_RESIDUES
                 and all(a.index >= num_fixed_atoms for a in res.atoms())
             ]
-            if bulk_ions:
-                clean_modeller.delete(bulk_ions)
 
             # 12. Prune bulk waters beyond shell_nm (or keep only metal/bridging
             #     structural waters matching 2fast2relax)
-            pos_nm = np.array(
-                [[p.x, p.y, p.z] for p in clean_modeller.positions.value_in_unit(unit.nanometers)]
-            )
             distant_waters = []
 
             if structural_waters:
                 distant_waters = _find_non_structural_waters(clean_modeller, num_fixed_atoms)
             else:
+                pos_nm = np.array(
+                    [
+                        [p.x, p.y, p.z]
+                        for p in clean_modeller.positions.value_in_unit(unit.nanometers)
+                    ]
+                )
                 fixed_nonwater_idx = [
                     a.index
                     for a in clean_modeller.topology.atoms()
@@ -1122,7 +1123,9 @@ def solvate_fixed_pose(
                         if min_dist > shell_nm:
                             distant_waters.append(res)
 
-            clean_modeller.delete(distant_waters)
+            to_delete = bulk_ions + distant_waters
+            if to_delete:
+                clean_modeller.delete(to_delete)
         else:
             dynamics_summary = "skipped (--solvation off)"
             clean_modeller = modeller

@@ -6,6 +6,7 @@ import os
 import time
 from collections.abc import Iterable
 
+from pyrosetta import rosetta
 from pyrosetta.rosetta.core.pose import Pose
 
 from core.cif import tokenize_cif_line
@@ -303,6 +304,23 @@ def _sanitize_rosetta_cif_lines(lines: list[str]) -> list[str]:
     return out
 
 
+def _dump_pose_to_string(out_pose: Pose, *, is_cif: bool) -> str | None:
+    """Serialize a Rosetta Pose to an in-memory PDB/mmCIF string via std::ostringstream."""
+    try:
+        oss = rosetta.std.ostringstream()
+        if is_cif:
+            try:
+                rosetta.core.io.mmcif.dump_cif(out_pose, oss)
+            except (AttributeError, TypeError):
+                out_pose.dump_cif(oss)
+        else:
+            out_pose.dump_pdb(oss)
+        text = oss.str()
+        return text if isinstance(text, str) and text else None
+    except (AttributeError, TypeError, RuntimeError):
+        return None
+
+
 def dump_final_pose(
     pose: Pose,
     output_pdb_path: str,
@@ -336,27 +354,49 @@ def dump_final_pose(
     )
 
     if is_cif_path(output_pdb_path):
-        out_pose.dump_cif(output_pdb_path)
-        with open(output_pdb_path, encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-        sanitized = _sanitize_rosetta_cif_lines(lines)
-        modified = sanitized != lines
-        if remark_lines:
-            comment_lines = [f"# {r}" for r in remark_lines]
-            insert_at = next((i + 1 for i, ln in enumerate(sanitized) if ln.startswith("data_")), 0)
-            sanitized = sanitized[:insert_at] + comment_lines + sanitized[insert_at:]
-            modified = True
-        if modified:
+        cif_body = _dump_pose_to_string(out_pose, is_cif=True)
+        if cif_body is not None:
+            lines = cif_body.splitlines(keepends=True)
+            sanitized = _sanitize_rosetta_cif_lines(lines)
+            if remark_lines:
+                comment_lines = [f"# {r}" for r in remark_lines]
+                insert_at = next(
+                    (i + 1 for i, ln in enumerate(sanitized) if ln.startswith("data_")), 0
+                )
+                sanitized = sanitized[:insert_at] + comment_lines + sanitized[insert_at:]
             with open(output_pdb_path, "w", encoding="utf-8") as f:
                 f.writelines(sanitized)
-    else:
-        out_pose.dump_pdb(output_pdb_path)
-        if remark_lines:
+        else:
+            out_pose.dump_cif(output_pdb_path)
             with open(output_pdb_path, encoding="utf-8", errors="replace") as f:
-                pdb_body = f.read()
+                lines = f.readlines()
+            sanitized = _sanitize_rosetta_cif_lines(lines)
+            modified = sanitized != lines
+            if remark_lines:
+                comment_lines = [f"# {r}" for r in remark_lines]
+                insert_at = next(
+                    (i + 1 for i, ln in enumerate(sanitized) if ln.startswith("data_")), 0
+                )
+                sanitized = sanitized[:insert_at] + comment_lines + sanitized[insert_at:]
+                modified = True
+            if modified:
+                with open(output_pdb_path, "w", encoding="utf-8") as f:
+                    f.writelines(sanitized)
+    else:
+        pdb_body = _dump_pose_to_string(out_pose, is_cif=False)
+        if pdb_body is not None:
             with open(output_pdb_path, "w", encoding="utf-8") as f:
-                f.writelines(remark_lines)
+                if remark_lines:
+                    f.writelines(remark_lines)
                 f.write(pdb_body)
+        else:
+            out_pose.dump_pdb(output_pdb_path)
+            if remark_lines:
+                with open(output_pdb_path, encoding="utf-8", errors="replace") as f:
+                    pdb_body = f.read()
+                with open(output_pdb_path, "w", encoding="utf-8") as f:
+                    f.writelines(remark_lines)
+                    f.write(pdb_body)
 
     if verbose:
         print_kv_block(

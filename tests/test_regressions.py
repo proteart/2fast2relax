@@ -2220,3 +2220,232 @@ def test_run_constrained_relax_non_mutating_default_and_invalid_constraint_log_m
     assert out_in_place is orig_pose
     assert prep.scorefxn_name == "beta_nov16_cart"
     assert len(prep.relax_history) > 0
+
+
+def test_score_pose_dry_caches_and_clones_scorefxn(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    from types import SimpleNamespace
+
+    scoring_mod = import_with_pyrosetta_stub("engine.scoring")
+    factory_calls: list[str] = []
+
+    class _FakeSfxn:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+            self.clone_count = 0
+
+        def clone(self) -> _FakeSfxn:
+            self.clone_count += 1
+            return _FakeSfxn(f"{self.tag}_clone{self.clone_count}")
+
+        def __call__(self, _pose) -> float:
+            return -42.0
+
+    def _fake_factory(name: str) -> _FakeSfxn:
+        factory_calls.append(name)
+        return _FakeSfxn(name)
+
+    fake_pose = SimpleNamespace(
+        clone=lambda: SimpleNamespace(
+            remove_constraints=lambda: None,
+            energies=lambda: SimpleNamespace(clear=lambda: None),
+            total_residue=lambda: 0,
+        )
+    )
+
+    monkeypatch.setattr(
+        scoring_mod.ScoreFunctionFactory, "create_score_function", _fake_factory, raising=False
+    )
+    monkeypatch.setattr(scoring_mod, "_CLEAN_SCOREFXN_CACHE", {})
+
+    s1, _, fxn1 = scoring_mod.score_pose_dry(fake_pose, "ref2015_cart", include_waters=True)
+    s2, _, fxn2 = scoring_mod.score_pose_dry(fake_pose, "ref2015_cart", include_waters=True)
+    assert s1 == -42.0 and s2 == -42.0
+    assert factory_calls == ["ref2015_cart"]
+    assert fxn1 is not fxn2
+    assert fxn1.tag != fxn2.tag
+
+    # Explicit base_scorefxn bypasses factory and clones directly
+    explicit = _FakeSfxn("explicit")
+    s3, _, fxn3 = scoring_mod.score_pose_dry(
+        fake_pose, "other_sfxn", include_waters=True, base_scorefxn=explicit
+    )
+    assert s3 == -42.0
+    assert factory_calls == ["ref2015_cart"]
+    assert fxn3.tag == "explicit_clone1"
+
+
+def test_dump_final_pose_single_write_via_ostringstream(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    from types import SimpleNamespace
+
+    structures_mod = import_with_pyrosetta_stub("engine.structures")
+
+    class _FakeOStringStream:
+        def __init__(self) -> None:
+            self._buf: list[str] = []
+
+        def write(self, text: str) -> None:
+            self._buf.append(text)
+
+        def str(self) -> str:
+            return "".join(self._buf)
+
+    class _FakePose:
+        def clone(self) -> _FakePose:
+            return self
+
+        def total_residue(self) -> int:
+            return 0
+
+        def dump_pdb(self, target) -> None:
+            if isinstance(target, str):
+                raise AssertionError("Disk dump_pdb fallback should not be called")
+            target.write("ATOM      1  CA  ALA A   1       0.000   0.000   0.000\nEND\n")
+
+        def dump_cif(self, target) -> None:
+            if isinstance(target, str):
+                raise AssertionError("Disk dump_cif fallback should not be called")
+            target.write("data_test\n_cell.length_a 0.0\n_atom_site.id 1\n")
+
+    def _fake_dump_cif(pose, oss) -> None:
+        pose.dump_cif(oss)
+
+    fake_rosetta = SimpleNamespace(
+        std=SimpleNamespace(ostringstream=_FakeOStringStream),
+        core=SimpleNamespace(io=SimpleNamespace(mmcif=SimpleNamespace(dump_cif=_fake_dump_cif))),
+    )
+    monkeypatch.setattr(structures_mod, "rosetta", fake_rosetta)
+
+    param_file = tmp_path / "lig.params"
+    param_file.write_text("NAME LIG\n", encoding="utf-8")
+
+    out_pdb = tmp_path / "out.pdb"
+    structures_mod.dump_final_pose(
+        _FakePose(), str(out_pdb), verbose=False, extra_params=[str(param_file)]
+    )
+    pdb_text = out_pdb.read_text(encoding="utf-8")
+    assert "REMARK   3 ROSETTA_PARAMS lig.params" in pdb_text
+    assert "ATOM      1  CA  ALA" in pdb_text
+
+    out_cif = tmp_path / "out.cif"
+    structures_mod.dump_final_pose(
+        _FakePose(), str(out_cif), verbose=False, extra_params=[str(param_file)]
+    )
+    cif_text = out_cif.read_text(encoding="utf-8")
+    assert cif_text.startswith("data_test\n# REMARK   3 ROSETTA_PARAMS lig.params\n")
+    assert "_cell.length_a" not in cif_text
+    assert "_atom_site.id 1" in cif_text
+
+
+def test_vectorized_cutoff_pocket_and_water_pruning_parity(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    from types import SimpleNamespace
+
+    ops_mod = import_with_pyrosetta_stub("engine.operations")
+    prep_mod = import_with_pyrosetta_stub("engine.prepare")
+
+    class _Vec:
+        def __init__(self, x: float, y: float, z: float) -> None:
+            self.x, self.y, self.z = float(x), float(y), float(z)
+
+    class _Res:
+        def __init__(
+            self,
+            coords: list[tuple[float, float, float]],
+            elems: list[str],
+            *,
+            water: bool = False,
+            metal: bool = False,
+            ligand: bool = False,
+            virtual: bool = False,
+        ) -> None:
+            self._coords = [_Vec(*c) for c in coords]
+            self._elems = elems
+            self._water = water
+            self._metal = metal
+            self._ligand = ligand
+            self._virtual = virtual
+
+        def is_virtual_residue(self) -> bool:
+            return self._virtual
+
+        def nheavyatoms(self) -> int:
+            return len(self._coords)
+
+        def xyz(self, idx: int | str) -> _Vec:
+            return self._coords[0] if isinstance(idx, str) else self._coords[idx - 1]
+
+        def nbr_atom_xyz(self) -> _Vec:
+            return self._coords[0]
+
+        def nbr_radius(self) -> float:
+            return 2.0
+
+        def atom_type(self, idx: int) -> SimpleNamespace:
+            return SimpleNamespace(element=lambda: self._elems[idx - 1])
+
+        def has(self, name: str) -> bool:
+            return name == "O" and self._water
+
+    class _Pose:
+        def __init__(self, residues: list[_Res]) -> None:
+            self._res = residues
+
+        def total_residue(self) -> int:
+            return len(self._res)
+
+        def residue(self, idx: int) -> _Res:
+            return self._res[idx - 1]
+
+        def update_residue_neighbors(self) -> None:
+            pass
+
+    # 1: protein res at (0,0,0) [O]
+    # 2: protein res at (4,0,0) [N]
+    # 3: ligand at (1.5,0,0) [C] (within 4 A of res 1 and 2)
+    # 4: far protein res at (20,0,0) [O]
+    # 5: metal at (10,0,0) [ZN]
+    # 6: bridging water at (2,0,0) (2 A from res 1 and res 2 -> keep)
+    # 7: metal water at (12,0,0) (2 A from metal 5 -> keep)
+    # 8: singly-bound water at (22,0,0) (2 A from res 4 only -> strip)
+    # 9: bulk water at (50,0,0) -> strip
+    pose = _Pose(
+        [
+            _Res([(0.0, 0.0, 0.0)], ["O"]),
+            _Res([(4.0, 0.0, 0.0)], ["N"]),
+            _Res([(1.5, 0.0, 0.0)], ["C"], ligand=True),
+            _Res([(20.0, 0.0, 0.0)], ["O"]),
+            _Res([(10.0, 0.0, 0.0)], ["ZN"], metal=True),
+            _Res([(2.0, 0.0, 0.0)], ["O"], water=True),
+            _Res([(12.0, 0.0, 0.0)], ["O"], water=True),
+            _Res([(22.0, 0.0, 0.0)], ["O"], water=True),
+            _Res([(50.0, 0.0, 0.0)], ["O"], water=True),
+        ]
+    )
+
+    for mod in (ops_mod, prep_mod):
+        monkeypatch.setattr(mod, "is_water", lambda r: r._water)
+        monkeypatch.setattr(mod, "is_metal", lambda r: r._metal)
+        monkeypatch.setattr(mod, "is_ligand", lambda r: r._ligand)
+    monkeypatch.setattr(ops_mod, "is_chromophore", lambda _r: False)
+
+    near_lig = ops_mod.get_residues_within_cutoff(pose, [3], 3.0, exclude_waters=True)
+    assert near_lig == {1, 2, 3}
+
+    pocket = ops_mod.get_pocket_residues(pose, distance_cutoff=3.0)
+    assert pocket == {1, 2}
+
+    deleted: list[int] = []
+    monkeypatch.setattr(prep_mod, "delete_residues_fast", lambda _p, idxs: deleted.extend(idxs))
+    counts: list[int] = []
+    prep_mod.strip_non_interacting_waters(pose, counts_out=counts)
+    assert deleted == [8, 9]
+    assert counts == [2, 2]

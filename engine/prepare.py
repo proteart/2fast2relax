@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+import numpy as np
 import pyrosetta
 from pyrosetta import PyMOLMover, init
 from pyrosetta.rosetta.core.chemical import (
@@ -452,8 +453,9 @@ def strip_non_interacting_waters(
     pose.update_residue_neighbors()
     polar_set = {el.upper() for el in polar_elements}
 
-    metal_xyz = []
-    target_res_atoms = []
+    metal_coords_list: list[list[float]] = []
+    target_coords_list: list[list[float]] = []
+    target_res_ids_list: list[int] = []
     water_indices: list[int] = []
 
     for i in range(1, pose.total_residue() + 1):
@@ -464,26 +466,24 @@ def strip_non_interacting_waters(
         if is_water(res):
             water_indices.append(i)
         elif is_metal(res):
-            metal_xyz.append(res.xyz(1))
+            v = res.xyz(1)
+            metal_coords_list.append([v.x, v.y, v.z])
         else:
-            res_atoms = []
             for a in range(1, res.nheavyatoms() + 1):
                 element = res.atom_type(a).element().upper()
                 if not polar_only or element in polar_set:
-                    res_atoms.append(res.xyz(a))
-            if res_atoms:
-                target_res_atoms.append(res_atoms)
+                    v = res.xyz(a)
+                    target_coords_list.append([v.x, v.y, v.z])
+                    target_res_ids_list.append(i)
 
     if not water_indices:
         if counts_out is not None:
             counts_out[:] = [0, 0]
         return pose
 
-    waters_to_delete: list[int] = []
-
-    for wat_idx in water_indices:
+    water_coords = np.empty((len(water_indices), 3), dtype=np.float64)
+    for w_i, wat_idx in enumerate(water_indices):
         wat_res = pose.residue(wat_idx)
-
         wat_o_xyz = None
         for a in ("O", "OW", "V"):
             if wat_res.has(a):
@@ -491,30 +491,42 @@ def strip_non_interacting_waters(
                 break
         if wat_o_xyz is None:
             wat_o_xyz = wat_res.xyz(1)
+        water_coords[w_i, 0] = wat_o_xyz.x
+        water_coords[w_i, 1] = wat_o_xyz.y
+        water_coords[w_i, 2] = wat_o_xyz.z
 
-        is_interacting = False
+    keep_mask = np.zeros(len(water_indices), dtype=bool)
 
-        # 1. Always keep metal-coordinating waters
-        if metal_xyz:
-            for m_pos in metal_xyz:
-                if (wat_o_xyz - m_pos).norm() <= metal_cutoff:
-                    is_interacting = True
-                    break
+    # 1. Always keep metal-coordinating waters
+    if metal_coords_list:
+        metal_arr = np.asarray(metal_coords_list, dtype=np.float64)
+        metal_diff = water_coords[:, None, :] - metal_arr[None, :, :]
+        metal_d2 = np.sum(metal_diff * metal_diff, axis=2)
+        keep_mask |= np.any(metal_d2 <= float(metal_cutoff) ** 2, axis=1)
 
-        # 2. Keep waters contacting at least `min_polar_residues` distinct residues
-        if not is_interacting and target_res_atoms:
-            contacted_residues = 0
-            for res_atoms in target_res_atoms:
-                for t_pos in res_atoms:
-                    if (wat_o_xyz - t_pos).norm() <= hbond_cutoff:
-                        contacted_residues += 1
-                        break
-                if contacted_residues >= min_polar_residues:
-                    is_interacting = True
-                    break
+    # 2. Keep waters contacting at least `min_polar_residues` distinct residues
+    if target_coords_list and np.any(~keep_mask):
+        target_arr = np.asarray(target_coords_list, dtype=np.float64)
+        target_res_ids = np.asarray(target_res_ids_list, dtype=np.int64)
+        hbond_cutoff_sq = float(hbond_cutoff) ** 2
+        remaining = np.flatnonzero(~keep_mask)
+        chunk_size = 512
+        for start in range(0, remaining.size, chunk_size):
+            batch_idx = remaining[start : start + chunk_size]
+            batch_coords = water_coords[batch_idx]
+            diff = batch_coords[:, None, :] - target_arr[None, :, :]
+            d2 = np.sum(diff * diff, axis=2)
+            for row_i, w_pos in enumerate(batch_idx):
+                hit_atoms = np.flatnonzero(d2[row_i] <= hbond_cutoff_sq)
+                if (
+                    hit_atoms.size >= min_polar_residues
+                    and np.unique(target_res_ids[hit_atoms]).size >= min_polar_residues
+                ):
+                    keep_mask[w_pos] = True
 
-        if not is_interacting:
-            waters_to_delete.append(wat_idx)
+    waters_to_delete = [
+        wat_idx for wat_idx, keep in zip(water_indices, keep_mask, strict=True) if not keep
+    ]
 
     if waters_to_delete:
         delete_residues_fast(pose, waters_to_delete)

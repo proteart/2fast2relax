@@ -2206,6 +2206,36 @@ def _scan_unknown_links(
     return unk_res, p_nm, ext_bonds, cov_unk, cov_gly
 
 
+def _extract_single_residue_pdb_block(
+    modeller: app.Modeller,
+    res,
+    res_atoms: list,
+    pos_nm: np.ndarray,
+) -> str:
+    """Build a single-residue PDB block in O(|res|) without cloning the full solute Modeller."""
+    single_top = app.Topology()
+    chain = single_top.addChain(res.chain.id)
+    new_res = single_top.addResidue(res.name, chain, id=res.id, insertionCode=res.insertionCode)
+    atom_map = {}
+    single_pos: list[mm.Vec3] = []
+    for a in res_atoms:
+        na = single_top.addAtom(a.name, a.element, new_res)
+        atom_map[a] = na
+        p = pos_nm[a.index]
+        single_pos.append(mm.Vec3(float(p[0]), float(p[1]), float(p[2])))
+    if hasattr(res, "internal_bonds"):
+        for a1, a2 in res.internal_bonds():
+            if a1 in atom_map and a2 in atom_map:
+                single_top.addBond(atom_map[a1], atom_map[a2])
+    else:
+        for a1, a2 in modeller.topology.bonds():
+            if a1 in atom_map and a2 in atom_map:
+                single_top.addBond(atom_map[a1], atom_map[a2])
+    pdb_buf = io.StringIO()
+    app.PDBFile.writeFile(single_top, single_pos * unit.nanometers, pdb_buf)
+    return pdb_buf.getvalue()
+
+
 def _resolve_ligand_mol(
     modeller: app.Modeller,
     res,
@@ -2236,13 +2266,7 @@ def _resolve_ligand_mol(
         full_xyz_ang.pop("UPPER", None)
         mol, is_sanitized = _params_to_rdkit_mol(pdata, full_xyz_ang, verbose=verbose)
     else:
-        sub_mod = app.Modeller(modeller.topology, modeller.positions)
-        to_del = [r for r in sub_mod.topology.residues() if r.index != res.index]
-        sub_mod.delete(to_del)
-
-        pdb_buf = io.StringIO()
-        app.PDBFile.writeFile(sub_mod.topology, sub_mod.positions, pdb_buf)
-        pdb_block = pdb_buf.getvalue()
+        pdb_block = _extract_single_residue_pdb_block(modeller, res, res_atoms, pos_nm)
 
         has_input_hs = any(a.element == app.element.hydrogen for a in res_atoms)
         mol = Chem.MolFromPDBBlock(pdb_block, removeHs=False, sanitize=True)

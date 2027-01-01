@@ -115,6 +115,72 @@ def get_residues_by_chain(
     }
 
 
+def _select_residues_within_cutoff_vec(
+    pose: Pose,
+    target_indices: list[int],
+    candidate_indices: list[int],
+    distance_cutoff: float,
+) -> set[int]:
+    """Vectorized heavy-atom cutoff selection using neighbor-sphere prefiltering and NumPy."""
+    if not target_indices or not candidate_indices:
+        return set()
+
+    t_nbr = np.empty((len(target_indices), 3), dtype=np.float64)
+    t_rad = np.empty(len(target_indices), dtype=np.float64)
+    for idx, r_idx in enumerate(target_indices):
+        res = pose.residue(r_idx)
+        v = res.nbr_atom_xyz()
+        t_nbr[idx, 0] = v.x
+        t_nbr[idx, 1] = v.y
+        t_nbr[idx, 2] = v.z
+        t_rad[idx] = res.nbr_radius()
+
+    c_nbr = np.empty((len(candidate_indices), 3), dtype=np.float64)
+    c_rad = np.empty(len(candidate_indices), dtype=np.float64)
+    for idx, r_idx in enumerate(candidate_indices):
+        res = pose.residue(r_idx)
+        v = res.nbr_atom_xyz()
+        c_nbr[idx, 0] = v.x
+        c_nbr[idx, 1] = v.y
+        c_nbr[idx, 2] = v.z
+        c_rad[idx] = res.nbr_radius()
+
+    nbr_diff = t_nbr[:, None, :] - c_nbr[None, :, :]
+    nbr_d2 = np.sum(nbr_diff * nbr_diff, axis=2)
+    max_nbr_d = t_rad[:, None] + c_rad[None, :] + float(distance_cutoff) + 2.0
+    candidate_pairs = np.argwhere(nbr_d2 <= max_nbr_d * max_nbr_d)
+
+    cutoff_sq = float(distance_cutoff) ** 2
+    heavy_cache: dict[int, np.ndarray | None] = {}
+
+    def _get_heavy(res_idx: int) -> np.ndarray | None:
+        if res_idx not in heavy_cache:
+            res = pose.residue(res_idx)
+            n_heavy = res.nheavyatoms()
+            if n_heavy <= 0:
+                heavy_cache[res_idx] = None
+            else:
+                coords = [[v.x, v.y, v.z] for k in range(1, n_heavy + 1) for v in (res.xyz(k),)]
+                heavy_cache[res_idx] = np.asarray(coords, dtype=np.float64)
+        return heavy_cache[res_idx]
+
+    hit: set[int] = set()
+    for ti, ci in candidate_pairs:
+        c_res_idx = candidate_indices[ci]
+        if c_res_idx in hit:
+            continue
+        t_res_idx = target_indices[ti]
+        ha_t = _get_heavy(t_res_idx)
+        ha_c = _get_heavy(c_res_idx)
+        if ha_t is None or ha_c is None:
+            continue
+        diff = ha_t[:, None, :] - ha_c[None, :, :]
+        if float(np.min(np.sum(diff * diff, axis=2))) <= cutoff_sq:
+            hit.add(c_res_idx)
+
+    return hit
+
+
 def get_residues_within_cutoff(
     pose: Pose,
     target_residues: Iterable[int],
@@ -128,34 +194,24 @@ def get_residues_within_cutoff(
     pose.update_residue_neighbors()
     target_set = set(target_residues)
     selected: set[int] = set(target_set) if include_targets else set()
+    if not target_set:
+        return selected
 
-    for t_idx in target_set:
-        t_res = pose.residue(t_idx)
-        for r_idx in range(1, pose.total_residue() + 1):
-            if r_idx in selected or r_idx in target_set:
-                continue
-            res = pose.residue(r_idx)
-            if exclude_virtual and res.is_virtual_residue():
-                continue
-            if exclude_waters and is_water(res):
-                continue
-
-            nbr_dist = t_res.nbr_atom_xyz().distance(res.nbr_atom_xyz())
-            if nbr_dist > t_res.nbr_radius() + res.nbr_radius() + distance_cutoff + 2.0:
-                continue
-
-            is_close = False
-            for a_t in range(1, t_res.nheavyatoms() + 1):
-                xyz_t = t_res.xyz(a_t)
-                for a_r in range(1, res.nheavyatoms() + 1):
-                    if (xyz_t - res.xyz(a_r)).norm() <= distance_cutoff:
-                        is_close = True
-                        break
-                if is_close:
-                    break
-            if is_close:
-                selected.add(r_idx)
-
+    candidate_indices = [
+        r_idx
+        for r_idx in range(1, pose.total_residue() + 1)
+        if r_idx not in target_set
+        and not (exclude_virtual and pose.residue(r_idx).is_virtual_residue())
+        and not (exclude_waters and is_water(pose.residue(r_idx)))
+    ]
+    selected.update(
+        _select_residues_within_cutoff_vec(
+            pose,
+            sorted(target_set),
+            candidate_indices,
+            distance_cutoff,
+        )
+    )
     return selected
 
 
@@ -257,7 +313,6 @@ def get_pocket_residues(
     """Find standard residues within distance_cutoff of ligand, metal, or chromophore."""
     pose.update_residue_neighbors()
     extra_targets = set(extra_target_indices or ())
-    pocket_residues: set[int] = set()
     ligand_metal_indices: list[int] = []
     standard_indices: list[int] = []
 
@@ -270,31 +325,12 @@ def get_pocket_residues(
         elif not is_water(res):
             standard_indices.append(i)
 
-    for lig_idx in ligand_metal_indices:
-        lig_res = pose.residue(lig_idx)
-        for std_idx in standard_indices:
-            if std_idx in pocket_residues:
-                continue
-
-            std_res = pose.residue(std_idx)
-            nbr_dist = lig_res.nbr_atom_xyz().distance(std_res.nbr_atom_xyz())
-            if nbr_dist > lig_res.nbr_radius() + std_res.nbr_radius() + distance_cutoff + 2.0:
-                continue
-
-            is_close = False
-            for a_lig in range(1, lig_res.nheavyatoms() + 1):
-                xyz_lig = lig_res.xyz(a_lig)
-                for a_std in range(1, std_res.nheavyatoms() + 1):
-                    if (xyz_lig - std_res.xyz(a_std)).norm() <= distance_cutoff:
-                        is_close = True
-                        break
-                if is_close:
-                    break
-
-            if is_close:
-                pocket_residues.add(std_idx)
-
-    return pocket_residues
+    return _select_residues_within_cutoff_vec(
+        pose,
+        ligand_metal_indices,
+        standard_indices,
+        distance_cutoff,
+    )
 
 
 def get_coordinating_residues(

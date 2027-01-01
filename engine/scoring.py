@@ -169,17 +169,37 @@ def make_dry_pose(pose: Pose, *, include_waters: bool = False) -> Pose:
     return clean_pose
 
 
+_CLEAN_SCOREFXN_CACHE: dict[tuple[Any, str], ScoreFunction] = {}
+
+
+def _get_clean_scorefxn(
+    scorefxn_name: str,
+    base_scorefxn: ScoreFunction | None = None,
+) -> ScoreFunction:
+    """Return an isolated clean ScoreFunction clone without repeated factory construction."""
+    if base_scorefxn is not None:
+        return base_scorefxn.clone()
+    factory = ScoreFunctionFactory.create_score_function
+    key = (factory, scorefxn_name)
+    cached = _CLEAN_SCOREFXN_CACHE.get(key)
+    if cached is None:
+        cached = factory(scorefxn_name)
+        _CLEAN_SCOREFXN_CACHE[key] = cached
+    return cached.clone()
+
+
 def score_pose_dry(
     pose: Pose,
     scorefxn_name: str = "ref2015_cart",
     *,
     include_waters: bool = False,
+    base_scorefxn: ScoreFunction | None = None,
 ) -> tuple[float, Pose, ScoreFunction]:
     """
     Score a cloned pose (dry by default, or hydrated when include_waters=True)
     with zero side effects.
     """
-    scorefxn_clean = ScoreFunctionFactory.create_score_function(scorefxn_name)
+    scorefxn_clean = _get_clean_scorefxn(scorefxn_name, base_scorefxn=base_scorefxn)
     clean_pose = make_dry_pose(pose, include_waters=include_waters)
     clean_pose.remove_constraints()
     clean_pose.energies().clear()
@@ -1011,7 +1031,10 @@ def compute_pose_ddg(
         wt_pose, scorefxn_name=scorefxn_name, include_waters=include_waters
     )
     mut_score, dry_mut, _ = score_pose_dry(
-        mut_pose, scorefxn_name=scorefxn_name, include_waters=include_waters
+        mut_pose,
+        scorefxn_name=scorefxn_name,
+        include_waters=include_waters,
+        base_scorefxn=sfxn,
     )
 
     terms = sfxn.get_nonzero_weighted_scoretypes()
