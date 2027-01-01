@@ -1123,7 +1123,11 @@ def test_protocol_banner_permutations(
     monkeypatch.setattr(
         score_proto, "score_pose_dry", lambda *_a, **_kw: (-50.0, SimpleNamespace(), None)
     )
-    monkeypatch.setattr(score_proto, "score_and_report_dry", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        score_proto,
+        "score_and_report_dry",
+        lambda *_a, **_kw: (-50.0, [], {"fa_atr": -60.0, "fa_rep": 10.0}, {}),
+    )
     monkeypatch.setattr(score_proto, "compute_per_residue_energies", lambda *_a, **_kw: [])
     monkeypatch.setattr(score_proto, "print_per_residue_energy_report", lambda *_a, **_kw: None)
     monkeypatch.setattr(
@@ -1178,10 +1182,10 @@ def test_protocol_banner_permutations(
             "openmm.unit",
             "scipy",
             "scipy.spatial",
-            "prep",
-            "prep.params",
-            "prep.reformat",
-            "prep.solvate",
+            "setup",
+            "setup.params",
+            "setup.reformat",
+            "setup.solvate",
         )
     }
     try:
@@ -1191,29 +1195,29 @@ def test_protocol_banner_permutations(
         fake_scipy = types.ModuleType("scipy")
         fake_spatial = types.ModuleType("scipy.spatial")
         fake_spatial.cKDTree = object  # type: ignore[attr-defined]
-        fake_prep = types.ModuleType("prep")
-        fake_prep.__path__ = [str(Path(__file__).resolve().parent.parent / "prep")]  # type: ignore[attr-defined]
-        fake_params = types.ModuleType("prep.params")
+        fake_setup = types.ModuleType("setup")
+        fake_setup.__path__ = [str(Path(__file__).resolve().parent.parent / "setup")]  # type: ignore[attr-defined]
+        fake_params = types.ModuleType("setup.params")
         fake_params.register_unknown_ligands = lambda *_a, **_kw: None  # type: ignore[attr-defined]
 
         class _AnyMod(types.ModuleType):
             def __getattr__(self, _name: str):
                 return set()
 
-        fake_reformat = _AnyMod("prep.reformat")
+        fake_reformat = _AnyMod("setup.reformat")
         for k, v in (
             ("openmm", fake_mm),
             ("openmm.app", fake_mm.app),
             ("openmm.unit", fake_mm.unit),
             ("scipy", fake_scipy),
             ("scipy.spatial", fake_spatial),
-            ("prep", fake_prep),
-            ("prep.params", fake_params),
-            ("prep.reformat", fake_reformat),
+            ("setup", fake_setup),
+            ("setup.params", fake_params),
+            ("setup.reformat", fake_reformat),
         ):
             sys.modules[k] = v
-        sys.modules.pop("prep.solvate", None)
-        solvate_mod = importlib.import_module("prep.solvate")
+        sys.modules.pop("setup.solvate", None)
+        solvate_mod = importlib.import_module("setup.solvate")
 
         assert solvate_mod._format_process_options() == [
             "pH = 7.4",
@@ -1622,3 +1626,39 @@ def test_print_interface_comparison_handles_float_nres_int(
     out = capsys.readouterr().out
     assert "Interface residues" in out
     assert "+3" in out
+
+
+def test_score_single_pose_emits_terms_and_json_export(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    from engine.export import build_score_export
+
+    score_proto = import_with_pyrosetta_stub("protocols.score")
+    expected_terms = {"fa_atr": -60.0, "fa_rep": 10.0}
+    seen_return_breakdown: list[bool] = []
+
+    def _fake_score_and_report(*_a, **kw):
+        seen_return_breakdown.append(bool(kw.get("return_breakdown")))
+        return (-50.0, [], expected_terms, {})
+
+    monkeypatch.setattr(
+        score_proto, "score_pose_dry", lambda *_a, **_kw: (-50.0, SimpleNamespace(), None)
+    )
+    monkeypatch.setattr(score_proto, "score_and_report_dry", _fake_score_and_report)
+    monkeypatch.setattr(score_proto, "compute_per_residue_energies", lambda *_a, **_kw: [])
+
+    fake_prepared = SimpleNamespace(
+        input_pdb_path="sample.cif",
+        pose=SimpleNamespace(),
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        prep_summary={"scorefxn_name": "ref2015_cart"},
+    )
+    result = score_proto.define_protocol(fake_prepared, verbose=False)
+    assert seen_return_breakdown == [True]
+    assert result["mode"] == "single"
+    assert result["terms"] == expected_terms
+
+    _rows, json_payload = build_score_export(result, input_pdb="sample.cif")
+    assert json_payload["terms"] == expected_terms

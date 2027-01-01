@@ -129,7 +129,7 @@ def define_protocol(
             scorefxn_name=eff_scorefxn_name,
             include_waters=include_waters,
         )
-        score_and_report_dry(
+        _, _, term_map, _ = score_and_report_dry(
             prepared_wt.pose,
             initial=None,
             terms=None,
@@ -139,6 +139,7 @@ def define_protocol(
             verbose=verbose,
             show_rmsd=False,
             header="SCORE DECOMPOSITION",
+            return_breakdown=True,
             pre_scored=(total_score, dry_pose, sfxn_clean),
         )
         per_res = compute_per_residue_energies(dry_pose, sfxn_clean, include_waters=include_waters)
@@ -166,6 +167,7 @@ def define_protocol(
             "mode": "single",
             "scorefxn_name": eff_scorefxn_name,
             "total_score": float(total_score),
+            "terms": term_map,
             "per_residue": per_res,
             "interface_metrics": iface_metrics,
         }

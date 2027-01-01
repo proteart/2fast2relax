@@ -229,7 +229,7 @@ def run_protocol(
         proto_dump_all = bool(proto_kw.pop("dump_all"))
         dump_all = dump_all or proto_dump_all
 
-    dump_all_dir = None
+    dump_all_dir = proto_kw.get("dump_all_dir")
     if dump_all:
         dump_all_dir = proto_kw.setdefault(
             "dump_all_dir", os.path.dirname(os.path.abspath(output_pdb_path))
@@ -282,7 +282,7 @@ def run_protocol(
                 else ps.get("use_pymol", prepared.pmm is not None)
             ),
             extra_flags=ps.get("extra_flags", prep_kw.get("extra_flags", "")),
-            trailing_lines=("dump = all cycles",) if dump_all else (),
+            trailing_lines=("dump = all cycles",) if dump_all_dir is not None else (),
         )
         mobility_val = format_mobility_summary(
             proto_kw.get("mobile_residues"),

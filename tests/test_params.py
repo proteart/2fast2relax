@@ -12,7 +12,7 @@ pytestmark = pytest.mark.openmm
 def params_mod():
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
-    from prep import params
+    from setup import params
 
     return params
 
@@ -250,7 +250,7 @@ def test_solvate_fixed_pose_rolls_back_created_params_but_preserves_user_source(
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
 
-    from prep import solvate as solvate_mod
+    from setup import solvate as solvate_mod
 
     in_pdb = tmp_path / "in.pdb"
     in_pdb.write_text(

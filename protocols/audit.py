@@ -1,4 +1,4 @@
-"""Built-in end-to-end stress test runner for 2Fast2Relax."""
+"""Built-in end-to-end audit runner for 2Fast2Relax."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from core.console import (
     print_warn,
 )
 from core.constants import CANONICAL_AA_1TO3, CANONICAL_AA_ORDER, WATER_RESIDUES
-from core.grid_nodes import MOCK_STRESSTEST_NODES, build_mock_pdb
+from core.grid_nodes import MOCK_AUDIT_NODES, build_mock_pdb
 
 RCSB_1ATP_URL = "https://files.rcsb.org/download/1ATP.cif.gz"
 DEFAULT_GROUP_A = "A,C,D"
@@ -55,6 +55,7 @@ _BAD_SINGULAR_RE = re.compile(
 )
 _REMARK3_CHROMOPHORE_RE = re.compile(r"REMARK\s+3\s+FIXED_CHROMOPHORE\b")
 _REMARK3_PARAMS_RE = re.compile(r"REMARK\s+3\s+ROSETTA_PARAMS\b")
+_METAL_SWAP_CYZ_RE = re.compile(r"metal swaps .*CYS [A-Za-z0-9]:2 -> CYZ")
 _FORBIDDEN_LOG_MARKERS = (
     "PyRosetta-4",
     "core.init:",
@@ -64,7 +65,7 @@ _FORBIDDEN_LOG_MARKERS = (
 
 @dataclass
 class StepResult:
-    """Recorded outcome of a single stress-test step."""
+    """Recorded outcome of a single audit step."""
 
     index: int
     name: str
@@ -77,7 +78,7 @@ class StepResult:
 
 @dataclass(frozen=True)
 class MockScenario:
-    """Randomized, physically valid single-pass scenario for --offline stress tests."""
+    """Randomized, physically valid single-pass scenario for --offline audits."""
 
     seed: int
     out_ext: str
@@ -857,7 +858,7 @@ def _run_streaming_step(
 
 
 def _collect_run_exports(workdir: Path) -> list[str]:
-    """Collect generated artifact paths from a stress-test workdir in deterministic order."""
+    """Collect generated artifact paths from an audit workdir in deterministic order."""
     if not workdir.is_dir():
         return []
     structures: list[str] = []
@@ -948,7 +949,7 @@ def _is_cpu_platform(platform: str) -> bool:
     return False
 
 
-def run_stresstest(
+def run_audit(
     *,
     mode: Literal["offline", "online"],
     verbosity: Literal["quiet", "default", "verbose", "all"],
@@ -960,7 +961,7 @@ def run_stresstest(
     _emit_summary: bool = True,
     _exports_out: list[str] | None = None,
 ) -> tuple[bool, list[StepResult], str | None]:
-    """Run the 8-step stress test in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
+    """Run the 8-step audit in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
     if mode not in ("offline", "online"):
         raise ValueError(f"Invalid mode {mode!r}; expected 'offline' or 'online'.")
     if verbosity not in ("quiet", "default", "verbose", "all"):
@@ -990,7 +991,7 @@ def run_stresstest(
             root_dir.mkdir(parents=True, exist_ok=True)
             cleanup_root = False
         else:
-            root_dir = Path(tempfile.mkdtemp(prefix="2fast2relax_stresstest_all_"))
+            root_dir = Path(tempfile.mkdtemp(prefix="2fast2relax_audit_all_"))
             cleanup_root = not keep_files
 
         combined_results: list[StepResult] = []
@@ -1013,7 +1014,7 @@ def run_stresstest(
                 sub_dir = root_dir / sub_v
                 sub_exports: list[str] = []
                 t_sub = time.perf_counter()
-                sub_ok, sub_res, _ = run_stresstest(
+                sub_ok, sub_res, _ = run_audit(
                     mode=mode,
                     verbosity=sub_v,
                     output_dir=str(sub_dir),
@@ -1044,7 +1045,7 @@ def run_stresstest(
                 kept_root = str(root_dir)
 
             for sub_v, sub_res, sub_elapsed, sub_exports in sub_summaries:
-                print_section(f"{sub_v.upper()} STRESS TEST SUMMARY")
+                print_section(f"{sub_v.upper()} AUDIT SUMMARY")
                 table_rows = [
                     (str(r.index), r.name, r.status, format_elapsed(r.elapsed_s), r.detail)
                     for r in sub_res
@@ -1062,6 +1063,11 @@ def run_stresstest(
                 print_kv_block(
                     [
                         ("Passed", f"{sub_passed}/{len(sub_res)} steps"),
+                        ("Directory", str(root_dir / sub_v) if kept_root is not None else None),
+                        (
+                            "Logs",
+                            str(root_dir / sub_v / "logs") if kept_root is not None else None,
+                        ),
                         ("Exports", sub_exports or None),
                         ("Elapsed", format_elapsed(sub_elapsed)),
                     ],
@@ -1086,7 +1092,7 @@ def run_stresstest(
         workdir.mkdir(parents=True, exist_ok=True)
         cleanup_dir = False
     else:
-        workdir = Path(tempfile.mkdtemp(prefix="2fast2relax_stresstest_"))
+        workdir = Path(tempfile.mkdtemp(prefix="2fast2relax_audit_"))
         cleanup_dir = not keep_files
 
     logs_dir = workdir / "logs"
@@ -1098,7 +1104,7 @@ def run_stresstest(
         if is_offline:
             out_ext = random.Random(eff_seed).choice((".cif", ".pdb"))
             resolved_input = workdir / "mock_grid.pdb"
-            resolved_input.write_text(build_mock_pdb(list(MOCK_STRESSTEST_NODES)), encoding="utf-8")
+            resolved_input.write_text(build_mock_pdb(list(MOCK_AUDIT_NODES)), encoding="utf-8")
             input_source = f"{resolved_input.name} (offline grid)"
         elif validated_input is not None:
             out_ext = ".cif"
@@ -1111,7 +1117,7 @@ def run_stresstest(
             input_source = f"{RCSB_1ATP_URL} -> {resolved_input.name}"
 
         if not quiet:
-            print_protocol_banner("STRESSTEST", leading_blank=True)
+            print_protocol_banner("AUDIT", leading_blank=True)
             if is_offline:
                 print_kv_block(
                     [
@@ -1363,7 +1369,6 @@ def run_stresstest(
             if scenario is not None and not quiet:
                 relax_tokens = (
                     (
-                        "metal swaps CYS 2 -> CYZ",
                         "chromophore CRO",
                         "=== SCORE DECOMPOSITION ===",
                         "Coordinates - ",
@@ -1373,7 +1378,6 @@ def run_stresstest(
                     )
                     if verbose_steps
                     else (
-                        "metal swaps CYS 2 -> CYZ",
                         "chromophore CRO",
                         "Ligand (Å)",
                         "Metal Δd (Å)",
@@ -1382,6 +1386,11 @@ def run_stresstest(
                 for token in relax_tokens:
                     if token not in text3:
                         errs3.append(f"Missing expected mock relax marker {token!r} in log")
+                if not _METAL_SWAP_CYZ_RE.search(text3):
+                    errs3.append(
+                        "Missing expected chain-prefixed mock metal swap marker "
+                        "('metal swaps ... CYS <chain>:2 -> CYZ') in log"
+                    )
             payload3, ej3 = validate_csv_and_json(csv3, json3)
             errs3.extend(ej3)
             if payload3 is not None:
@@ -1671,7 +1680,7 @@ def run_stresstest(
             kept_dir = str(workdir)
 
         if not quiet and _emit_summary:
-            print_section("STRESS TEST SUMMARY")
+            print_section("AUDIT SUMMARY")
             table_rows = [
                 (str(r.index), r.name, r.status, format_elapsed(r.elapsed_s), r.detail)
                 for r in results
@@ -1698,9 +1707,7 @@ def run_stresstest(
             print(flush=True)
         elif not all_passed and _emit_summary:
             failed = [r for r in results if r.status != "PASS"]
-            sys.stderr.write(
-                f"\n2fast2relax-stresstest FAILED ({passed_count}/{len(results)} passed)\n"
-            )
+            sys.stderr.write(f"\n2fast2relax-audit FAILED ({passed_count}/{len(results)} passed)\n")
             for r in failed:
                 sys.stderr.write(f"  [{r.index}] {r.name}: {r.status} - {r.detail}\n")
             sys.stderr.write("\n")
@@ -1714,7 +1721,7 @@ def run_stresstest(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run the 8-step end-to-end stress test in required --offline or --online mode."
+        description="Run the 8-step end-to-end audit in required --offline or --online mode."
     )
     mode_group = parser.add_mutually_exclusive_group(required=True)
     mode_group.add_argument(
@@ -1726,8 +1733,7 @@ def main() -> None:
         "--online",
         action="store_true",
         help=(
-            "Run live-RCSB 1ATP 8-step physics & contract stress test "
-            "(or pass --input for local 1ATP)"
+            "Run live-RCSB 1ATP 8-step physics & contract audit (or pass --input for local 1ATP)"
         ),
     )
     verb_group = parser.add_mutually_exclusive_group(required=True)
@@ -1742,7 +1748,7 @@ def main() -> None:
     verb_group.add_argument(
         "--default",
         action="store_true",
-        help="Stream standard concise protocol output and final stress-test summary",
+        help="Stream standard concise protocol output and final audit summary",
     )
     verb_group.add_argument(
         "--verbose",
@@ -1772,7 +1778,7 @@ def main() -> None:
         type=int,
         default=None,
         help=(
-            "Random seed for stress test steps "
+            "Random seed for audit steps "
             f"(default: random for --offline, {DEFAULT_SEED} for --online)"
         ),
     )
@@ -1785,7 +1791,7 @@ def main() -> None:
     parser.add_argument(
         "--keep-files",
         action="store_true",
-        help="Keep the temporary working directory on exit and print its path under OUTPUT",
+        help="Keep the temporary working directory on exit and print its path under AUDIT SUMMARY",
     )
     args = parser.parse_args()
     verbosity: Literal["quiet", "default", "verbose", "all"] = (
@@ -1795,7 +1801,7 @@ def main() -> None:
     )
 
     try:
-        passed, _results, _kept = run_stresstest(
+        passed, _results, _kept = run_audit(
             mode="offline" if args.offline else "online",
             verbosity=verbosity,
             output_dir=args.output_directory,

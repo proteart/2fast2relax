@@ -923,10 +923,27 @@ def add_chromophore_link_constraints(
 
     def _add_link_pair(res_a_idx: int, atom_a: int, res_b_idx: int, atom_b: int) -> None:
         nonlocal n_bonds, n_angles, n_dihedrals
+        if (
+            res_a_idx < 1
+            or res_a_idx > ref_pose.total_residue()
+            or res_b_idx < 1
+            or res_b_idx > ref_pose.total_residue()
+        ):
+            return
+        pose_a = pose.residue(res_a_idx)
+        pose_b = pose.residue(res_b_idx)
         ref_a = ref_pose.residue(res_a_idx)
         ref_b = ref_pose.residue(res_b_idx)
-        xyz_a = ref_a.xyz(atom_a)
-        xyz_b = ref_b.xyz(atom_b)
+
+        name_a = pose_a.atom_name(atom_a).strip()
+        name_b = pose_b.atom_name(atom_b).strip()
+        if not (ref_a.has(name_a) and ref_b.has(name_b)):
+            return
+        ref_atom_a = int(ref_a.atom_index(name_a))
+        ref_atom_b = int(ref_b.atom_index(name_b))
+
+        xyz_a = ref_a.xyz(ref_atom_a)
+        xyz_b = ref_b.xyz(ref_atom_b)
         d_ref = (xyz_a - xyz_b).norm()
         id_a = AtomID(atom_a, res_a_idx)
         id_b = AtomID(atom_b, res_b_idx)
@@ -935,22 +952,31 @@ def add_chromophore_link_constraints(
         )
         n_bonds += 1
 
-        nbrs_a = [
-            int(nb) for nb in ref_a.bonded_neighbor(atom_a) if 1 <= int(nb) <= ref_a.nheavyatoms()
-        ]
-        nbrs_b = [
-            int(nb) for nb in ref_b.bonded_neighbor(atom_b) if 1 <= int(nb) <= ref_b.nheavyatoms()
-        ]
+        nbrs_a: list[tuple[int, int, str]] = []
+        for nb in pose_a.bonded_neighbor(atom_a):
+            pose_nb = int(nb)
+            if 1 <= pose_nb <= pose_a.nheavyatoms():
+                nb_name = pose_a.atom_name(pose_nb).strip()
+                if ref_a.has(nb_name):
+                    nbrs_a.append((pose_nb, int(ref_a.atom_index(nb_name)), nb_name))
 
-        for nb_a in nbrs_a:
-            v1 = ref_a.xyz(nb_a) - xyz_a
+        nbrs_b: list[tuple[int, int, str]] = []
+        for nb in pose_b.bonded_neighbor(atom_b):
+            pose_nb = int(nb)
+            if 1 <= pose_nb <= pose_b.nheavyatoms():
+                nb_name = pose_b.atom_name(pose_nb).strip()
+                if ref_b.has(nb_name):
+                    nbrs_b.append((pose_nb, int(ref_b.atom_index(nb_name)), nb_name))
+
+        for pose_nb_a, ref_nb_a, _ in nbrs_a:
+            v1 = ref_a.xyz(ref_nb_a) - xyz_a
             v2 = xyz_b - xyz_a
             denom = v1.norm() * v2.norm()
             if denom > 1e-6:
                 ang = math.acos(max(-1.0, min(1.0, v1.dot(v2) / denom)))
                 pose.add_constraint(
                     AngleConstraint(
-                        AtomID(nb_a, res_a_idx),
+                        AtomID(pose_nb_a, res_a_idx),
                         id_a,
                         id_b,
                         FlatHarmonicFunc(ang, angle_std_rad, angle_tol_rad),
@@ -958,9 +984,9 @@ def add_chromophore_link_constraints(
                 )
                 n_angles += 1
 
-        for nb_b in nbrs_b:
+        for pose_nb_b, ref_nb_b, _ in nbrs_b:
             v1 = xyz_a - xyz_b
-            v2 = ref_b.xyz(nb_b) - xyz_b
+            v2 = ref_b.xyz(ref_nb_b) - xyz_b
             denom = v1.norm() * v2.norm()
             if denom > 1e-6:
                 ang = math.acos(max(-1.0, min(1.0, v1.dot(v2) / denom)))
@@ -968,24 +994,28 @@ def add_chromophore_link_constraints(
                     AngleConstraint(
                         id_a,
                         id_b,
-                        AtomID(nb_b, res_b_idx),
+                        AtomID(pose_nb_b, res_b_idx),
                         FlatHarmonicFunc(ang, angle_std_rad, angle_tol_rad),
                     )
                 )
                 n_angles += 1
 
         if nbrs_a and nbrs_b:
-            nb_a0 = next((n for n in nbrs_a if ref_a.atom_name(n).strip() == "CA"), nbrs_a[0])
-            nb_b0 = next((n for n in nbrs_b if ref_b.atom_name(n).strip() == "CA"), nbrs_b[0])
+            pose_nb_a0, ref_nb_a0, _ = next(
+                (entry for entry in nbrs_a if entry[2] == "CA"), nbrs_a[0]
+            )
+            pose_nb_b0, ref_nb_b0, _ = next(
+                (entry for entry in nbrs_b if entry[2] == "CA"), nbrs_b[0]
+            )
             dih_deg = rosetta.numeric.dihedral_degrees(
-                ref_a.xyz(nb_a0), xyz_a, xyz_b, ref_b.xyz(nb_b0)
+                ref_a.xyz(ref_nb_a0), xyz_a, xyz_b, ref_b.xyz(ref_nb_b0)
             )
             pose.add_constraint(
                 DihedralConstraint(
-                    AtomID(nb_a0, res_a_idx),
+                    AtomID(pose_nb_a0, res_a_idx),
                     id_a,
                     id_b,
-                    AtomID(nb_b0, res_b_idx),
+                    AtomID(pose_nb_b0, res_b_idx),
                     CircularHarmonicFunc(math.radians(dih_deg), omega_std_rad),
                 )
             )

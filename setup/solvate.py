@@ -30,8 +30,8 @@ from core.constants import (
     WATER_MIN_POLAR_RESIDUES,
     WATER_POLAR_ELEMENTS,
 )
-from prep.params import register_unknown_ligands
-from prep.reformat import (
+from setup.params import register_unknown_ligands
+from setup.reformat import (
     BULK_ION_RESIDUES,
     METAL_RESIDUES,
     NATIVE_PTM_RESIDUES,
@@ -891,7 +891,7 @@ def solvate_fixed_pose(
                 modeller.topology, modeller.positions, verbose=verbose
             )
             modeller.addHydrogens(forcefield, pH=float(ph), variants=variants)
-        elif not strip_waters:
+        elif solvate and not strip_waters:
             modeller, bare_waters_protonated = _protonate_bare_waters(modeller)
 
         num_fixed_atoms = modeller.topology.getNumAtoms()

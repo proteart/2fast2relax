@@ -1,4 +1,4 @@
-"""Pure-Python unit tests and opt-in end-to-end integration test for protocols.stresstest."""
+"""Pure-Python unit tests and opt-in end-to-end integration test for protocols.audit."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from protocols import stresstest as st
+from protocols import audit as st
 
 
 class _FakeResponse:
@@ -486,7 +486,7 @@ def _write_fake_exports(outdir: Path, stem: str, payload: dict) -> None:
     (outdir / f"{stem}.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
-def test_run_stresstest_dependency_skipping_and_exit_codes(
+def test_run_audit_dependency_skipping_and_exit_codes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -505,7 +505,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         quiet: bool,
         step_index: int = 1,
         banner_name: str = "",
-        total_steps: int = 9,
+        total_steps: int = 8,
         suppress_output_section: bool = False,
     ) -> tuple[int, str]:
         del log_path, quiet, banner_name, total_steps, suppress_output_section
@@ -517,7 +517,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
 
     monkeypatch.setattr(st, "_run_streaming_step", _fail_process)
     out1 = tmp_path / "run_fail_process"
-    passed, results, _kept = st.run_stresstest(
+    passed, results, _kept = st.run_audit(
         mode="online", verbosity="quiet", output_dir=str(out1), input_path=str(local_in)
     )
     assert not passed
@@ -555,7 +555,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         return 0, "patched"
 
     monkeypatch.setattr(st, "_run_streaming_step", _fail_relax)
-    passed2, results2, _kept2 = st.run_stresstest(
+    passed2, results2, _kept2 = st.run_audit(
         mode="online", verbosity="quiet", output_dir=str(out2), input_path=str(local_in)
     )
     assert not passed2
@@ -626,7 +626,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         sys,
         "argv",
         [
-            "2fast2relax-stresstest",
+            "2fast2relax-audit",
             "--online",
             "--default",
             "--input",
@@ -639,11 +639,11 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         st.main()
     assert exc_ok.value.code == 0
     captured = capsys.readouterr()
-    assert captured.out.startswith("\n=== 2FAST2RELAX : STRESSTEST ===\n\n")
+    assert captured.out.startswith("\n=== 2FAST2RELAX : AUDIT ===\n\n")
     assert "> Verbosity  : default\n" in captured.out
     assert "\n\n=== [1/8] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
     assert "\n\n=== [2/8] 2FAST2RELAX : PROCESS ===\n" in captured.out
-    assert "\n\n=== STRESS TEST SUMMARY ===\n" in captured.out
+    assert "\n\n=== AUDIT SUMMARY ===\n" in captured.out
     assert "\n\n\n" not in captured.out
     assert "8/8 steps" in captured.out
     assert captured.out.endswith("\n\n")
@@ -656,7 +656,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         sys,
         "argv",
         [
-            "2fast2relax-stresstest",
+            "2fast2relax-audit",
             "--online",
             "--input",
             str(local_in),
@@ -678,7 +678,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
         sys,
         "argv",
         [
-            "2fast2relax-stresstest",
+            "2fast2relax-audit",
             "--online",
             "--input",
             str(local_in),
@@ -693,7 +693,7 @@ def test_run_stresstest_dependency_skipping_and_exit_codes(
     assert "FAILED" in capsys.readouterr().err
 
 
-def test_stresstest_opening_banner_flags(
+def test_audit_opening_banner_flags(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -704,7 +704,7 @@ def test_stresstest_opening_banner_flags(
 
     kept: str | None = None
     try:
-        _passed, _res, kept = st.run_stresstest(
+        _passed, _res, kept = st.run_audit(
             mode="online",
             verbosity="default",
             input_path=str(local_in),
@@ -722,7 +722,7 @@ def test_stresstest_opening_banner_flags(
     if kept is not None:
         assert not Path(kept).exists()
 
-    st.run_stresstest(
+    st.run_audit(
         mode="online",
         verbosity="default",
         output_dir=str(tmp_path / "out_default"),
@@ -734,20 +734,20 @@ def test_stresstest_opening_banner_flags(
     assert "Keep files" not in out_default
 
 
-@pytest.mark.stresstest
+@pytest.mark.audit
 @pytest.mark.openmm
 @pytest.mark.pyrosetta
-def test_stresstest(request: pytest.FixtureRequest) -> None:
+def test_audit(request: pytest.FixtureRequest) -> None:
     pytest.importorskip("openmm")
     pytest.importorskip("pyrosetta")
-    out_dir = request.config.getoption("--stresstest-out")
-    in_path = request.config.getoption("--stresstest-input")
-    platform = request.config.getoption("--stresstest-platform")
-    mode = "offline" if request.config.getoption("--stresstest-offline") else "online"
-    verbosity = request.config.getoption("--stresstest-verbosity")
-    seed = request.config.getoption("--stresstest-seed")
+    out_dir = request.config.getoption("--audit-out")
+    in_path = request.config.getoption("--audit-input")
+    platform = request.config.getoption("--audit-platform")
+    mode = "offline" if request.config.getoption("--audit-offline") else "online"
+    verbosity = request.config.getoption("--audit-verbosity")
+    seed = request.config.getoption("--audit-seed")
     print(flush=True)
-    passed, results, _kept = st.run_stresstest(
+    passed, results, _kept = st.run_audit(
         mode=mode,
         verbosity=verbosity,
         output_dir=out_dir,
@@ -759,7 +759,7 @@ def test_stresstest(request: pytest.FixtureRequest) -> None:
     failed = [
         f"[{r.index}] {r.name}: {r.status} - {r.detail}" for r in results if r.status != "PASS"
     ]
-    assert passed, "Stress test failed:\n" + "\n".join(failed)
+    assert passed, "Audit failed:\n" + "\n".join(failed)
 
 
 def _write_standardized_mock_grid_pdb(path: Path) -> Path:
@@ -865,12 +865,12 @@ def _write_standardized_mock_grid_cif(path: Path) -> Path:
     return path
 
 
-def test_core_grid_nodes_mock_stresstest_pdb_valid() -> None:
-    from core.grid_nodes import MOCK_STRESSTEST_NODES, build_mock_pdb
+def test_core_grid_nodes_mock_audit_pdb_valid() -> None:
+    from core.grid_nodes import MOCK_AUDIT_NODES, build_mock_pdb
     from tests.fixtures import grid_nodes as fixture_gn
 
-    assert fixture_gn.MOCK_STRESSTEST_NODES == MOCK_STRESSTEST_NODES
-    pdb_text = build_mock_pdb(list(MOCK_STRESSTEST_NODES))
+    assert fixture_gn.MOCK_AUDIT_NODES == MOCK_AUDIT_NODES
+    pdb_text = build_mock_pdb(list(MOCK_AUDIT_NODES))
     assert pdb_text.endswith("END\n")
     for token in ("CYS", "CRO", "DG", "DC", "LIG", "ZN", "GOL", "GAL", "HOH", "nan"):
         assert token in pdb_text
@@ -1087,7 +1087,7 @@ def test_validate_physics_bounds_mock_scenario() -> None:
     )
 
 
-def test_run_stresstest_mock_conflicts_and_process_failure_skip(
+def test_run_audit_mock_conflicts_and_process_failure_skip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1095,9 +1095,9 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
     local_in.write_text("data_1ATP\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="Cannot combine --offline with --input"):
-        st.run_stresstest(mode="offline", verbosity="quiet", input_path=str(local_in))
+        st.run_audit(mode="offline", verbosity="quiet", input_path=str(local_in))
 
-    # Process failure skips build_mock_scenario and marks steps 3..9 SKIP
+    # Process failure skips build_mock_scenario and marks steps 3..8 SKIP
     def _boom_scenario(*_a, **_kw):
         raise AssertionError("build_mock_scenario must not be called when process fails")
 
@@ -1115,7 +1115,7 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
         quiet,
         step_index=1,
         banner_name="",
-        total_steps=9,
+        total_steps=8,
         suppress_output_section=False,
     ):
         del cmd, quiet, banner_name, total_steps, suppress_output_section
@@ -1126,7 +1126,7 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
         return 1, "boom\n"
 
     monkeypatch.setattr(st, "_run_streaming_step", _fail_step2)
-    passed, results, _kept = st.run_stresstest(
+    passed, results, _kept = st.run_audit(
         mode="offline",
         verbosity="quiet",
         output_dir=str(tmp_path / "mock_fail"),
@@ -1145,7 +1145,7 @@ def test_run_stresstest_mock_conflicts_and_process_failure_skip(
     ]
 
 
-def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
+def test_run_audit_mock_end_to_end_flag_matrix_and_outputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -1157,7 +1157,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
     monkeypatch.setattr(
         st,
         "fetch_1atp_cif",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no RCSB fetch in --mock")),
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no RCSB fetch in --offline")),
     )
 
     def _fake_streaming(
@@ -1167,7 +1167,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
         quiet,
         step_index=1,
         banner_name="",
-        total_steps=9,
+        total_steps=8,
         suppress_output_section=False,
     ):
         del quiet, step_index, banner_name, total_steps, suppress_output_section
@@ -1217,7 +1217,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
             )
             text = (
                 "> Waters  : kept 2 waters (structural)\n"
-                "> Metals  : metal swaps CYS 2 -> CYZ\n"
+                "> Metals  : metal swaps CYS C:2 -> CYZ\n"
                 "> Chrom   : chromophore CRO\n"
                 "Ligand (Å)  Metal Δd (Å)\n"
                 "=== OUTPUT ===\n> Elapsed : 0.2s\n"
@@ -1313,7 +1313,7 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
 
     monkeypatch.setattr(st, "_run_streaming_step", _fake_streaming)
 
-    passed, results, kept = st.run_stresstest(
+    passed, results, kept = st.run_audit(
         mode="offline",
         verbosity="default",
         output_dir=str(out_dir),
@@ -1352,18 +1352,18 @@ def test_run_stresstest_mock_end_to_end_flag_matrix_and_outputs(
         assert "--verbose" not in mod_cmds
 
 
-def test_stresstest_mode_cli_and_api_validation(
+def test_audit_mode_cli_and_api_validation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # Missing mode or missing verbosity or conflicting flags -> argparse exit 2
     for bad_argv in (
-        ["2fast2relax-stresstest"],
-        ["2fast2relax-stresstest", "--offline"],
-        ["2fast2relax-stresstest", "--default"],
-        ["2fast2relax-stresstest", "--offline", "--online", "--default"],
-        ["2fast2relax-stresstest", "--offline", "--default", "--verbose"],
+        ["2fast2relax-audit"],
+        ["2fast2relax-audit", "--offline"],
+        ["2fast2relax-audit", "--default"],
+        ["2fast2relax-audit", "--offline", "--online", "--default"],
+        ["2fast2relax-audit", "--offline", "--default", "--verbose"],
     ):
         monkeypatch.setattr(sys, "argv", bad_argv)
         with pytest.raises(SystemExit) as exc:
@@ -1375,7 +1375,7 @@ def test_stresstest_mode_cli_and_api_validation(
     local_in = tmp_path / "1ATP.cif"
     local_in.write_text("data_1ATP\n", encoding="utf-8")
     monkeypatch.setattr(
-        sys, "argv", ["2fast2relax-stresstest", "--offline", "--default", "--input", str(local_in)]
+        sys, "argv", ["2fast2relax-audit", "--offline", "--default", "--input", str(local_in)]
     )
     with pytest.raises(SystemExit) as exc_conflict:
         st.main()
@@ -1386,9 +1386,9 @@ def test_stresstest_mode_cli_and_api_validation(
 
     # Invalid mode / verbosity in Python API -> ValueError
     with pytest.raises(ValueError, match="Invalid mode"):
-        st.run_stresstest(mode="bogus", verbosity="default")  # type: ignore[arg-type]
+        st.run_audit(mode="bogus", verbosity="default")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="Invalid verbosity"):
-        st.run_stresstest(mode="offline", verbosity="bogus")  # type: ignore[arg-type]
+        st.run_audit(mode="offline", verbosity="bogus")  # type: ignore[arg-type]
 
 
 def test_validate_log_contracts_mutate_verbose() -> None:
@@ -1413,7 +1413,7 @@ def test_validate_log_contracts_mutate_verbose() -> None:
     )
 
 
-def test_run_stresstest_offline_verbose_forwarding(
+def test_run_audit_offline_verbose_forwarding(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -1435,7 +1435,7 @@ def test_run_stresstest_offline_verbose_forwarding(
         quiet,
         step_index=1,
         banner_name="",
-        total_steps=9,
+        total_steps=8,
         suppress_output_section=False,
     ):
         del quiet, step_index, banner_name, total_steps, suppress_output_section
@@ -1483,7 +1483,7 @@ def test_run_stresstest_offline_verbose_forwarding(
             )
             text = (
                 "> Waters  : kept 2 waters (structural)\n"
-                "> Metals  : metal swaps CYS 2 -> CYZ\n"
+                "> Metals  : metal swaps CYS C:2 -> CYZ\n"
                 "> Chrom   : chromophore CRO\n"
                 "=== SCORE DECOMPOSITION ===\n"
                 "Coordinates - 10\n"
@@ -1579,7 +1579,7 @@ def test_run_stresstest_offline_verbose_forwarding(
 
     monkeypatch.setattr(st, "_run_streaming_step", _fake_streaming)
 
-    passed, results, _kept = st.run_stresstest(
+    passed, results, _kept = st.run_audit(
         mode="offline",
         verbosity="verbose",
         output_dir=str(out_dir),
@@ -1666,7 +1666,7 @@ def test_grid_nodes_geometry_and_clearance() -> None:
     assert pdb_text.endswith("END\n")
 
 
-def test_run_stresstest_all_modes_and_quiet_forwarding(
+def test_run_audit_all_modes_and_quiet_forwarding(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -1678,7 +1678,7 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
     # 2. verbosity="all" runs quiet, default, verbose with a single 1ATP fetch in online mode
     seen_calls: list[tuple[str, str, str | None, int | None]] = []
     fetch_count = 0
-    orig_run = st.run_stresstest
+    orig_run = st.run_audit
 
     def _fake_fetch(dest: Path) -> Path:
         nonlocal fetch_count
@@ -1716,7 +1716,7 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
         )
 
     monkeypatch.setattr(st, "fetch_1atp_cif", _fake_fetch)
-    monkeypatch.setattr(st, "run_stresstest", _spy_run)
+    monkeypatch.setattr(st, "run_audit", _spy_run)
 
     out_dir = tmp_path / "all_online"
     ok, results, kept = orig_run(
@@ -1736,30 +1736,52 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
         "verbose:cyz_check",
     ]
     out_text = capsys.readouterr().out
-    q_idx = out_text.index("=== QUIET STRESS TEST SUMMARY ===")
-    d_idx = out_text.index("=== DEFAULT STRESS TEST SUMMARY ===")
-    v_idx = out_text.index("=== VERBOSE STRESS TEST SUMMARY ===")
+    q_idx = out_text.index("=== QUIET AUDIT SUMMARY ===")
+    d_idx = out_text.index("=== DEFAULT AUDIT SUMMARY ===")
+    v_idx = out_text.index("=== VERBOSE AUDIT SUMMARY ===")
     assert q_idx < d_idx < v_idx
-    assert "STRESS TEST ALL-MODES SUMMARY" not in out_text
+    assert "AUDIT ALL-MODES SUMMARY" not in out_text
     assert "=== OUTPUT ===" not in out_text
-    assert out_text.count("> Exports : ") == 3
-    for section in (out_text[q_idx:d_idx], out_text[d_idx:v_idx], out_text[v_idx:]):
+    assert out_text.count("> Exports   : ") == 3
+    for sub_v, section in (
+        ("quiet", out_text[q_idx:d_idx]),
+        ("default", out_text[d_idx:v_idx]),
+        ("verbose", out_text[v_idx:]),
+    ):
+        assert f"> Directory : {out_dir.resolve() / sub_v}" in section
+        assert f"> Logs      : {out_dir.resolve() / sub_v / 'logs'}" in section
         assert (
-            section.index("> Passed  : ")
-            < section.index("> Exports : ")
-            < section.index("> Elapsed : ")
+            section.index("> Passed    : ")
+            < section.index("> Directory : ")
+            < section.index("> Logs      : ")
+            < section.index("> Exports   : ")
+            < section.index("> Elapsed   : ")
         )
     assert "\n\n\n" not in out_text
     assert out_text.endswith("\n\n")
+
+    # 2b. verbosity="all" with auto-cleanup omits Directory and Logs rows
+    ok_clean, _res_clean, kept_clean = orig_run(
+        mode="offline",
+        verbosity="all",
+        output_dir=None,
+        keep_files=False,
+        seed=42,
+    )
+    assert ok_clean
+    assert kept_clean is None
+    clean_out = capsys.readouterr().out
+    assert "> Directory" not in clean_out
+    assert "> Logs" not in clean_out
 
     # 3. CLI --all flag dispatches verbosity="all"
     seen_cli: list[dict] = []
     monkeypatch.setattr(
         st,
-        "run_stresstest",
+        "run_audit",
         lambda **kw: seen_cli.append(kw) or (True, [], None),
     )
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-stresstest", "--offline", "--all"])
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-audit", "--offline", "--all"])
     with pytest.raises(SystemExit) as exc_info:
         st.main()
     assert exc_info.value.code == 0
@@ -1767,7 +1789,7 @@ def test_run_stresstest_all_modes_and_quiet_forwarding(
     assert seen_cli[-1]["verbosity"] == "all"
 
 
-def test_run_stresstest_offline_quiet_passes_empty_relax_log(
+def test_run_audit_offline_quiet_passes_empty_relax_log(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1882,7 +1904,7 @@ def test_run_stresstest_offline_quiet_passes_empty_relax_log(
         return 0, ""
 
     monkeypatch.setattr(st, "_run_streaming_step", _fake_quiet_streaming)
-    ok, results, _kept = st.run_stresstest(
+    ok, results, _kept = st.run_audit(
         mode="offline",
         verbosity="quiet",
         output_dir=str(out_dir),
@@ -1890,3 +1912,82 @@ def test_run_stresstest_offline_quiet_passes_empty_relax_log(
     )
     assert ok, [r for r in results if r.status != "PASS"]
     assert all(r.status == "PASS" for r in results)
+
+
+def test_audit_rejects_chainless_metal_swap_in_step3(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_streaming(
+        cmd,
+        log_path: Path,
+        *,
+        cwd: Path | None = None,
+        quiet: bool,
+        step_index: int = 1,
+        total_steps: int = 8,
+        banner_name: str | None = None,
+        suppress_output_section: bool = False,
+    ):
+        del cwd, quiet, step_index, total_steps, banner_name, suppress_output_section
+        mod = cmd[2]
+        if mod == "protocols.cyzpatch":
+            text = "=== 2FAST2RELAX : CYZ-CORRECTION ===\n> Status : Already patched\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.process":
+            out_path = Path(cmd[cmd.index("--output") + 1])
+            if out_path.suffix == ".cif":
+                _write_standardized_mock_grid_cif(out_path)
+            else:
+                _write_standardized_mock_grid_pdb(out_path)
+            (out_path.parent / f"{out_path.stem}_LIG.params").write_text(
+                "NAME LIG\nIO_STRING LIG Z\n", encoding="utf-8"
+            )
+            (out_path.parent / f"{out_path.stem}_CRO.params").write_text(
+                "NAME CRO\nIO_STRING CRO X\n", encoding="utf-8"
+            )
+            text = "=== 2FAST2RELAX : PROCESS ===\n=== OUTPUT ===\n> Elapsed : 0.1s\n"
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        if mod == "protocols.relax":
+            in_path = Path(cmd[3])
+            out_dir = Path(cmd[cmd.index("--output-directory") + 1])
+            out_path = out_dir / f"{in_path.stem}_relaxed{in_path.suffix}"
+            csv_path = out_dir / "03_relax.csv"
+            json_path = out_dir / "03_relax.json"
+            out_path.write_text(
+                "REMARK   3 ROSETTA_PARAMS mock.params\n"
+                "REMARK   3 FIXED_CHROMOPHORE E:2 CRO\nEND\n",
+                encoding="utf-8",
+            )
+            csv_path.write_text("final_score,final_rmsd\n-50.0,0.2\n", encoding="utf-8")
+            json_path.write_text(
+                json.dumps({"final_score": -50.0, "final_rmsd": 0.2}),
+                encoding="utf-8",
+            )
+            # Chainless metal swap must fail the chain-prefixed Step 3 regex check
+            text = (
+                "> Waters  : kept 2 waters (structural)\n"
+                "> Metals  : metal swaps CYS 2 -> CYZ\n"
+                "> Chrom   : chromophore CRO\n"
+                "Ligand (Å)  Metal Δd (Å)\n"
+                "=== OUTPUT ===\n> Elapsed : 0.2s\n"
+            )
+            log_path.write_text(text, encoding="utf-8")
+            return 0, text
+        log_path.write_text("=== OUTPUT ===\n", encoding="utf-8")
+        return 0, "=== OUTPUT ===\n"
+
+    monkeypatch.setattr(st, "_run_streaming_step", _fake_streaming)
+
+    ok, results, _kept = st.run_audit(
+        mode="offline",
+        verbosity="default",
+        output_dir=str(tmp_path / "chainless_fail"),
+        seed=42,
+    )
+    assert not ok
+    step3 = next(r for r in results if r.index == 3 and r.name == "relax")
+    assert step3.status == "FAIL"
+    assert any("chain-prefixed mock metal swap" in err for err in step3.errors)

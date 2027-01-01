@@ -161,7 +161,7 @@ def parse_ligand_params(entries: list[str] | None) -> dict[str, str]:
             if not os.path.isfile(norm_path):
                 raise FileNotFoundError(f"Rosetta .params file not found: {norm_path}")
             # Lazy import keeps OpenMM/NumPy out of PyRosetta-only CLI startup
-            from prep.params import parse_rosetta_params
+            from setup.params import parse_rosetta_params
 
             pdata = parse_rosetta_params(norm_path)
             result[pdata["name3"]] = norm_path
@@ -765,7 +765,7 @@ def resolve_input_files(
     ext_lower = tuple(e.lower() for e in extensions)
     excl_lower = tuple(s.lower() for s in exclude_suffixes)
     files = []
-    for entry in sorted(glob.glob(os.path.join(dir_path, "*"))):
+    for entry in sorted(glob.glob(os.path.join(glob.escape(dir_path), "*"))):
         if not os.path.isfile(entry):
             continue
         low = entry.lower()

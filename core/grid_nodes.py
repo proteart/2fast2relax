@@ -4,7 +4,7 @@ from __future__ import annotations
 
 AtomTuple = tuple[str, str, str, str, int, float, float, float, str]
 
-MOCK_STRESSTEST_NODES: tuple[str, ...] = (
+MOCK_AUDIT_NODES: tuple[str, ...] = (
     "altloc_and_bad_atoms",
     "protein_iface",
     "bridge_water",

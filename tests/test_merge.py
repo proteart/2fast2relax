@@ -145,3 +145,15 @@ def test_merge_cli_missing_root_exits_nonzero(
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
     assert captured.err.strip()
+
+
+def test_merge_repository_skips_broken_symlinks(tmp_path: Path) -> None:
+    _write_text(tmp_path / "good.py", "x = 1\n")
+    broken_link = tmp_path / "dangling.py"
+    broken_link.symlink_to(tmp_path / "does_not_exist.py")
+
+    result = merge_repository(root=tmp_path)
+    assert result["files_merged"] == 1
+    merged_text = Path(result["output"]).read_text(encoding="utf-8")
+    assert "good.py" in merged_text
+    assert "dangling.py" not in merged_text

@@ -13,7 +13,7 @@ Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covale
 
 #### Local (macOS / Linux / WSL2)
 
-Installing exposes the 10 console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, `2fast2relax-cyz-correction`, `2fast2relax-stresstest`, and `2fast2relax-merge` alongside `python -m protocols.<name>`.
+Installing exposes the 10 console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, `2fast2relax-cyz-correction`, `2fast2relax-audit`, and `2fast2relax-merge` alongside `python -m protocols.<name>`.
 
 ```bash
 git clone https://github.com/proteart/2fast2relax.git
@@ -68,7 +68,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-dissociate** | protocols.dissociate | Pull partners along the SVD normal or COM axis to profile ΔG(d), dissociation gradients, and AUC affinity. |
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
 | **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
-| **2fast2relax-stresstest** | protocols.stresstest | Run the 8-step end-to-end stress test in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
+| **2fast2relax-audit** | protocols.audit | Run the 8-step end-to-end audit in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
 | **2fast2relax-merge** | protocols.merge | Merge repository text files deterministically into a single UTF-8 snapshot (`<repo_root>/_merged.txt`). |
 
 ## Usage & CLI Flags
@@ -178,7 +178,7 @@ input_pdb                                               Path to input structure 
 --score-waters                                          Include retained waters during scoring, interface energy/ΔG, and ΔΔG evaluation
 --deprotonation {on,off}                                Automatic deprotonation/tautomer adjustment of metal-coordinating residues (default: on)
 --quiet                                                 Suppress terminal score/ΔΔG reports
---verbose                                               Enable detailed score decompositions, chain/jump tables, and per-cycle restraint logs
+--verbose                                               Accepted for CLI symmetry across protocols; full score/ΔΔG decompositions are shown by default
 --ddg MUT_STRUCTURE                                     Mutated structure (.pdb/.cif) to compare against input_pdb (computes Mut - WT ΔΔG)
 --scorefunction STR                                     Rosetta scorefunction name (default: ref2015_cart)
 --per-residue                                           Print per-residue energy ranking (single mode) or per-residue ΔΔG table (--ddg mode)
@@ -430,24 +430,24 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 --revert                                                Restore upstream CYZ.params
 ```
 
-### 2fast2relax-stresstest (protocols.stresstest)
+### 2fast2relax-audit (protocols.audit)
 
 Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbosity level (`--quiet`, `--default`, `--verbose`, or `--all`). Executes all 8 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, and `dissociate`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
 
 ```text
-2fast2relax-stresstest (--offline | --online) (--quiet | --default | --verbose | --all) [options]
+2fast2relax-audit (--offline | --online) (--quiet | --default | --verbose | --all) [options]
 
 --offline                                               Run offline randomized single-pass plumbing check using core.grid_nodes
---online                                                Run live-RCSB 1ATP 8-step physics & contract stress test (or pass --input for local 1ATP)
+--online                                                Run live-RCSB 1ATP 8-step physics & contract audit (or pass --input for local 1ATP)
 --quiet                                                 Forward --quiet to protocol steps (verifying 0 stdout bytes) and suppress terminal output on pass (writes failure summary to stderr on failure)
---default                                               Stream standard concise protocol output and final stress-test summary
+--default                                               Stream standard concise protocol output and final audit summary
 --verbose                                               Forward --verbose to protocol steps and stream detailed decompositions, fold trees, and restraint logs
 --all                                                   Run all three verbosity modes (--quiet, --default, and --verbose) sequentially
 --output-directory DIR                                  Directory to store inputs, logs, structures, and CSV/JSON exports (default: temp dir)
 --input PATH                                            Optional local 1ATP.cif or 1ATP.cif.gz path for --online mode (offline replay)
---seed INT                                              Random seed for stress test steps (default: random for --offline, 42 for --online)
+--seed INT                                              Random seed for audit steps (default: random for --offline, 42 for --online)
 --platform {auto,CUDA,OpenCL,CPU,Reference}             OpenMM platform passed to protocols.process (default: auto)
---keep-files                                            Keep the temporary working directory on exit and print its path under OUTPUT
+--keep-files                                            Keep the temporary working directory on exit and print its path under AUDIT SUMMARY
 ```
 
 ### 2fast2relax-merge (protocols.merge)
@@ -467,9 +467,10 @@ Walks the repository root deterministically and overwrites `<repo_root>/_merged.
 ```text
 2fast2relax/
 ├── core/                 # Shared constants, console formatters, CLI helpers, and carved motif nodes (cli.py, console.py, constants.py, grid_nodes.py)
-├── prep/                 # OpenMM / PDBFixer / RDKit prep stack (params.py, reformat.py, solvate.py)
+├── setup/                # OpenMM / PDBFixer / RDKit structure setup stack (params.py, reformat.py, solvate.py)
 ├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, scoring, and structures)
 ├── protocols/            # 10 importable CLI protocol & utility modules
+│   ├── audit.py
 │   ├── cyzpatch.py
 │   ├── dissociate.py
 │   ├── dock.py
@@ -478,9 +479,8 @@ Walks the repository root deterministically and overwrites `<repo_root>/_merged.
 │   ├── process.py
 │   ├── relax.py
 │   ├── sample.py
-│   ├── score.py
-│   └── stresstest.py
-├── tests/                # Pure-Python, AST architecture, OpenMM, PyRosetta, and opt-in stresstest tests
+│   └── score.py
+├── tests/                # Pure-Python, AST architecture, OpenMM, PyRosetta, and opt-in audit tests
 └── pyproject.toml        # Packaging metadata, console scripts, Ruff, and pytest config
 ```
 
@@ -490,6 +490,6 @@ Walks the repository root deterministically and overwrites `<repo_root>/_merged.
 ruff check .
 ruff format --check .
 pytest -v
-2fast2relax-stresstest --offline --default --seed 42
-2fast2relax-stresstest --online --default
+2fast2relax-audit --offline --default --seed 42
+2fast2relax-audit --online --default
 ```

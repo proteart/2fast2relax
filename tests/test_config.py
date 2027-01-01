@@ -343,10 +343,10 @@ def test_process_main_padding_contract(
         proc_mod = sys.modules["protocols.process"]
         monkeypatch.setattr(proc_mod, "solvate_fixed_pose", _fake_solvate)
     else:
-        fake_prep = types.ModuleType("prep")
-        fake_params = types.ModuleType("prep.params")
-        fake_reformat = types.ModuleType("prep.reformat")
-        fake_solvate_mod = types.ModuleType("prep.solvate")
+        fake_setup = types.ModuleType("setup")
+        fake_params = types.ModuleType("setup.params")
+        fake_reformat = types.ModuleType("setup.reformat")
+        fake_solvate_mod = types.ModuleType("setup.solvate")
         for fn in (
             "fetch_ccd_template_mol",
             "generate_rosetta_params",
@@ -364,10 +364,10 @@ def test_process_main_padding_contract(
         fake_solvate_mod.get_metal_aware_variants = lambda *_a, **_kw: None  # type: ignore[attr-defined]
         fake_solvate_mod.wrap_waters_minimum_image = lambda *_a, **_kw: None  # type: ignore[attr-defined]
         fake_solvate_mod.solvate_fixed_pose = _fake_solvate  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "prep", fake_prep)
-        monkeypatch.setitem(sys.modules, "prep.params", fake_params)
-        monkeypatch.setitem(sys.modules, "prep.reformat", fake_reformat)
-        monkeypatch.setitem(sys.modules, "prep.solvate", fake_solvate_mod)
+        monkeypatch.setitem(sys.modules, "setup", fake_setup)
+        monkeypatch.setitem(sys.modules, "setup.params", fake_params)
+        monkeypatch.setitem(sys.modules, "setup.reformat", fake_reformat)
+        monkeypatch.setitem(sys.modules, "setup.solvate", fake_solvate_mod)
         proc_mod = importlib.import_module("protocols.process")
         monkeypatch.setitem(sys.modules, "protocols.process", proc_mod)
         monkeypatch.delitem(sys.modules, "protocols.process", raising=False)

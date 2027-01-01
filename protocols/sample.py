@@ -29,6 +29,7 @@ from core.cli import (
     add_scorefunction_flag,
     add_smallshear_flag,
     add_verbosity_flags,
+    check_unique_output_paths,
     exclude_structure_suffixes,
     extract_prepare_kwargs,
     infer_output_ext,
@@ -38,6 +39,7 @@ from core.cli import (
     parse_residue_labels,
     resolve_execution_flags,
     resolve_input_files,
+    resolve_output_file,
     run_batch_cli,
     validate_relax_cli_args,
     validate_relax_scale,
@@ -609,7 +611,7 @@ def run_protocol(
 
     group_a, group_b = resolve_interface_chains(prepared.pose, prepared.chain_ids, group_a, group_b)
 
-    dump_all_dir = None
+    dump_all_dir = proto_kw.get("dump_all_dir")
     if dump_all:
         dump_all_dir = proto_kw.setdefault(
             "dump_all_dir",
@@ -754,6 +756,15 @@ def main() -> None:
         args.input_directory,
         exclude_suffixes=exclude_structure_suffixes("_sampled"),
     )
+    if len(input_files) > 1 and args.dump_all:
+        check_unique_output_paths(
+            [
+                resolve_output_file(
+                    p, None, args.output_directory, "_sampled", output_format=args.output_format
+                )
+                for p in input_files
+            ]
+        )
     validate_relax_cli_args(args)
     if args.shell_cutoff is not None and (
         not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0

@@ -8,6 +8,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import TypedDict
 
 from core.cli import format_elapsed, windows_to_wsl_path
 from core.console import (
@@ -18,6 +19,7 @@ from core.console import (
 )
 
 __all__ = [
+    "MergeResult",
     "SKIP_DIRS",
     "SKIP_DIR_GLOBS",
     "SKIP_FILE_GLOBS",
@@ -25,6 +27,15 @@ __all__ = [
     "merge_repository",
     "main",
 ]
+
+
+class MergeResult(TypedDict):
+    root: str
+    output: str
+    files_merged: int
+    files_skipped: int
+    bytes: int
+
 
 SKIP_DIRS = {
     ".git",
@@ -91,7 +102,7 @@ def resolve_repo_root(explicit_root: str | None = None) -> Path:
 def merge_repository(
     root: str | Path | None = None,
     output_path: str | Path | None = None,
-) -> dict[str, object]:
+) -> MergeResult:
     """Walk the repository deterministically and overwrite a single UTF-8 snapshot file."""
     repo_root = resolve_repo_root(str(root) if root is not None else None)
     if output_path is not None:
@@ -106,6 +117,8 @@ def merge_repository(
             if _should_skip_file(fname):
                 continue
             fpath = Path(dirpath) / fname
+            if not fpath.is_file():
+                continue
             if fpath.resolve() == out_file:
                 continue
             collected.append(fpath)
@@ -174,7 +187,7 @@ def main() -> None:
         print_protocol_banner("MERGE")
         print_kv_block(
             [
-                ("Root", str(result["root"])),
+                ("Root", result["root"]),
                 (
                     "Files",
                     f"{result['files_merged']} merged ({result['files_skipped']} binary skipped)",
@@ -184,7 +197,7 @@ def main() -> None:
         print_section("OUTPUT")
         print_kv_block(
             [
-                ("Merged", f"{result['output']} ({int(result['bytes']) / 1024:.1f} KB)"),
+                ("Merged", f"{result['output']} ({result['bytes'] / 1024:.1f} KB)"),
                 ("Elapsed", format_elapsed(time.perf_counter() - t_start)),
             ]
         )

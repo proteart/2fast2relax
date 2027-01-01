@@ -19,11 +19,11 @@ dependencies = ["numpy", "scipy"]
 2fast2relax-dissociate = "protocols.dissociate:main"
 2fast2relax-dock = "protocols.dock:main"
 2fast2relax-cyz-correction = "protocols.cyzpatch:main"
-2fast2relax-stresstest = "protocols.stresstest:main"
+2fast2relax-audit = "protocols.audit:main"
 2fast2relax-merge = "protocols.merge:main"
 
 [tool.setuptools.packages.find]
-include = ["core*", "prep*", "engine*", "protocols*"]
+include = ["core*", "setup*", "engine*", "protocols*"]
 
 [tool.ruff]
 line-length = 100
@@ -42,7 +42,7 @@ pythonpath = ["."]
 markers = [
     "pyrosetta: tests requiring PyRosetta",
     "openmm: tests requiring OpenMM",
-    "stresstest: opt-in end-to-end stress test (requires --stresstest-offline or --stresstest-online)",
+    "audit: opt-in end-to-end audit (requires --audit-offline or --audit-online)",
 ]
 
 [tool.pyright]

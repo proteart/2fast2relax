@@ -31,11 +31,11 @@ jobs:
           import importlib.metadata, importlib.util, shutil
           assert importlib.metadata.version('2fast2relax')
           for pkg in (
-              'core', 'core.grid_nodes', 'prep', 'engine', 'protocols',
+              'core', 'core.grid_nodes', 'setup', 'engine', 'protocols',
               'protocols.process', 'protocols.relax',
               'protocols.score', 'protocols.mutate',
               'protocols.sample', 'protocols.dissociate',
-              'protocols.dock', 'protocols.cyzpatch', 'protocols.stresstest',
+              'protocols.dock', 'protocols.cyzpatch', 'protocols.audit',
               'protocols.merge',
           ):
               assert importlib.util.find_spec(pkg) is not None, f'Missing installed module: {pkg}'
@@ -43,7 +43,7 @@ jobs:
               '2fast2relax-process', '2fast2relax-relax', '2fast2relax-score',
               '2fast2relax-mutate', '2fast2relax-sample',
               '2fast2relax-dissociate', '2fast2relax-dock', '2fast2relax-cyz-correction',
-              '2fast2relax-stresstest', '2fast2relax-merge',
+              '2fast2relax-audit', '2fast2relax-merge',
           ):
               assert shutil.which(cmd, path='/tmp/wheel-test/bin') is not None, f'Missing CLI: {cmd}'
           "
@@ -63,7 +63,7 @@ jobs:
               "protocols/dissociate.py",
               "protocols/dock.py",
               "protocols/cyzpatch.py",
-              "protocols/stresstest.py",
+              "protocols/audit.py",
               "protocols/merge.py",
           }
           wheels = glob.glob("dist/*.whl")
@@ -72,5 +72,7 @@ jobs:
               names = set(zf.namelist())
           missing = sorted(expected - names)
           assert not missing, f"Missing CLI modules in wheel: {missing}"
+          leaked_agents = sorted(n for n in names if n.endswith("AGENTS.md"))
+          assert not leaked_agents, f"AGENTS.md files leaked into wheel: {leaked_agents}"
           print("Verified all 11 protocols/ modules inside", wheels[0])
           PY

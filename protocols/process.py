@@ -29,19 +29,19 @@ from core.console import (
     print_section,
 )
 from core.constants import CHAIN_ID_POOL
-from prep.params import (
+from setup.params import (
     fetch_ccd_template_mol,
     generate_rosetta_params,
     parse_rosetta_params,
     register_unknown_ligands,
 )
-from prep.reformat import (
+from setup.reformat import (
     consolidate_and_renumber_waters,
     prepare_cleaned_solute,
     sanitize_raw_pdb,
     standardize_solute_topology,
 )
-from prep.solvate import (
+from setup.solvate import (
     get_metal_aware_variants,
     solvate_fixed_pose,
     wrap_waters_minimum_image,

@@ -10,7 +10,7 @@ def sanitize_openmm_cif_lines():
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
     pytest.importorskip("scipy")
-    from prep.solvate import _sanitize_openmm_cif_lines
+    from setup.solvate import _sanitize_openmm_cif_lines
 
     return _sanitize_openmm_cif_lines
 
@@ -143,7 +143,7 @@ def test_solvate_relaxes_repaired_oxt_and_preserves_crystal_heavy_atoms(tmp_path
 
     import numpy as np
 
-    from prep.solvate import solvate_fixed_pose
+    from setup.solvate import solvate_fixed_pose
 
     def _atom_line(
         serial: int,
@@ -254,3 +254,43 @@ def test_solvate_relaxes_repaired_oxt_and_preserves_crystal_heavy_atoms(tmp_path
             if key in coords:
                 disp = float(np.linalg.norm(coords[key] - np.array(orig_xyz, dtype=float)))
                 assert disp < 1e-3, f"eq={eq_steps}: non-polymer atom {key} moved by {disp:.5f} A"
+
+
+def test_solvate_off_add_h_off_preserves_bare_waters(tmp_path) -> None:
+    pytest.importorskip("openmm")
+    pytest.importorskip("pdbfixer")
+    pytest.importorskip("scipy")
+    from setup.solvate import solvate_fixed_pose
+
+    in_pdb = tmp_path / "bare_wat.pdb"
+    in_pdb.write_text(
+        "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 20.00           N  \n"
+        "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 20.00           C  \n"
+        "ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 20.00           C  \n"
+        "ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00 20.00           O  \n"
+        "ATOM      5  CB  ALA A   1       1.988  -0.773  -1.210  1.00 20.00           C  \n"
+        "ATOM      6  N   ALA A   2       3.332   1.518   0.000  1.00 20.00           N  \n"
+        "ATOM      7  CA  ALA A   2       4.000   2.815   0.000  1.00 20.00           C  \n"
+        "ATOM      8  C   ALA A   2       5.510   2.660   0.000  1.00 20.00           C  \n"
+        "ATOM      9  O   ALA A   2       6.080   1.570   0.000  1.00 20.00           O  \n"
+        "ATOM     10  CB  ALA A   2       3.550   3.630   1.210  1.00 20.00           C  \n"
+        "HETATM   11  O   HOH W   1       1.251   5.200   0.000  1.00 20.00           O  \n"
+        "END\n",
+        encoding="utf-8",
+    )
+    out_pdb = tmp_path / "bare_wat_out.pdb"
+    solvate_fixed_pose(
+        input_pdb=str(in_pdb),
+        output_pdb=str(out_pdb),
+        add_h=False,
+        solvate=False,
+        strip_waters=False,
+        emit_params=False,
+        verbose=False,
+    )
+    hoh_atoms = [
+        ln[12:16].strip()
+        for ln in out_pdb.read_text(encoding="utf-8").splitlines()
+        if ln.startswith(("ATOM  ", "HETATM")) and ln[17:20].strip() == "HOH"
+    ]
+    assert hoh_atoms == ["O"]

@@ -11,7 +11,7 @@ pytestmark = pytest.mark.openmm
 def sanitize_raw_pdb_fn():
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
-    from prep.reformat import sanitize_raw_pdb
+    from setup.reformat import sanitize_raw_pdb
 
     return sanitize_raw_pdb
 
@@ -187,8 +187,8 @@ def test_whitelist_overrides_strip_heterogens(tmp_path: Path) -> None:
     pytest.importorskip("pdbfixer")
     from openmm import app
 
-    from prep.params import register_unknown_ligands
-    from prep.reformat import prepare_cleaned_solute
+    from setup.params import register_unknown_ligands
+    from setup.reformat import prepare_cleaned_solute
     from tests.fixtures.grid_nodes import build_mock_pdb
 
     pdb_path = tmp_path / "whitelist_het.pdb"
@@ -234,7 +234,7 @@ def test_batch_solvate_fixed_pose_opening_kv_and_spacing(
     pytest.importorskip("pdbfixer")
 
     from core.console import print_section
-    from prep.solvate import solvate_fixed_pose
+    from setup.solvate import solvate_fixed_pose
 
     lines = [
         _atom_line(1, "N", "ALA", "A", 1, 0.0, 0.0, 0.0, elem="N"),
@@ -271,7 +271,7 @@ def test_mmcif_entity_poly_seq_synthesizes_seqres_for_loop_rebuilding(tmp_path: 
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
 
-    from prep.reformat import _read_input_as_pdb_lines, prepare_cleaned_solute
+    from setup.reformat import _read_input_as_pdb_lines, prepare_cleaned_solute
 
     # 3-residue entity (ALA-GLY-ALA) with middle GLY (seq 2) missing from _atom_site
     cif_text = """data_test_loop
@@ -349,8 +349,8 @@ def test_invalid_renumber_mode_raises_value_error(tmp_path: Path) -> None:
 
     from openmm import app, unit
 
-    from prep.reformat import standardize_solute_topology
-    from prep.solvate import solvate_fixed_pose
+    from setup.reformat import standardize_solute_topology
+    from setup.solvate import solvate_fixed_pose
 
     top = app.Topology()
     c = top.addChain("A")
@@ -377,7 +377,7 @@ def test_find_non_structural_waters_retains_element_based_metal_waters() -> None
     import openmm as mm
     from openmm import app, unit
 
-    from prep.solvate import _find_non_structural_waters
+    from setup.solvate import _find_non_structural_waters
 
     # A heme-like ligand residue ('HEM') containing an Fe atom (element Fe, not in METAL_RESIDUES)
     top = app.Topology()
@@ -467,7 +467,7 @@ def test_sanitize_dna_wc(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
 def test_prepare_cleaned_solute_tracks_repaired_heavy_atoms(tmp_path: Path) -> None:
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
-    from prep.reformat import prepare_cleaned_solute
+    from setup.reformat import prepare_cleaned_solute
 
     base_lines = [
         _atom_line(1, "N", "ALA", "A", 1, 0.000, 0.000, 0.000, elem="N"),

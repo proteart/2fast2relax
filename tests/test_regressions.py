@@ -61,7 +61,7 @@ def _make_digit_chain_pose() -> SimpleNamespace:
 def test_water_residues_derived_from_rosetta_constants() -> None:
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
-    from prep.reformat import WATER_RESIDUES as REFORMAT_WATER_RESIDUES
+    from setup.reformat import WATER_RESIDUES as REFORMAT_WATER_RESIDUES
 
     assert ROSETTA_WATER_RESIDUES <= REFORMAT_WATER_RESIDUES
     assert {"TIP3", "T3P", "SOL", "SPC", "DOD", "H2O"} <= REFORMAT_WATER_RESIDUES
@@ -157,7 +157,7 @@ def test_fail_fast_quench_iter(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
     pytest.importorskip("scipy")
-    from prep.solvate import solvate_fixed_pose
+    from setup.solvate import solvate_fixed_pose
 
     dummy_pdb = tmp_path / "in.pdb"
     dummy_pdb.write_text("END\n", encoding="utf-8")
@@ -890,7 +890,7 @@ def test_cyzpatch_missing_pyrosetta_clean_error(
 @pytest.mark.openmm
 def test_solvate_fixed_pose_fail_fast_validation(tmp_path: Path) -> None:
     pytest.importorskip("openmm")
-    from prep.solvate import solvate_fixed_pose
+    from setup.solvate import solvate_fixed_pose
 
     dummy_in = tmp_path / "in.pdb"
     dummy_in.write_text("END\n", encoding="utf-8")
@@ -1540,13 +1540,13 @@ def test_interface_protocols_reject_non_finite_numeric_args(
             dock_mod.define_protocol(fake_prepared, group_a=["A"], group_b=["B"], **kw)
 
 
-def test_stresstest_validates_input_before_mkdtemp_and_cleans_early_failure(
+def test_audit_validates_input_before_mkdtemp_and_cleans_early_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import tempfile
 
-    from protocols import stresstest
+    from protocols import audit
 
     mkdtemp_called = False
     orig_mkdtemp = tempfile.mkdtemp
@@ -1558,7 +1558,7 @@ def test_stresstest_validates_input_before_mkdtemp_and_cleans_early_failure(
 
     monkeypatch.setattr(tempfile, "mkdtemp", _spy_mkdtemp)
     with pytest.raises(RuntimeError, match="Input file not found"):
-        stresstest.run_stresstest(
+        audit.run_audit(
             mode="online",
             verbosity="quiet",
             input_path=str(tmp_path / "missing.cif"),
@@ -1577,10 +1577,10 @@ def test_stresstest_validates_input_before_mkdtemp_and_cleans_early_failure(
 
     monkeypatch.setattr(tempfile, "mkdtemp", _track_mkdtemp)
     monkeypatch.setattr(
-        stresstest, "fetch_1atp_cif", lambda _dest: (_ for _ in ()).throw(RuntimeError("net err"))
+        audit, "fetch_1atp_cif", lambda _dest: (_ for _ in ()).throw(RuntimeError("net err"))
     )
     with pytest.raises(RuntimeError, match="net err"):
-        stresstest.run_stresstest(mode="online", verbosity="quiet", keep_files=True)
+        audit.run_audit(mode="online", verbosity="quiet", keep_files=True)
     assert len(created_dirs) == 1
     assert not created_dirs[0].exists()
 
@@ -1706,3 +1706,316 @@ def test_dna_basepair_and_chromophore_restraint_plumbing(tmp_path: Path) -> None
     assert "Chromophore links -" in mut_res.stdout
     assert mut_cif.is_file()
     assert "REMARK   3 FIXED_CHROMOPHORE" in mut_cif.read_text(encoding="utf-8")
+
+
+def test_batch_output_collision_checks_mutate_sample_dissociate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    import sys
+
+    (tmp_path / "foo.pdb").write_text("END\n", encoding="utf-8")
+    (tmp_path / "foo.pdb.gz").write_bytes(b"fake")
+
+    mutate_mod = import_with_pyrosetta_stub("protocols.mutate")
+    sample_mod = import_with_pyrosetta_stub("protocols.sample")
+    dissoc_mod = import_with_pyrosetta_stub("protocols.dissociate")
+
+    called: list[str] = []
+    for label, mod in (("mutate", mutate_mod), ("sample", sample_mod), ("dissociate", dissoc_mod)):
+        monkeypatch.setattr(
+            mod, "run_batch_cli", lambda *_a, _lbl=label, **_kw: called.append(_lbl)
+        )
+
+    # mutate: single-variant and multi-variant collide when --dump on, pass when --dump off
+    for extra in (["--mutate", "A:1G"], ["--mutate", "A:1G,A:1L"], ["--saturate", "A:1"]):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["2fast2relax-mutate", "--input-directory", str(tmp_path), *extra],
+        )
+        with pytest.raises(ValueError, match="collision"):
+            mutate_mod.main()
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "2fast2relax-mutate",
+            "--input-directory",
+            str(tmp_path),
+            "--mutate",
+            "A:1G",
+            "--dump",
+            "off",
+        ],
+    )
+    mutate_mod.main()
+    assert called[-1] == "mutate"
+
+    # sample: collides with --dump-all, passes without --dump-all
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["2fast2relax-sample", "--input-directory", str(tmp_path), "--dump-all"],
+    )
+    with pytest.raises(ValueError, match="collision"):
+        sample_mod.main()
+
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-sample", "--input-directory", str(tmp_path)])
+    sample_mod.main()
+    assert called[-1] == "sample"
+
+    # dissociate: collides with --dump-all, passes without --dump-all
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["2fast2relax-dissociate", "--input-directory", str(tmp_path), "--dump-all"],
+    )
+    with pytest.raises(ValueError, match="collision"):
+        dissoc_mod.main()
+
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-dissociate", "--input-directory", str(tmp_path)])
+    dissoc_mod.main()
+    assert called[-1] == "dissociate"
+
+
+def test_protocol_kwargs_dump_all_dir_override_without_dump_all_flag(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    import_with_pyrosetta_stub,
+) -> None:
+    from types import SimpleNamespace
+
+    custom_dir = str(tmp_path / "custom_dumps")
+    fake_prepared = SimpleNamespace(
+        input_pdb_path=str(tmp_path / "in.pdb"),
+        pose=SimpleNamespace(),
+        chain_ids=["A", "B"],
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        pmm=None,
+        prep_summary={"n_residues": 10, "chains": ["A (5 protein)", "B (5 protein)"]},
+        relax_history=[{"total_score": -10.0}, {"total_score": -15.0}],
+    )
+
+    relax_mod = import_with_pyrosetta_stub("protocols.relax")
+    monkeypatch.setattr(relax_mod, "prepare_pose", lambda *_a, **_kw: fake_prepared)
+    monkeypatch.setattr(relax_mod, "define_protocol", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        relax_mod, "dump_prepared_pose", lambda *_a, **_kw: str(tmp_path / "in_relaxed.pdb")
+    )
+    relax_mod.run_protocol(
+        str(tmp_path / "in.pdb"),
+        protocol_kwargs={"dump_all_dir": custom_dir},
+    )
+    out_relax = capsys.readouterr().out
+    assert "dump = all cycles" in out_relax
+    assert "> Dumped" in out_relax and custom_dir in out_relax
+
+    sample_mod = import_with_pyrosetta_stub("protocols.sample")
+    monkeypatch.setattr(sample_mod, "prepare_pose", lambda *_a, **_kw: fake_prepared)
+    monkeypatch.setattr(sample_mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    monkeypatch.setattr(sample_mod, "define_protocol", lambda *_a, **_kw: [{"dg": -5.0}])
+    sample_mod.run_protocol(
+        str(tmp_path / "in.pdb"),
+        protocol_kwargs={"dump_all_dir": custom_dir},
+    )
+    out_sample = capsys.readouterr().out
+    assert "> Dumped" in out_sample and custom_dir in out_sample
+
+    dissoc_mod = import_with_pyrosetta_stub("protocols.dissociate")
+    monkeypatch.setattr(dissoc_mod, "prepare_pose", lambda *_a, **_kw: fake_prepared)
+    monkeypatch.setattr(dissoc_mod, "resolve_interface_chains", lambda *_a, **_kw: (["A"], ["B"]))
+    monkeypatch.setattr(
+        dissoc_mod, "define_protocol", lambda *_a, **_kw: {"dumped_count": 3, "curves": []}
+    )
+    dissoc_mod.run_protocol(
+        str(tmp_path / "in.pdb"),
+        protocol_kwargs={"dump_all_dir": custom_dir},
+    )
+    out_dissoc = capsys.readouterr().out
+    assert "> Dumped" in out_dissoc and custom_dir in out_dissoc
+
+
+def test_add_chromophore_link_constraints_resolves_atoms_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    import math
+
+    constraints_mod = import_with_pyrosetta_stub("engine.constraints")
+
+    class _Vec:
+        def __init__(self, x: float, y: float, z: float) -> None:
+            self.x, self.y, self.z = x, y, z
+
+        def __sub__(self, other: _Vec) -> _Vec:
+            return _Vec(self.x - other.x, self.y - other.y, self.z - other.z)
+
+        def dot(self, other: _Vec) -> float:
+            return self.x * other.x + self.y * other.y + self.z * other.z
+
+        def norm(self) -> float:
+            return math.sqrt(self.dot(self))
+
+    class _FakeType:
+        def __init__(self, low: int = 0, up: int = 0) -> None:
+            self._low = low
+            self._up = up
+
+        def lower_connect_id(self) -> int:
+            return self._low
+
+        def upper_connect_id(self) -> int:
+            return self._up
+
+    class _FakeRes:
+        def __init__(
+            self,
+            atoms: dict[int, tuple[str, _Vec]],
+            bonds: dict[int, list[int]],
+            *,
+            low_conn_atom: int = 0,
+            up_conn_atom: int = 0,
+            low_res: int = 0,
+            up_res: int = 0,
+            is_low_term: bool = False,
+            is_up_term: bool = False,
+        ) -> None:
+            self._atoms = atoms
+            self._name_to_idx = {name: idx for idx, (name, _) in atoms.items()}
+            self._bonds = bonds
+            self._low_conn_atom = low_conn_atom
+            self._up_conn_atom = up_conn_atom
+            self._low_res = low_res
+            self._up_res = up_res
+            self._is_low_term = is_low_term
+            self._is_up_term = is_up_term
+            self._type = _FakeType(low=1 if low_conn_atom else 0, up=1 if up_conn_atom else 0)
+
+        def is_polymer(self) -> bool:
+            return True
+
+        def type(self) -> _FakeType:
+            return self._type
+
+        def is_lower_terminus(self) -> bool:
+            return self._is_low_term
+
+        def is_upper_terminus(self) -> bool:
+            return self._is_up_term
+
+        def connected_residue_at_lower(self) -> int:
+            return self._low_res
+
+        def connected_residue_at_upper(self) -> int:
+            return self._up_res
+
+        def lower_connect_atom(self) -> int:
+            return self._low_conn_atom
+
+        def upper_connect_atom(self) -> int:
+            return self._up_conn_atom
+
+        def nheavyatoms(self) -> int:
+            return len(self._atoms)
+
+        def atom_name(self, idx: int) -> str:
+            return self._atoms[idx][0]
+
+        def has(self, name: str) -> bool:
+            return name in self._name_to_idx
+
+        def atom_index(self, name: str) -> int:
+            return self._name_to_idx[name]
+
+        def xyz(self, idx: int) -> _Vec:
+            return self._atoms[idx][1]
+
+        def bonded_neighbor(self, idx: int) -> list[int]:
+            return self._bonds.get(idx, [])
+
+    class _FakePose:
+        def __init__(self, residues: list[_FakeRes]) -> None:
+            self._residues = residues
+            self.constraints: list[tuple] = []
+
+        def total_residue(self) -> int:
+            return len(self._residues)
+
+        def residue(self, idx: int) -> _FakeRes:
+            return self._residues[idx - 1]
+
+        def add_constraint(self, cst) -> None:
+            self.constraints.append(cst)
+
+    # Permuted atom indices between pose and ref_pose
+    pose_res1 = _FakeRes(
+        atoms={1: ("CA", _Vec(0.0, 0.0, 0.0)), 2: ("C", _Vec(1.5, 0.0, 0.0))},
+        bonds={2: [1]},
+        up_conn_atom=2,
+        is_low_term=True,
+    )
+    pose_res2 = _FakeRes(
+        atoms={1: ("CA1", _Vec(2.8, 1.4, 0.0)), 2: ("N1", _Vec(2.8, 0.0, 0.0))},
+        bonds={2: [1]},
+        low_conn_atom=2,
+        low_res=1,
+        is_up_term=True,
+    )
+    # ref_pose has swapped atom indices (1 <-> 2) and exact reference coordinates
+    ref_res1 = _FakeRes(
+        atoms={1: ("C", _Vec(1.5, 0.0, 0.0)), 2: ("CA", _Vec(0.0, 0.0, 0.0))},
+        bonds={1: [2]},
+        up_conn_atom=1,
+        is_low_term=True,
+    )
+    ref_res2 = _FakeRes(
+        atoms={1: ("N1", _Vec(2.83, 0.0, 0.0)), 2: ("CA1", _Vec(2.83, 1.45, 0.0))},
+        bonds={1: [2]},
+        low_conn_atom=1,
+        low_res=1,
+        is_up_term=True,
+    )
+
+    pose = _FakePose([pose_res1, pose_res2])
+    ref_pose = _FakePose([ref_res1, ref_res2])
+
+    monkeypatch.setattr(constraints_mod, "AtomID", lambda a, r: (a, r))
+    monkeypatch.setattr(
+        constraints_mod, "FlatHarmonicFunc", lambda target, sd, tol: ("FH", target, sd, tol)
+    )
+    monkeypatch.setattr(
+        constraints_mod, "CircularHarmonicFunc", lambda target, sd: ("CH", target, sd)
+    )
+    monkeypatch.setattr(constraints_mod, "AtomPairConstraint", lambda a, b, fn: ("PAIR", a, b, fn))
+    monkeypatch.setattr(
+        constraints_mod, "AngleConstraint", lambda a, b, c, fn: ("ANGLE", a, b, c, fn)
+    )
+    monkeypatch.setattr(
+        constraints_mod, "DihedralConstraint", lambda a, b, c, d, fn: ("DIH", a, b, c, d, fn)
+    )
+    monkeypatch.setattr(
+        constraints_mod.rosetta.numeric,
+        "dihedral_degrees",
+        lambda *_a: 180.0,
+        raising=False,
+    )
+
+    n_b, n_a, n_d = constraints_mod.add_chromophore_link_constraints(
+        pose, [2], ref_pose=ref_pose, verbose=False
+    )
+    assert (n_b, n_a, n_d) == (1, 2, 1)
+
+    pair_cst = next(c for c in pose.constraints if c[0] == "PAIR")
+    # AtomIDs must use pose indices (res1 C=2, res2 N1=2), target distance from ref_pose (1.33 A)
+    assert pair_cst[1] == (2, 1)
+    assert pair_cst[2] == (2, 2)
+    assert math.isclose(pair_cst[3][1], 1.33, abs_tol=1e-6)
+
+    dih_cst = next(c for c in pose.constraints if c[0] == "DIH")
+    # Dihedral AtomIDs must use pose neighbor indices (res1 CA=1, res2 CA1=1)
+    assert dih_cst[1:5] == ((1, 1), (2, 1), (2, 2), (1, 2))

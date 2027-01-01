@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from prep.params import (
+from setup.params import (
     generate_rosetta_params,
     parse_rosetta_params,
     register_unknown_ligands,
 )
-from prep.reformat import sanitize_raw_pdb
-from prep.solvate import solvate_fixed_pose
+from setup.reformat import sanitize_raw_pdb
+from setup.solvate import solvate_fixed_pose
 
 __all__ = [
     "generate_rosetta_params",

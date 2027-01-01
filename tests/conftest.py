@@ -1,4 +1,4 @@
-"""Pytest CLI hooks for opt-in offline/online stress tests and console formatting."""
+"""Pytest CLI hooks for opt-in offline/online audit runs and console formatting."""
 
 from __future__ import annotations
 
@@ -12,43 +12,43 @@ import pytest
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("stresstest", "End-to-end 8-step stress test options")
+    group = parser.getgroup("audit", "End-to-end 8-step audit options")
     group.addoption(
-        "--stresstest-offline",
+        "--audit-offline",
         action="store_true",
         default=False,
-        help="Run the 8-step stress test offline with randomized core.grid_nodes inputs.",
+        help="Run the 8-step audit offline with randomized core.grid_nodes inputs.",
     )
     group.addoption(
-        "--stresstest-online",
+        "--audit-online",
         action="store_true",
         default=False,
-        help="Run the 8-step live-RCSB 1ATP stress test (or local file via --stresstest-input).",
+        help="Run the 8-step live-RCSB 1ATP audit (or local file via --audit-input).",
     )
     group.addoption(
-        "--stresstest-seed",
+        "--audit-seed",
         type=int,
         default=None,
-        help="Random seed for --stresstest-offline or --stresstest-online.",
+        help="Random seed for --audit-offline or --audit-online.",
     )
     group.addoption(
-        "--stresstest-out",
+        "--audit-out",
         default=None,
-        help="Output directory for stress-test artifacts (implies keeping files).",
+        help="Output directory for audit artifacts (implies keeping files).",
     )
     group.addoption(
-        "--stresstest-input",
+        "--audit-input",
         default=None,
         help="Local 1ATP.cif or 1ATP.cif.gz path to skip the RCSB download.",
     )
     group.addoption(
-        "--stresstest-verbosity",
+        "--audit-verbosity",
         default="default",
         choices=("quiet", "default", "verbose", "all"),
-        help="Verbosity mode passed to run_stresstest (default: default).",
+        help="Verbosity mode passed to run_audit (default: default).",
     )
     group.addoption(
-        "--stresstest-platform",
+        "--audit-platform",
         default="auto",
         choices=("auto", "CUDA", "OpenCL", "CPU", "Reference"),
         help="OpenMM platform passed to protocols.process (default: auto).",
@@ -56,19 +56,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    run_offline = bool(config.getoption("--stresstest-offline"))
-    run_online = bool(config.getoption("--stresstest-online"))
+    run_offline = bool(config.getoption("--audit-offline"))
+    run_online = bool(config.getoption("--audit-online"))
     if run_offline and run_online:
-        raise pytest.UsageError(
-            "Specify either --stresstest-offline or --stresstest-online, not both."
-        )
+        raise pytest.UsageError("Specify either --audit-offline or --audit-online, not both.")
     if run_offline or run_online:
         return
-    skip_marker = pytest.mark.skip(
-        reason="need --stresstest-offline or --stresstest-online option to run"
-    )
+    skip_marker = pytest.mark.skip(reason="need --audit-offline or --audit-online option to run")
     for item in items:
-        if "stresstest" in item.keywords:
+        if "audit" in item.keywords:
             item.add_marker(skip_marker)
 
 

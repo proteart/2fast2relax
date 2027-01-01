@@ -26,6 +26,7 @@ from core.cli import (
     add_relax_scope_flag,
     add_scorefunction_flag,
     add_verbosity_flags,
+    check_unique_output_paths,
     extract_prepare_kwargs,
     infer_output_ext,
     input_stem,
@@ -1003,6 +1004,9 @@ def main() -> None:
         raise ValueError("Specify at least one of --mutate or --saturate.")
     if not math.isfinite(float(args.shell_cutoff)) or float(args.shell_cutoff) <= 0.0:
         raise ValueError(f"--shell-cutoff must be > 0 and finite (got {args.shell_cutoff}).")
+    is_multi_variant = bool(args.saturate) or (
+        bool(args.mutate) and len(parse_mutate_variants(args.mutate)) > 1
+    )
     if args.output is not None:
         out_low = windows_to_wsl_path(args.output).lower()
         if out_low.endswith(".gz"):
@@ -1010,14 +1014,30 @@ def main() -> None:
                 f"Compressed .gz output paths are not supported (got {args.output!r}); "
                 "use .pdb or .cif."
             )
-        is_multi_variant = bool(args.saturate) or (
-            bool(args.mutate) and len(parse_mutate_variants(args.mutate)) > 1
-        )
         if is_multi_variant and out_low.endswith((".pdb", ".cif", ".mmcif")):
             raise ValueError(
                 f"--output must be a directory path (not a structure file like {args.output!r}) "
                 "when generating multiple variants."
             )
+    if len(input_files) > 1 and args.dump == "on":
+        if is_multi_variant:
+            out_targets = [
+                os.path.join(
+                    windows_to_wsl_path(args.output_directory)
+                    if args.output_directory
+                    else os.path.dirname(os.path.abspath(p)),
+                    f"{input_stem(p)}_mutants",
+                )
+                for p in input_files
+            ]
+        else:
+            out_targets = [
+                resolve_output_file(
+                    p, None, args.output_directory, "_mut", output_format=args.output_format
+                )
+                for p in input_files
+            ]
+        check_unique_output_paths(out_targets)
 
     prepare_kwargs = extract_prepare_kwargs(args)
     constraint_cfg = ConstraintConfig.from_args(args)

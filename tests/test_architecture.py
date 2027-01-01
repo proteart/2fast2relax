@@ -34,7 +34,7 @@ LAYERS = {
     "mutagenesis": 6,
 }
 
-PREP_LAYERS = {
+SETUP_LAYERS = {
     "reformat": 0,
     "params": 1,
     "solvate": 2,
@@ -168,7 +168,7 @@ PROTOCOL_MODULES = [
     "dissociate",
     "dock",
     "cyzpatch",
-    "stresstest",
+    "audit",
     "merge",
 ]
 
@@ -222,10 +222,10 @@ def test_submodules_and_top_level_scripts_import_cleanly() -> None:
         "core.constants",
         "core.console",
         "core.cli",
-        "prep",
-        "prep.reformat",
-        "prep.params",
-        "prep.solvate",
+        "setup",
+        "setup.reformat",
+        "setup.params",
+        "setup.solvate",
         "protocols",
     ):
         importlib.import_module(mod_name)
@@ -246,29 +246,29 @@ def _iter_imported_modules(nodes) -> list[str]:
 
 
 def test_four_package_layer_boundaries() -> None:
-    # core/ must not import prep, engine, or protocols at module top level,
+    # core/ must not import setup, engine, or protocols at module top level,
     # and must never import protocols anywhere.
     for path in (ROOT_DIR / "core").glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for mod in _iter_imported_modules(tree.body):
-            assert not mod.startswith(("prep", "engine", "protocols")), (
+            assert not mod.startswith(("setup", "engine", "protocols")), (
                 f"core/{path.name} has top-level import from {mod}"
             )
         for mod in _iter_imported_modules(ast.walk(tree)):
             assert not mod.startswith("protocols"), f"core/{path.name} must not import {mod}"
 
-    # prep/ must never import engine or protocols and must obey downward order
-    for mod_name, src_layer in PREP_LAYERS.items():
-        path = ROOT_DIR / "prep" / f"{mod_name}.py"
+    # setup/ must never import engine or protocols and must obey downward order
+    for mod_name, src_layer in SETUP_LAYERS.items():
+        path = ROOT_DIR / "setup" / f"{mod_name}.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for mod in _iter_imported_modules(ast.walk(tree)):
             assert not mod.startswith(("engine", "protocols")), (
-                f"prep/{mod_name}.py must not import {mod}"
+                f"setup/{mod_name}.py must not import {mod}"
             )
-            if mod.startswith("prep."):
+            if mod.startswith("setup."):
                 target = mod.split(".", 1)[1]
-                assert PREP_LAYERS[target] < src_layer, (
-                    f"Non-downward prep import: {mod_name} -> {target}"
+                assert SETUP_LAYERS[target] < src_layer, (
+                    f"Non-downward setup import: {mod_name} -> {target}"
                 )
 
     # engine/ must never import protocols
@@ -277,20 +277,20 @@ def test_four_package_layer_boundaries() -> None:
         for mod in _iter_imported_modules(ast.walk(tree)):
             assert not mod.startswith("protocols"), f"engine/{path.name} must not import {mod}"
 
-    # protocols/: process stays OpenMM-only; all other protocols stay decoupled from prep
+    # protocols/: process stays OpenMM-only; all other protocols stay decoupled from setup
     for mod_name in PROTOCOL_MODULES:
         path = ROOT_DIR / "protocols" / f"{mod_name}.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        forbidden = ("engine",) if mod_name == "process" else ("prep",)
+        forbidden = ("engine",) if mod_name == "process" else ("setup",)
         for mod in _iter_imported_modules(ast.walk(tree)):
             assert not mod.startswith(forbidden), f"protocols/{mod_name}.py must not import {mod}"
 
 
 @pytest.mark.openmm
-def test_prep_decomposed_helpers_present() -> None:
+def test_setup_decomposed_helpers_present() -> None:
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
-    reformat = importlib.import_module("prep.reformat")
+    reformat = importlib.import_module("setup.reformat")
     for fn in (
         "_extract_model_records",
         "_group_and_filter_residues",
@@ -300,7 +300,7 @@ def test_prep_decomposed_helpers_present() -> None:
     ):
         assert callable(getattr(reformat, fn)), f"Missing helper reformat.{fn}"
 
-    params = importlib.import_module("prep.params")
+    params = importlib.import_module("setup.params")
     for fn in (
         "_choose_root_triple",
         "_build_icoor_tree",
@@ -444,7 +444,7 @@ def _assert_manifest_layers_in_sync(
 
 
 def test_sector_agents_manifests_in_sync() -> None:
-    sectors = ("core", "prep", "engine", "protocols", "tests")
+    sectors = ("core", "setup", "engine", "protocols", "tests")
     forbidden_terms = ("repobot", "reclaimer", "forerunner", "great journey")
     sync_footer = (
         "*Sync rule: When modifying files, exports, rules, or gotchas in this folder, "
@@ -498,4 +498,4 @@ def test_sector_agents_manifests_in_sync() -> None:
     )
 
     _assert_manifest_layers_in_sync(ROOT_DIR / "engine" / "AGENTS.md", LAYERS)
-    _assert_manifest_layers_in_sync(ROOT_DIR / "prep" / "AGENTS.md", PREP_LAYERS)
+    _assert_manifest_layers_in_sync(ROOT_DIR / "setup" / "AGENTS.md", SETUP_LAYERS)

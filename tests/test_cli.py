@@ -551,3 +551,16 @@ class TestAuditHardeningCLI:
         dup2 = resolve_output_file(str(tmp_path / "foo.pdb.gz"), None, None, "_relaxed")
         with pytest.raises(ValueError, match="collision"):
             check_unique_output_paths([dup1, dup2])
+
+    def test_resolve_input_files_escapes_glob_metacharacters(self, tmp_path: Path) -> None:
+        from core.cli import resolve_input_files
+
+        bracket_dir = tmp_path / "batch[1]"
+        bracket_dir.mkdir()
+        p1 = bracket_dir / "a.pdb"
+        p2 = bracket_dir / "b.cif"
+        p1.write_text("END\n", encoding="utf-8")
+        p2.write_text("data_b\n", encoding="utf-8")
+
+        found = resolve_input_files(None, str(bracket_dir))
+        assert found == [str(p1), str(p2)]
