@@ -292,6 +292,7 @@ def init_pyrosetta(
     threads: int = 1,
     seed: int | None = None,
     extra_flags: str = "",
+    verbose: bool = True,
 ) -> None:
     """
     Initialize PyRosetta with multithreading, water retention, rotamer flags,
@@ -310,7 +311,7 @@ def init_pyrosetta(
                 mismatches.append(
                     f"extra_flags={norm_flags!r} (initialized with {_INIT_STATE['extra_flags']!r})"
                 )
-            if mismatches:
+            if mismatches and verbose:
                 print_warn(
                     "PyRosetta is already initialized in this process; ignoring mismatched "
                     + ", ".join(mismatches)
@@ -1046,6 +1047,7 @@ def prepare_pose(
             threads=threads,
             seed=seed,
             extra_flags=extra_flags,
+            verbose=verbose,
         )
     elif seed is not None:
         pyrosetta.rosetta.numeric.random.rg().set_seed(int(seed))
@@ -1236,6 +1238,7 @@ def init_batch_pyrosetta(
             threads=prepare_kwargs.get("threads", 1),
             seed=prepare_kwargs.get("seed"),
             extra_flags=prepare_kwargs.get("extra_flags", ""),
+            verbose=verbose,
         )
         return {**prepare_kwargs, "init_rosetta": False}
     return prepare_kwargs

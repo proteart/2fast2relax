@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterable
-from typing import Literal
+from typing import Any, Literal
 
 from pyrosetta import rosetta
 from pyrosetta.rosetta.core.kinematics import MoveMap
@@ -727,6 +727,17 @@ def _dump_cycle_pose(
     dump_prepared_pose(prepared, cyc_pdb, pose=pose, verbose=False)
 
 
+_UNSET: Any = object()
+
+
+def _resolve_cfg(val: Any, cfg: Any, attr: str, default: Any) -> Any:
+    if val is not _UNSET:
+        return val
+    if cfg is not None:
+        return getattr(cfg, attr)
+    return default
+
+
 def run_constrained_relax(
     prepared,
     *,
@@ -735,41 +746,41 @@ def run_constrained_relax(
     target_pose: Pose | None = None,
     initial_pose: Pose | None = None,
     use_pymol: bool = False,
-    relax_scale: int = DEFAULT_RELAX_SCALE,
-    torsion_max_iter: int = CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
-    cartesian_max_iter: int = CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
-    tolerance: float = CONSTRAINED_MINIMIZER_TOLERANCE,
-    scale_pocket: float | None = POCKET_CONSTRAINT_SCALE,
-    scale_ligand: float | None = LIGAND_CONSTRAINT_SCALE,
-    add_coordinate: bool = True,
-    coordinate_scale: float | None = COORDINATE_CONSTRAINT_SCALE,
-    coord_tolerance: float = COORDINATE_CONSTRAINT_TOLERANCE,
+    relax_scale: int = _UNSET,
+    torsion_max_iter: int = _UNSET,
+    cartesian_max_iter: int = _UNSET,
+    tolerance: float = _UNSET,
+    scale_pocket: float | None = _UNSET,
+    scale_ligand: float | None = _UNSET,
+    add_coordinate: bool = _UNSET,
+    coordinate_scale: float | None = _UNSET,
+    coord_tolerance: float = _UNSET,
     coord_exclude_residues: Iterable[int] | None = None,
     force_coordinate_weight: bool = False,
-    add_interface: bool = True,
-    interface_scale: float | None = INTERFACE_CONSTRAINT_SCALE,
-    interface_tolerance: float = INTERFACE_DISTANCE_TOLERANCE,
-    add_metal: bool = True,
-    add_basepair: bool = True,
+    add_interface: bool = _UNSET,
+    interface_scale: float | None = _UNSET,
+    interface_tolerance: float = _UNSET,
+    add_metal: bool = _UNSET,
+    add_basepair: bool = _UNSET,
     extra_constraints_fn: Callable[[Pose, int, float, bool], None] | None = None,
     mobile_residues: list[str] | None = None,
     fixed_residues: list[str] | None = None,
     resolved_mobile_residues: Iterable[int] | None = None,
     shell_cutoff: float | None = None,
-    sidechain_only: bool = False,
-    backbone_only: bool = False,
+    sidechain_only: bool = _UNSET,
+    backbone_only: bool = _UNSET,
     scorefxn_name: str | None = None,
     base_scorefxn_torsion: ScoreFunction | None = None,
     base_scorefxn_cartesian: ScoreFunction | None = None,
     chromophore_res_indices: Iterable[int] | None = None,
-    pack_only: bool = False,
-    min_only: bool = False,
-    torsion_only: bool = False,
-    cartesian_only: bool = False,
-    do_pack: bool | None = None,
-    do_torsion: bool | None = None,
-    do_cartesian: bool | None = None,
-    reference: str | None = None,
+    pack_only: bool = _UNSET,
+    min_only: bool = _UNSET,
+    torsion_only: bool = _UNSET,
+    cartesian_only: bool = _UNSET,
+    do_pack: bool | None = _UNSET,
+    do_torsion: bool | None = _UNSET,
+    do_cartesian: bool | None = _UNSET,
+    reference: str | None = _UNSET,
     movemap_torsion: MoveMap | None = None,
     movemap_cartesian: MoveMap | None = None,
     repack_residues: Iterable[int] | None = None,
@@ -789,34 +800,58 @@ def run_constrained_relax(
     """
     Centralized 4+1 constrained torsion + Cartesian relaxation engine
     (standalone or sub-pose). Accepts frozen ConstraintConfig/RelaxConfig objects
-    or equivalent flat keyword arguments.
+    or equivalent flat keyword arguments (explicit flat kwargs override config objects).
     """
-    if constraint_config is not None:
-        scale_pocket = constraint_config.scale_pocket
-        scale_ligand = constraint_config.scale_ligand
-        add_coordinate = constraint_config.add_coordinate
-        coordinate_scale = constraint_config.coordinate_scale
-        coord_tolerance = constraint_config.coord_tolerance
-        add_interface = constraint_config.add_interface
-        interface_scale = constraint_config.interface_scale
-        interface_tolerance = constraint_config.interface_tolerance
-        add_metal = constraint_config.add_metal
-        add_basepair = constraint_config.add_basepair
-    if relax_config is not None:
-        relax_scale = relax_config.relax_scale
-        torsion_max_iter = relax_config.torsion_max_iter
-        cartesian_max_iter = relax_config.cartesian_max_iter
-        tolerance = relax_config.tolerance
-        pack_only = relax_config.pack_only
-        min_only = relax_config.min_only
-        torsion_only = relax_config.torsion_only
-        cartesian_only = relax_config.cartesian_only
-        do_pack = relax_config.do_pack
-        do_torsion = relax_config.do_torsion
-        do_cartesian = relax_config.do_cartesian
-        sidechain_only = relax_config.sidechain_only
-        backbone_only = relax_config.backbone_only
-        reference = relax_config.reference
+    scale_pocket = _resolve_cfg(
+        scale_pocket, constraint_config, "scale_pocket", POCKET_CONSTRAINT_SCALE
+    )
+    scale_ligand = _resolve_cfg(
+        scale_ligand, constraint_config, "scale_ligand", LIGAND_CONSTRAINT_SCALE
+    )
+    add_coordinate = _resolve_cfg(add_coordinate, constraint_config, "add_coordinate", True)
+    coordinate_scale = _resolve_cfg(
+        coordinate_scale, constraint_config, "coordinate_scale", COORDINATE_CONSTRAINT_SCALE
+    )
+    coord_tolerance = _resolve_cfg(
+        coord_tolerance, constraint_config, "coord_tolerance", COORDINATE_CONSTRAINT_TOLERANCE
+    )
+    add_interface = _resolve_cfg(add_interface, constraint_config, "add_interface", True)
+    interface_scale = _resolve_cfg(
+        interface_scale, constraint_config, "interface_scale", INTERFACE_CONSTRAINT_SCALE
+    )
+    interface_tolerance = _resolve_cfg(
+        interface_tolerance,
+        constraint_config,
+        "interface_tolerance",
+        INTERFACE_DISTANCE_TOLERANCE,
+    )
+    add_metal = _resolve_cfg(add_metal, constraint_config, "add_metal", True)
+    add_basepair = _resolve_cfg(add_basepair, constraint_config, "add_basepair", True)
+
+    relax_scale = _resolve_cfg(relax_scale, relax_config, "relax_scale", DEFAULT_RELAX_SCALE)
+    torsion_max_iter = _resolve_cfg(
+        torsion_max_iter,
+        relax_config,
+        "torsion_max_iter",
+        CONSTRAINED_TORSION_MINIMIZER_ITERATIONS,
+    )
+    cartesian_max_iter = _resolve_cfg(
+        cartesian_max_iter,
+        relax_config,
+        "cartesian_max_iter",
+        CONSTRAINED_CARTESIAN_MINIMIZER_ITERATIONS,
+    )
+    tolerance = _resolve_cfg(tolerance, relax_config, "tolerance", CONSTRAINED_MINIMIZER_TOLERANCE)
+    pack_only = _resolve_cfg(pack_only, relax_config, "pack_only", False)
+    min_only = _resolve_cfg(min_only, relax_config, "min_only", False)
+    torsion_only = _resolve_cfg(torsion_only, relax_config, "torsion_only", False)
+    cartesian_only = _resolve_cfg(cartesian_only, relax_config, "cartesian_only", False)
+    do_pack = _resolve_cfg(do_pack, relax_config, "do_pack", None)
+    do_torsion = _resolve_cfg(do_torsion, relax_config, "do_torsion", None)
+    do_cartesian = _resolve_cfg(do_cartesian, relax_config, "do_cartesian", None)
+    sidechain_only = _resolve_cfg(sidechain_only, relax_config, "sidechain_only", False)
+    backbone_only = _resolve_cfg(backbone_only, relax_config, "backbone_only", False)
+    reference = _resolve_cfg(reference, relax_config, "reference", None)
 
     if constraint_log_mode not in (None, "none", "once", "every_cycle"):
         raise ValueError(
@@ -1017,7 +1052,6 @@ def run_constrained_relax(
             interface_tolerance=interface_tolerance,
             interface_scale=interface_scale,
             verbose=verb_cstr,
-            detailed=detailed,
         )
 
         if show_table and cycle == 0:

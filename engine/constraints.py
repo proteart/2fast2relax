@@ -1150,13 +1150,13 @@ def add_constraints(
     interface_tolerance: float = INTERFACE_DISTANCE_TOLERANCE,
     interface_scale: float | None = INTERFACE_CONSTRAINT_SCALE,
     verbose: bool = True,
-    detailed: bool = False,
+    detailed: bool | None = None,
 ) -> dict:
     """
     Meta constraint setter: attach coordinate, interface, metal, base-pair,
     and chromophore link constraints as applicable. Returns counts breakdown dict.
     """
-    child_verbose = bool(verbose and detailed)
+    child_verbose = bool(verbose) if detailed is None else bool(verbose and detailed)
     _, has_nucleic, _, _, _, has_metal, _ = detect_residue_types(pose)
 
     chrom_indices = set(chromophore_res_indices or ()) | {

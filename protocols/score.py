@@ -267,6 +267,7 @@ def run_protocol(
             threads=prep_kw.get("threads", 1),
             seed=prep_kw.get("seed"),
             extra_flags=prep_kw.get("extra_flags", ""),
+            verbose=verbose,
         )
 
     load_kw = {

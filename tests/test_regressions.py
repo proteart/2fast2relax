@@ -2043,9 +2043,10 @@ def test_relax_define_protocol_suppresses_banner_on_validation_error(
         relax_mod.define_protocol(prep, shell_cutoff=0.0, verbose=True)
     assert capsys.readouterr().out == ""
 
-    with pytest.raises(ValueError, match="Invalid reference"):
-        relax_mod.define_protocol(prep, reference="bogus", verbose=True)
-    assert capsys.readouterr().out == ""
+    for bad_ref in ("bogus", "blend"):
+        with pytest.raises(ValueError, match="Invalid reference"):
+            relax_mod.define_protocol(prep, reference=bad_ref, verbose=True)
+        assert capsys.readouterr().out == ""
 
     with pytest.raises(ValueError, match="Cannot combine"):
         relax_mod.define_protocol(prep, pack_only=True, torsion_only=True, verbose=True)
@@ -2085,8 +2086,12 @@ def test_init_pyrosetta_warns_on_mismatched_reinit_flags(
     assert len(init_calls) == 1
     assert capsys.readouterr().out == ""
 
-    # Mismatched threads and extra_flags emit a warning
-    prepare_mod.init_pyrosetta(threads=4, extra_flags="-ex2")
+    # Mismatched threads and extra_flags stay silent when verbose=False
+    prepare_mod.init_pyrosetta(threads=4, extra_flags="-ex2", verbose=False)
+    assert capsys.readouterr().out == ""
+
+    # Mismatched threads and extra_flags emit a warning when verbose=True
+    prepare_mod.init_pyrosetta(threads=4, extra_flags="-ex2", verbose=True)
     out = capsys.readouterr().out
     assert "[WARN]" in out
     assert "threads=4" in out
@@ -2449,3 +2454,249 @@ def test_vectorized_cutoff_pocket_and_water_pruning_parity(
     prep_mod.strip_non_interacting_waters(pose, counts_out=counts)
     assert deleted == [8, 9]
     assert counts == [2, 2]
+
+
+def _make_stub_relax_env(monkeypatch: pytest.MonkeyPatch, relax_mod):
+    class _FakePose:
+        def __init__(self, tag: str = "orig") -> None:
+            self.tag = tag
+
+        def clone(self) -> _FakePose:
+            return _FakePose(f"{self.tag}_clone")
+
+        def remove_constraints(self) -> None:
+            pass
+
+        def update_residue_neighbors(self) -> None:
+            pass
+
+        def energies(self) -> SimpleNamespace:
+            return SimpleNamespace(clear=lambda: None)
+
+    class _FakeSfxn:
+        def get_weight(self, *_a) -> float:
+            return 0.55
+
+        def set_weight(self, *_a) -> None:
+            pass
+
+    prep = SimpleNamespace(
+        input_pdb_path="in.pdb",
+        pose=_FakePose("orig"),
+        initial=_FakePose("init"),
+        virtual_root=1,
+        anchor_atom_id=(1, 1),
+        chain_ids=["A"],
+        chain_starts=set(),
+        chain_ends=set(),
+        pocket_res_indices=set(),
+        chromophore_res_indices=set(),
+        coordinating_res_indices=set(),
+        scorefxn_name="ref2015_cart",
+        score_waters=False,
+        pmm=None,
+        relax_history=[],
+    )
+
+    monkeypatch.setattr(
+        relax_mod,
+        "resolve_base_scorefunctions",
+        lambda _p, name=None: (name or "ref2015_cart", _FakeSfxn(), _FakeSfxn()),
+    )
+    monkeypatch.setattr(relax_mod, "score_type_from_name", lambda n: n)
+    monkeypatch.setattr(
+        relax_mod,
+        "get_residue_sets",
+        lambda _p: {
+            "all": {1},
+            "protein": set(),
+            "water": set(),
+            "ligand": set(),
+            "metal": set(),
+            "chromophore": set(),
+            "virtual": {1},
+        },
+    )
+    monkeypatch.setattr(relax_mod, "get_jump_map", lambda *_a, **_kw: {})
+    monkeypatch.setattr(relax_mod, "resolve_mobility_selection", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_mod, "select_jumps", lambda *_a, **_kw: set())
+    monkeypatch.setattr(
+        relax_mod, "build_movemap", lambda *_a, **_kw: SimpleNamespace(get_bb=lambda _r: False)
+    )
+    monkeypatch.setattr(relax_mod, "get_secondary_structure", lambda _p: None)
+    monkeypatch.setattr(relax_mod, "collect_interface_residues", lambda *_a, **_kw: {})
+    monkeypatch.setattr(
+        relax_mod,
+        "rosetta",
+        SimpleNamespace(core=SimpleNamespace(scoring=SimpleNamespace(coordinate_constraint="c"))),
+    )
+    monkeypatch.setattr(relax_mod, "reset_score_weights", lambda *_a, **_kw: _FakeSfxn())
+    monkeypatch.setattr(relax_mod, "run_minimization", lambda *_a, **_kw: None)
+    monkeypatch.setattr(relax_mod, "score_and_report_dry", lambda *_a, **_kw: (-10.0, [], {}, {}))
+    return prep
+
+
+def test_constraint_log_mode_decoupled_from_detailed_and_direct_add_constraints_verbose(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    relax_mod = import_with_pyrosetta_stub("engine.relaxation")
+    cstr_mod = import_with_pyrosetta_stub("engine.constraints")
+    prep = _make_stub_relax_env(monkeypatch, relax_mod)
+
+    observed_calls: list[dict] = []
+
+    def _spy_add_constraints(*_a, **kw) -> dict:
+        observed_calls.append(kw)
+        return {}
+
+    monkeypatch.setattr(relax_mod, "add_constraints", _spy_add_constraints)
+
+    # constraint_log_mode="once" with detailed=False -> verbose=True on cycle 0 only
+    observed_calls.clear()
+    relax_mod.run_constrained_relax(
+        prep,
+        relax_scale=1,
+        do_pack=False,
+        do_torsion=False,
+        do_cartesian=False,
+        constraint_log_mode="once",
+        verbose=False,
+        detailed=False,
+    )
+    assert [c["verbose"] for c in observed_calls] == [True, False, False, False, False]
+    assert all("detailed" not in c for c in observed_calls)
+
+    # constraint_log_mode="every_cycle" with detailed=False -> verbose=True on every cycle
+    observed_calls.clear()
+    relax_mod.run_constrained_relax(
+        prep,
+        relax_scale=1,
+        do_pack=False,
+        do_torsion=False,
+        do_cartesian=False,
+        constraint_log_mode="every_cycle",
+        verbose=False,
+        detailed=False,
+    )
+    assert [c["verbose"] for c in observed_calls] == [True, True, True, True, True]
+
+    # constraint_log_mode="none" with detailed=True -> verbose=False on every cycle
+    observed_calls.clear()
+    relax_mod.run_constrained_relax(
+        prep,
+        relax_scale=1,
+        do_pack=False,
+        do_torsion=False,
+        do_cartesian=False,
+        constraint_log_mode="none",
+        verbose=False,
+        detailed=True,
+    )
+    assert [c["verbose"] for c in observed_calls] == [False, False, False, False, False]
+
+    # Direct add_constraints(..., verbose=True) without detailed forwards verbose=True to child
+    child_verbose_seen: list[bool] = []
+    monkeypatch.setattr(
+        cstr_mod,
+        "detect_residue_types",
+        lambda _p: (True, False, False, False, False, False, False),
+    )
+    monkeypatch.setattr(
+        cstr_mod,
+        "add_coordinate_constraints",
+        lambda *_a, **kw: child_verbose_seen.append(kw["verbose"]) or 0,
+    )
+    fake_pose = SimpleNamespace(total_residue=lambda: 0)
+    cstr_mod.add_constraints(
+        fake_pose,
+        {},
+        anchor_atom_id=(1, 1),
+        add_coordinate=True,
+        add_interface=False,
+        add_basepair=False,
+        add_metal=False,
+        verbose=True,
+    )
+    cstr_mod.add_constraints(
+        fake_pose,
+        {},
+        anchor_atom_id=(1, 1),
+        add_coordinate=True,
+        add_interface=False,
+        add_basepair=False,
+        add_metal=False,
+        verbose=True,
+        detailed=False,
+    )
+    assert child_verbose_seen == [True, False]
+
+
+def test_run_constrained_relax_flat_kwargs_override_configs(
+    monkeypatch: pytest.MonkeyPatch,
+    import_with_pyrosetta_stub,
+) -> None:
+    from engine.config import ConstraintConfig, RelaxConfig
+
+    relax_mod = import_with_pyrosetta_stub("engine.relaxation")
+    prep = _make_stub_relax_env(monkeypatch, relax_mod)
+
+    observed_calls: list[dict] = []
+
+    def _spy_add_constraints(*_a, **kw) -> dict:
+        observed_calls.append(kw)
+        return {}
+
+    monkeypatch.setattr(relax_mod, "add_constraints", _spy_add_constraints)
+
+    # Config objects alone apply their values
+    observed_calls.clear()
+    relax_mod.run_constrained_relax(
+        prep,
+        relax_config=RelaxConfig(
+            relax_scale=2,
+            reference="initial",
+            do_pack=False,
+            do_torsion=False,
+            do_cartesian=False,
+        ),
+        constraint_config=ConstraintConfig(
+            coordinate_scale=0.5,
+            coord_tolerance=2.0,
+            add_metal=False,
+        ),
+        verbose=False,
+    )
+    assert len(observed_calls) == 10
+    assert observed_calls[0]["alpha"] == 1.0
+    assert observed_calls[0]["coordinate_scale"] == 0.5
+    assert observed_calls[0]["coord_tolerance"] == 2.0
+    assert observed_calls[0]["add_metal"] is False
+
+    # Explicit flat kwargs override config objects, including standard-default values
+    observed_calls.clear()
+    relax_mod.run_constrained_relax(
+        prep,
+        relax_config=RelaxConfig(
+            relax_scale=3,
+            reference="initial",
+            do_pack=False,
+            do_torsion=False,
+            do_cartesian=False,
+        ),
+        constraint_config=ConstraintConfig(
+            coordinate_scale=0.5,
+            coord_tolerance=2.0,
+            add_metal=False,
+        ),
+        relax_scale=1,
+        reference=None,
+        coordinate_scale=1.0,
+        add_metal=True,
+        verbose=False,
+    )
+    assert len(observed_calls) == 5
+    assert observed_calls[-1]["alpha"] == 0.0
+    assert observed_calls[0]["coordinate_scale"] == 1.0
+    assert observed_calls[0]["coord_tolerance"] == 2.0
+    assert observed_calls[0]["add_metal"] is True

@@ -135,9 +135,9 @@ def define_protocol(
 ) -> Pose:
     validate_shell_cutoff(shell_cutoff, allow_zero=False)
     relax_scale = validate_relax_scale(relax_scale)
-    if reference is not None and reference not in ("initial", "current", "blend"):
+    if reference not in (None, "initial", "current"):
         raise ValueError(
-            f"Invalid reference={reference!r}; expected None, 'initial', 'current', or 'blend'."
+            f"Invalid reference={reference!r}; expected None, 'initial', or 'current'."
         )
     resolve_execution_flags(
         pack_only=pack_only,
