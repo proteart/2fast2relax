@@ -126,7 +126,7 @@ def reset_score_weights(
     scorefxn.set_weight(score_type_from_name("fa_stack"), FA_STACK)
 
     if is_cartesian:
-        scorefxn.set_weight(rosetta.core.scoring.cart_bonded, 1.0)
+        scorefxn.set_weight(rosetta.core.scoring.cart_bonded, 0.5)
         scorefxn.set_weight(rosetta.core.scoring.cart_bonded_length, 0.0)
         scorefxn.set_weight(rosetta.core.scoring.cart_bonded_angle, 0.0)
         scorefxn.set_weight(rosetta.core.scoring.cart_bonded_ring, 0.0)
