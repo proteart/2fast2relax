@@ -53,7 +53,7 @@ def apply_cyz_patch(revert: bool = False, check: bool = False) -> None:
             "this PyRosetta release may already use updated parameters."
         )
 
-    print_protocol_banner("CYZ-CORRECTION")
+    print_protocol_banner("PATCH")
 
     def _finish(rows: list[tuple[str, str]], *, exit_code: int | None = None) -> None:
         print_kv_block(rows)

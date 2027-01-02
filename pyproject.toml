@@ -18,7 +18,7 @@ dependencies = ["numpy", "scipy"]
 2fast2relax-sample = "protocols.sample:main"
 2fast2relax-dissociate = "protocols.dissociate:main"
 2fast2relax-dock = "protocols.dock:main"
-2fast2relax-cyz-correction = "protocols.patch:main"
+2fast2relax-patch = "protocols.patch:main"
 2fast2relax-audit = "protocols.audit:main"
 2fast2relax-merge = "protocols.merge:main"
 

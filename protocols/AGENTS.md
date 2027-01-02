@@ -18,7 +18,7 @@
 | `sample.py` | `2fast2relax-sample` | `core.*`, `engine.*` | `--dump-all` writes `<stem>_cloneXX_sampled.<ext>`. | `build_sample_interface_export` |
 | `dissociate.py` | `2fast2relax-dissociate` | `core.*`, `engine.*` | `--dump-all` writes `<stem>_cloneXX_dY.YY_dissociated.<ext>`. | `build_dissociate_export` |
 | `dock.py` | `2fast2relax-dock` | `core.*`, `engine.*` | Top-ranked `<stem>_docked.<ext>` (plus ranked clones on `--dump-all`). | `build_dock_export` |
-| `patch.py` | `2fast2relax-cyz-correction` | Spec lookup + lazy `pyrosetta` fallback | Patches/reverts PyRosetta database `CYZ.params` with `CYZ.params.bak` backup. | `—` |
+| `patch.py` | `2fast2relax-patch` | Spec lookup + lazy `pyrosetta` fallback | Patches/reverts PyRosetta database `CYZ.params` with `CYZ.params.bak` backup. | `—` |
 | `audit.py` | `2fast2relax-audit` | Stdlib + `core.*` (subprocesses) | Logs (`01_cyz_check.log`..`08_dissociate.log`), structures, `mock_scenario.json` (`--offline`), and `03_relax`..`08_dissociate` CSV/JSON exports. | Subprocess runner |
 | `merge.py` | `2fast2relax-merge` | Stdlib + `core.*` | `<repo_root>/2fast2relax_merged.txt` (or `--output`). | `—` |
 

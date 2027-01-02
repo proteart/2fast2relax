@@ -1153,7 +1153,7 @@ def run_audit(
             log1,
             quiet=quiet,
             step_index=1,
-            banner_name="CYZ-CORRECTION",
+            banner_name="PATCH",
         )
         errs1: list[str] = []
         if rc1 != 0:

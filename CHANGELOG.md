@@ -19,7 +19,7 @@ All notable changes to `2fast2relax` are documented in this file.
   - Added single-pose score breakdowns (`"terms"`), `--ddg` comparisons, terminus/cutpoint-variant-preserving mutagenesis with cached WT baselines, multi-clone interface sampling, SVD/COM dissociation profiling, and bilateral / `--tether` hotspot docking.
   - Added single-write in-memory pose serialization via `std::ostringstream` (with disk fallback), cached clean dry `ScoreFunction` factories, and vectorized NumPy spatial queries for pocket, interface, and water filtering.
 - **Utilities:**
-  - `2fast2relax-cyz-correction` (`protocols/patch.py`) for checking, applying, or reverting the PyRosetta `CYZ.params` ideal `N-CA-CB` angle patch without initializing PyRosetta.
+  - `2fast2relax-patch` (`protocols/patch.py`) for checking, applying, or reverting the PyRosetta `CYZ.params` ideal `N-CA-CB` angle patch without initializing PyRosetta.
   - `2fast2relax-audit` (`protocols/audit.py`) with explicit `--offline` (carved `core.nodes`) and `--online` (live-RCSB `1ATP`) modes and `--quiet`/`--default`/`--verbose`/`--all` verbosity verification.
   - `2fast2relax-merge` (`protocols/merge.py`) for deterministic UTF-8 repository snapshots (`2fast2relax_merged.txt`).
 

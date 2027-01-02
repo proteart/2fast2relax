@@ -880,7 +880,7 @@ def test_cyzpatch_missing_pyrosetta_clean_error(
     with pytest.raises(RuntimeError, match="PyRosetta is not installed"):
         cyzpatch.get_cyz_params_path()
 
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--check"])
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-patch", "--check"])
     with pytest.raises(SystemExit) as exc:
         cyzpatch.main()
     assert exc.value.code == 1
@@ -1593,7 +1593,7 @@ def test_cyzpatch_main_catches_permission_error(
 
     from protocols import patch as cyzpatch
 
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction"])
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-patch"])
     monkeypatch.setattr(
         cyzpatch,
         "apply_cyz_patch",

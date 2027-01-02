@@ -13,7 +13,7 @@ Handles proteins, DNA/RNA complexes, small-molecule ligands, native PTMs, covale
 
 #### Local (macOS / Linux / WSL2)
 
-Installing exposes the 10 console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, `2fast2relax-cyz-correction`, `2fast2relax-audit`, and `2fast2relax-merge` alongside `python -m protocols.<name>`.
+Installing exposes the 10 console commands `2fast2relax-process`, `2fast2relax-relax`, `2fast2relax-score`, `2fast2relax-mutate`, `2fast2relax-sample`, `2fast2relax-dissociate`, `2fast2relax-dock`, `2fast2relax-patch`, `2fast2relax-audit`, and `2fast2relax-merge` alongside `python -m protocols.<name>`.
 
 ```bash
 git clone https://github.com/proteart/2fast2relax.git
@@ -67,7 +67,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-sample** | protocols.sample | Sample multi-clone rigid-body perturbations to compute ensemble binding ΔG across bound and unbound states. |
 | **2fast2relax-dissociate** | protocols.dissociate | Pull partners along the SVD normal or COM axis to profile ΔG(d), dissociation gradients, and AUC affinity. |
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
-| **2fast2relax-cyz-correction** | protocols.patch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
+| **2fast2relax-patch** | protocols.patch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
 | **2fast2relax-audit** | protocols.audit | Run the 8-step end-to-end audit in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
 | **2fast2relax-merge** | protocols.merge | Merge repository text files deterministically into a single UTF-8 snapshot (`<repo_root>/2fast2relax_merged.txt`). |
 
@@ -419,12 +419,12 @@ input_pdb                                               Path to input structure 
 --relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) in default mode; not supported with --tether) (default: local)
 ```
 
-### 2fast2relax-cyz-correction (protocols.patch)
+### 2fast2relax-patch (protocols.patch)
 
 Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`), saving a `CYZ.params.bak` backup alongside the upstream file. Mutually exclusive `--check` and `--revert` flags verify or restore the upstream parameters.
 
 ```text
-2fast2relax-cyz-correction [options]
+2fast2relax-patch [options]
 
 --check                                                 Verify whether CYZ.params is patched (exits with status 1 if unpatched)
 --revert                                                Restore upstream CYZ.params

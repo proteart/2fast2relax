@@ -346,10 +346,10 @@ def test_cyzpatch_locates_params_without_pyrosetta_init(
     )
     had_pyrosetta = "pyrosetta" in sys.modules
     assert cyzpatch.get_cyz_params_path() == cyz_file
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--check"])
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-patch", "--check"])
     cyzpatch.main()
     captured = capsys.readouterr()
-    assert captured.out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert captured.out.startswith("\n=== 2FAST2RELAX : PATCH ===\n\n")
     assert captured.out.endswith("\n\n")
     assert not captured.out.endswith("\n\n\n")
     assert "[OK] CYZ.params is patched" in captured.out
@@ -360,26 +360,26 @@ def test_cyzpatch_locates_params_without_pyrosetta_init(
         assert "pyrosetta" not in sys.modules
 
     # --revert -> unpatched --check (exit 1) -> default patch all emit 1 leading & 1 trailing blank line
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--revert"])
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-patch", "--revert"])
     cyzpatch.main()
     rev_out = capsys.readouterr().out
-    assert rev_out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert rev_out.startswith("\n=== 2FAST2RELAX : PATCH ===\n\n")
     assert rev_out.endswith("\n\n")
     assert not rev_out.endswith("\n\n\n")
 
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction", "--check"])
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-patch", "--check"])
     with pytest.raises(SystemExit) as exc_unpatched:
         cyzpatch.main()
     assert exc_unpatched.value.code == 1
     unpatched_out = capsys.readouterr().out
-    assert unpatched_out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert unpatched_out.startswith("\n=== 2FAST2RELAX : PATCH ===\n\n")
     assert unpatched_out.endswith("\n\n")
     assert not unpatched_out.endswith("\n\n\n")
 
-    monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction"])
+    monkeypatch.setattr(sys, "argv", ["2fast2relax-patch"])
     cyzpatch.main()
     patched_out = capsys.readouterr().out
-    assert patched_out.startswith("\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n")
+    assert patched_out.startswith("\n=== 2FAST2RELAX : PATCH ===\n\n")
     assert patched_out.endswith("\n\n")
     assert not patched_out.endswith("\n\n\n")
 
@@ -641,7 +641,7 @@ def test_run_audit_dependency_skipping_and_exit_codes(
     captured = capsys.readouterr()
     assert captured.out.startswith("\n=== 2FAST2RELAX : AUDIT ===\n\n")
     assert "> Verbosity  : default\n" in captured.out
-    assert "\n\n=== [1/8] 2FAST2RELAX : CYZ-CORRECTION ===\n" in captured.out
+    assert "\n\n=== [1/8] 2FAST2RELAX : PATCH ===\n" in captured.out
     assert "\n\n=== [2/8] 2FAST2RELAX : PROCESS ===\n" in captured.out
     assert "\n\n=== AUDIT SUMMARY ===\n" in captured.out
     assert "\n\n\n" not in captured.out
@@ -1173,7 +1173,7 @@ def test_run_audit_mock_end_to_end_flag_matrix_and_outputs(
         seen_cmds[mod] = list(cmd)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         if mod == "protocols.patch":
-            text = "\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n> Status : [OK] patched\n"
+            text = "\n=== 2FAST2RELAX : PATCH ===\n\n> Status : [OK] patched\n"
             log_path.write_text(text, encoding="utf-8")
             return 0, text
 
@@ -1441,7 +1441,7 @@ def test_run_audit_offline_verbose_forwarding(
         seen_cmds[mod] = list(cmd)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         if mod == "protocols.patch":
-            text = "\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n> Status : [OK] patched\n"
+            text = "\n=== 2FAST2RELAX : PATCH ===\n\n> Status : [OK] patched\n"
             log_path.write_text(text, encoding="utf-8")
             return 0, text
         if mod == "protocols.process":
@@ -1930,7 +1930,7 @@ def test_audit_rejects_chainless_metal_swap_in_step3(
         del cwd, quiet, step_index, total_steps, banner_name, suppress_output_section
         mod = cmd[2]
         if mod == "protocols.patch":
-            text = "=== 2FAST2RELAX : CYZ-CORRECTION ===\n> Status : Already patched\n"
+            text = "=== 2FAST2RELAX : PATCH ===\n> Status : Already patched\n"
             log_path.write_text(text, encoding="utf-8")
             return 0, text
         if mod == "protocols.process":

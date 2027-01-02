@@ -43,7 +43,7 @@ jobs:
           for cmd in (
               '2fast2relax-process', '2fast2relax-relax', '2fast2relax-score',
               '2fast2relax-mutate', '2fast2relax-sample',
-              '2fast2relax-dissociate', '2fast2relax-dock', '2fast2relax-cyz-correction',
+              '2fast2relax-dissociate', '2fast2relax-dock', '2fast2relax-patch',
               '2fast2relax-audit', '2fast2relax-merge',
           ):
               assert shutil.which(cmd, path='/tmp/wheel-test/bin') is not None, f'Missing CLI: {cmd}'
