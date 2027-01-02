@@ -10,7 +10,7 @@
 
 | File | Layer | Responsibility |
 | --- | --- | --- |
-| `__init__.py` | `—` | Re-exports the top-level structure setup API via `__all__`. |
+| `__init__.py` | `—` | PEP 562 lazy converger (`TYPE_CHECKING`, `_SYMBOL_MAP`, `__all__`, `__getattr__`) re-exporting top-level structure setup API without eagerly importing `openmm`. |
 | `icoor.py` | `L0` | Pure-NumPy/stdlib Rosetta atom-type/charge/LJ lookup tables, ICOOR geometry/tree math (`_choose_root_triple`, `_build_icoor_tree`, `_verify_icoor_roundtrip`), rotatable-chi discovery, and `.params` text serialization (`_format_params_text`). |
 | `reporting.py` | `L0` | Pure-stdlib `2fast2relax-process` CLI option/quench/chain-table formatters (`_format_process_options`, `_format_quench_label`, `_mapping_entries_to_chain_rows`). |
 | `reformat.py` | `L0` | Raw PDB/mmCIF sanitization, model selection, AltLoc/water/5'-phosphate cleanup, chain-break splitting, inline chromophore `CONECT` records, `SEQRES` synthesis for mmCIF, PDBFixer repair, and residue/chain standardization. |
