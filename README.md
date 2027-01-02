@@ -67,7 +67,7 @@ Run `<command> --help` (or `python -m protocols.<name> --help`) for the full opt
 | **2fast2relax-sample** | protocols.sample | Sample multi-clone rigid-body perturbations to compute ensemble binding ΔG across bound and unbound states. |
 | **2fast2relax-dissociate** | protocols.dissociate | Pull partners along the SVD normal or COM axis to profile ΔG(d), dissociation gradients, and AUC affinity. |
 | **2fast2relax-dock** | protocols.dock | Run bilateral interface optimization or hotspot-tethered docking (--tether), ranked by i_e, s_c, and dSASA. |
-| **2fast2relax-cyz-correction** | protocols.cyzpatch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
+| **2fast2relax-cyz-correction** | protocols.patch | Check, apply, or revert the PyRosetta CYZ.params ideal N-CA-CB angle patch (102.76° → 110.60°). |
 | **2fast2relax-audit** | protocols.audit | Run the 8-step end-to-end audit in `--offline` (grid nodes) or `--online` (live-RCSB 1ATP) mode validating CLI contracts and physics bounds. |
 | **2fast2relax-merge** | protocols.merge | Merge repository text files deterministically into a single UTF-8 snapshot (`<repo_root>/2fast2relax_merged.txt`). |
 
@@ -419,7 +419,7 @@ input_pdb                                               Path to input structure 
 --relax {local,full}                                    Relaxation scope: 'local' (interface-focused 4+1 relaxation) or 'full' (full-pose 4+1 relaxation scaled by --relax-scale with interface repacking (75/50 min iters, initial->current coord ramp) in default mode; not supported with --tether) (default: local)
 ```
 
-### 2fast2relax-cyz-correction (protocols.cyzpatch)
+### 2fast2relax-cyz-correction (protocols.patch)
 
 Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`), saving a `CYZ.params.bak` backup alongside the upstream file. Mutually exclusive `--check` and `--revert` flags verify or restore the upstream parameters.
 
@@ -432,12 +432,12 @@ Patches PyRosetta's `CYZ.params` ideal `N-CA-CB` angle (`102.76° -> 110.60°`),
 
 ### 2fast2relax-audit (protocols.audit)
 
-Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbosity level (`--quiet`, `--default`, `--verbose`, or `--all`). Executes all 8 end-to-end checks (`cyzpatch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, and `dissociate`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
+Requires explicitly selecting a mode (`--offline` or `--online`) **and** a verbosity level (`--quiet`, `--default`, `--verbose`, or `--all`). Executes all 8 end-to-end checks (`patch --check`, `process`, `relax`, `score`, `mutate`, `sample`, `dock`, and `dissociate`) via subprocess, verifying log contracts, exported CSV/JSON schemas, and physics sanity bounds.
 
 ```text
 2fast2relax-audit (--offline | --online) (--quiet | --default | --verbose | --all) [options]
 
---offline                                               Run offline randomized single-pass plumbing check using core.grid_nodes
+--offline                                               Run offline randomized single-pass plumbing check using core.nodes
 --online                                                Run live-RCSB 1ATP 8-step physics & contract audit (or pass --input for local 1ATP)
 --quiet                                                 Forward --quiet to protocol steps (verifying 0 stdout bytes) and suppress terminal output on pass (writes failure summary to stderr on failure)
 --default                                               Stream standard concise protocol output and final audit summary
@@ -466,16 +466,16 @@ Walks the repository root deterministically and overwrites `<repo_root>/2fast2re
 
 ```text
 2fast2relax/
-├── core/                 # Shared constants, mmCIF tokenizer, console formatters, CLI helpers, and carved motif nodes (cif.py, cli.py, console.py, constants.py, grid_nodes.py)
+├── core/                 # Shared constants, mmCIF tokenizer, console formatters, CLI helpers, and carved motif nodes (cif.py, cli.py, console.py, constants.py, nodes.py)
 ├── setup/                # OpenMM / PDBFixer / RDKit structure setup stack (icoor.py, params.py, reformat.py, reporting.py, solvate.py)
 ├── engine/               # Lazy PyRosetta package (config, constraints, export, mutagenesis, operations, prepare, primitives, relaxation, reporting, runner, scoring, and structures)
 ├── protocols/            # 10 importable CLI protocol & utility modules
 │   ├── audit.py
-│   ├── cyzpatch.py
 │   ├── dissociate.py
 │   ├── dock.py
 │   ├── merge.py
 │   ├── mutate.py
+│   ├── patch.py
 │   ├── process.py
 │   ├── relax.py
 │   ├── sample.py

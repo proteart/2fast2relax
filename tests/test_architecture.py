@@ -51,7 +51,7 @@ PROTOCOL_MODULES = [
     "sample",
     "dissociate",
     "dock",
-    "cyzpatch",
+    "patch",
     "audit",
     "merge",
 ]
@@ -125,7 +125,7 @@ def test_submodules_and_top_level_scripts_import_cleanly() -> None:
         "core.constants",
         "core.console",
         "core.cli",
-        "core.grid_nodes",
+        "core.nodes",
         "setup",
         "setup.icoor",
         "setup.reporting",
@@ -159,7 +159,7 @@ PROTOCOL_ALLOWED_PACKAGES: dict[str, set[str]] = {
     "sample": {"core", "engine"},
     "dissociate": {"core", "engine"},
     "dock": {"core", "engine"},
-    "cyzpatch": {"core"},
+    "patch": {"core"},
     "audit": {"core"},
     "merge": {"core"},
 }

@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `conftest.py` | `—` | Registers `--audit-*` CLI options, auto-skips `@pytest.mark.audit` unless `--audit-offline`/`--audit-online` is given (errors if both), formats non-quiet pytest terminal spacing, and provides `import_with_pyrosetta_stub`. |
 | `test_architecture.py` | Pure + `openmm`, `pyrosetta` | Enforces `engine` downward DAG, full-AST 4-package layer boundaries and per-protocol allowlists, lazy `engine` imports, `engine.__all__` parity, `setup` decomposed helpers, `pyproject.toml`/`protocols` sync, and sector `AGENTS.md` manifest sync. |
-| `test_audit.py` | Pure + `openmm`, `pyrosetta`, `audit` | Unit tests for `protocols.audit`, `protocols.cyzpatch`, and `core.grid_nodes` (geometry, CLI validation, log contracts, physics bounds, streaming suppression, export collection, `--all` summaries) plus opt-in `test_audit`. |
+| `test_audit.py` | Pure + `openmm`, `pyrosetta`, `audit` | Unit tests for `protocols.audit`, `protocols.patch`, and `core.nodes` (geometry, CLI validation, log contracts, physics bounds, streaming suppression, export collection, `--all` summaries) plus opt-in `test_audit`. |
 | `test_cif.py` | `openmm` | Tests `setup.solvate._sanitize_openmm_cif_lines` occupancy normalization, `_struct_conn` filtering, quench relaxation, and `--solvation off --addh off` bare-water preservation. |
 | `test_cli.py` | Pure | Tests `core.cli` parsers, output resolution, glob escaping, execution flags, relax scales, standardized CLI flags, and `--ligand-params` error paths. |
 | `test_config.py` | Pure + `pyrosetta` | Tests frozen `ConstraintConfig`/`RelaxConfig`, `validate_relax_cli_args`, `extract_prepare_kwargs`, universal CLI padding contracts, and `run_batch_cli` lifecycle. |
@@ -28,7 +28,7 @@
 ## 3. Import Rules & Layer Boundaries
 
 - **Fixtures & stubs:** Prefer the shared `import_with_pyrosetta_stub` fixture in `conftest.py` when testing PyRosetta-adjacent import/validation paths in pure-Python CI.
-- **Offline geometry:** Import `core.grid_nodes` directly (`build_mock_pdb`, `NODES`, `MOCK_AUDIT_NODES`).
+- **Offline geometry:** Import `core.nodes` directly (`build_mock_pdb`, `NODES`, `MOCK_AUDIT_NODES`).
 - **Ruff ignore:** `pyproject.toml` ignores `E402` inside `tests/*.py` to allow marker/import ordering when needed.
 
 ## 4. Public Exports & API Surface

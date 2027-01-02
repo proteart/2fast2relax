@@ -18,7 +18,7 @@
 | `sample.py` | `2fast2relax-sample` | `core.*`, `engine.*` | `--dump-all` writes `<stem>_cloneXX_sampled.<ext>`. | `build_sample_interface_export` |
 | `dissociate.py` | `2fast2relax-dissociate` | `core.*`, `engine.*` | `--dump-all` writes `<stem>_cloneXX_dY.YY_dissociated.<ext>`. | `build_dissociate_export` |
 | `dock.py` | `2fast2relax-dock` | `core.*`, `engine.*` | Top-ranked `<stem>_docked.<ext>` (plus ranked clones on `--dump-all`). | `build_dock_export` |
-| `cyzpatch.py` | `2fast2relax-cyz-correction` | Spec lookup + lazy `pyrosetta` fallback | Patches/reverts PyRosetta database `CYZ.params` with `CYZ.params.bak` backup. | `—` |
+| `patch.py` | `2fast2relax-cyz-correction` | Spec lookup + lazy `pyrosetta` fallback | Patches/reverts PyRosetta database `CYZ.params` with `CYZ.params.bak` backup. | `—` |
 | `audit.py` | `2fast2relax-audit` | Stdlib + `core.*` (subprocesses) | Logs (`01_cyz_check.log`..`08_dissociate.log`), structures, `mock_scenario.json` (`--offline`), and `03_relax`..`08_dissociate` CSV/JSON exports. | Subprocess runner |
 | `merge.py` | `2fast2relax-merge` | Stdlib + `core.*` | `<repo_root>/2fast2relax_merged.txt` (or `--output`). | `—` |
 
@@ -26,8 +26,8 @@
 
 - **`process.py`:** Uses `core.*` and `setup.*`; never imports `engine`.
 - **`relax.py`, `score.py`, `mutate.py`, `sample.py`, `dissociate.py`, `dock.py`:** Use `core.*` and `engine.*`; never import `setup`.
-- **`cyzpatch.py`:** Locates `CYZ.params` via `importlib.util.find_spec` with lazy `pyrosetta` fallback; never imports `setup`.
-- **`audit.py`:** Uses stdlib and `core.{cli,console,constants,grid_nodes}` only; never imports `setup` or `engine`.
+- **`patch.py`:** Locates `CYZ.params` via `importlib.util.find_spec` with lazy `pyrosetta` fallback; never imports `setup`.
+- **`audit.py`:** Uses stdlib and `core.{cli,console,constants,nodes}` only; never imports `setup` or `engine`.
 - **`merge.py`:** Uses stdlib and `core.{cli,console}` only; never imports `setup`, `engine`, `openmm`, or `pyrosetta`.
 - **`__init__.py`:** Must remain free of eager imports so `python -m protocols.<module>` stays decoupled across environments.
 - Enforced by `tests/test_architecture.py` (`test_four_package_layer_boundaries`, `test_packaging_entrypoints_in_sync`).
@@ -37,7 +37,7 @@
 - **Every protocol module** exposes a top-level `def main()`, matched 1-to-1 with `pyproject.toml:[project.scripts]`, `tests/test_architecture.py:PROTOCOL_MODULES`, and `.github/workflows/ci.yml`.
 - **PyRosetta protocols (`relax`, `score`, `mutate`, `sample`, `dissociate`, `dock`):** `__all__ = ["define_protocol", "run_protocol"]`.
 - **`process.py`:** `__all__ = ["main"]`.
-- **`cyzpatch.py`:** `get_cyz_params_path`, `apply_cyz_patch`, `main`.
+- **`patch.py`:** `get_cyz_params_path`, `apply_cyz_patch`, `main`.
 - **`audit.py`:** `StepResult`, `MockScenario`, `build_mock_scenario`, `fetch_1atp_cif`, `validate_log_contracts`, `validate_csv_and_json`, `validate_physics_bounds`, `run_audit`, `main`.
 - **`merge.py`:** `MergeResult`, `SKIP_DIRS`, `SKIP_DIR_GLOBS`, `SKIP_FILE_GLOBS`, `resolve_repo_root`, `merge_repository`, `main`.
 
@@ -58,7 +58,7 @@
 - **Constraint logging mode:** `protocols/{sample,dissociate,dock,mutate}.py` forward `constraint_log_mode` (`"once"` / `"none"`) to `engine/relaxation.py` so per-clone/per-variant constraint output obeys verbosity gating.
 - **`dump_all_dir` overrides in logging:** `relax.py`, `sample.py`, and `dissociate.py` honor direct `protocol_kwargs["dump_all_dir"]` overrides even without `dump_all=True` when reporting output paths and banner schedule options.
 - **`mutate.py` WT logging & tables:** `_log_wt_phase` (passed via `on_cache_lookup`) prints `"Processing wildtype control..."` only on cache misses and `"Wildtype control: cached"` on cache hits when verbose/detailed. The execution-order `=== POSE MUTAGENESIS ===` `StreamTable` starts with `Variant` (omitting `Rank`/`Sidechain`), whereas `=== POSE MUTAGENESIS SUMMARY ===` keeps sorted `Rank` and `Sidechain`.
-- **`cyzpatch.py` preflight safety:** Validates `OLD_LINE`/`NEW_LINE` presence before printing the protocol banner and catches `(RuntimeError, OSError)` cleanly.
+- **`patch.py` preflight safety:** Validates `OLD_LINE`/`NEW_LINE` presence before printing the protocol banner and catches `(RuntimeError, OSError)` cleanly.
 - **`audit.py` mode/verbosity contract & streamlined output:** Requires one of `(--offline | --online)` and one of `(--quiet | --default | --verbose | --all)`. Validates `input_path` before `mkdtemp` and cleans auto-created temp dirs on zero-step failures. When CPU offline mode disables solvation (`skip_solvation`), both the opening banner and `AUDIT SUMMARY` (including `--all` per-mode summaries) report `Solvation : off (CPU offline mode)`. `_run_streaming_step(..., suppress_output_section=True)` hides per-step `=== OUTPUT ===` blocks from live stdout on Steps 2–8 while preserving complete raw output in `logs/*.log` and returned text for `validate_log_contracts(...)`. `_collect_run_exports(workdir)` collects generated artifacts from disk (including in `quiet` mode), and summary KV blocks render `Passed` / (`Solvation` when CPU offline) / (`Directory`, `Logs` when kept, including in `--all` per-mode summaries) / `Exports` / `Elapsed` with no trailing `=== OUTPUT ===` section. Step 3 offline relax checks chain-prefixed metal swaps via `_METAL_SWAP_CYZ_RE`.
 - **`merge.py` self-exclusion, broken symlinks, quiet mode, and CLI padding:** Registers `--quiet` directly on `ArgumentParser` (no `core.cli.add_quiet_flag` shim), emits 0 stdout bytes under `--quiet`, returns typed `MergeResult`, skips non-file entries (including broken symlinks), overwrites `<repo_root>/2fast2relax_merged.txt` (or `--output`) deterministically without including `_merged.txt`, `*_merged.txt`, binary files, or the resolved output target itself, and follows the single leading/trailing blank-line banner contract ending in `=== OUTPUT ===`.
 - **Batch exclusions in `process.py`:** Batch scanning skips `_processed`, `_relaxed`, `_docked`, `_sampled`, and `_dissociated` structure suffixes.

@@ -31,12 +31,12 @@ jobs:
           import importlib.metadata, importlib.util, shutil
           assert importlib.metadata.version('2fast2relax')
           for pkg in (
-              'core', 'core.cif', 'core.grid_nodes',
+              'core', 'core.cif', 'core.nodes',
               'setup', 'engine', 'engine.runner', 'protocols',
               'protocols.process', 'protocols.relax',
               'protocols.score', 'protocols.mutate',
               'protocols.sample', 'protocols.dissociate',
-              'protocols.dock', 'protocols.cyzpatch', 'protocols.audit',
+              'protocols.dock', 'protocols.patch', 'protocols.audit',
               'protocols.merge',
           ):
               assert importlib.util.find_spec(pkg) is not None, f'Missing installed module: {pkg}'
@@ -56,6 +56,7 @@ jobs:
 
           expected = {
               "core/cif.py",
+              "core/nodes.py",
               "setup/icoor.py",
               "setup/reporting.py",
               "engine/runner.py",
@@ -67,7 +68,7 @@ jobs:
               "protocols/sample.py",
               "protocols/dissociate.py",
               "protocols/dock.py",
-              "protocols/cyzpatch.py",
+              "protocols/patch.py",
               "protocols/audit.py",
               "protocols/merge.py",
           }

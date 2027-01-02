@@ -10,12 +10,12 @@
 
 | File | Responsibility |
 | --- | --- |
-| `__init__.py` | Exposes `cif`, `cli`, `console`, `constants`, and `grid_nodes` submodules via `__all__`. |
+| `__init__.py` | Exposes `cif`, `cli`, `console`, `constants`, and `nodes` submodules via `__all__`. |
 | `cif.py` | Pure-stdlib mmCIF line tokenizer (`tokenize_cif_line`) shared across `setup/`, `engine/`, and `protocols/`. |
 | `constants.py` | Single source of truth for physical cutoffs, restraint tolerances/stddevs, score weights, `CHAIN_ID_POOL`, core residue/base maps (`WATER_RESIDUES`, `CHROMOPHORE_RESIDUES`, `NATIVE_PTM_RESIDUES`, `METAL_RESIDUES`, `COORDINATING_METAL_ELEMENTS`, `STRUCTURAL_METAL_ELEMENTS`, `WATSON_CRICK_PATTERNS`, `NUCLEIC_BASE_MAP`, `CANONICAL_AA_ORDER`, metal donor/residue sets), and protocol defaults. |
 | `cli.py` | Shared `argparse` flag builders, WSL/path normalization, input/output resolution, ligand/keep-het/chain/residue parsers, scale/DOF/mode validators, and unique output collision checks. |
 | `console.py` | Flush-oriented stdlib console formatters (`section`, `protocol_banner`, `kv_block`, `warn`, `join_parts`, `pluralize`, `format_table`, and `StreamTable`). |
-| `grid_nodes.py` | Wheel-safe, stdlib-only carved experimental RCSB motif nodes (`NODES`, `MOCK_AUDIT_NODES`) and `build_mock_pdb` assembler used by offline tests and `2fast2relax-audit --offline`. |
+| `nodes.py` | Wheel-safe, stdlib-only carved experimental RCSB motif nodes (`NODES`, `MOCK_AUDIT_NODES`) and `build_mock_pdb` assembler used by offline tests and `2fast2relax-audit --offline`. |
 
 ## 3. Import Rules & Layer Boundaries
 
@@ -24,7 +24,7 @@
 
 ## 4. Public Exports & API Surface
 
-- **`core/__init__.py`:** `cif`, `cli`, `console`, `constants`, `grid_nodes`.
+- **`core/__init__.py`:** `cif`, `cli`, `console`, `constants`, `nodes`.
 - **`core/cif.py`:** `tokenize_cif_line`.
 - **`core/cli.py`:**
   - Path & formatting utilities: `windows_to_wsl_path`, `is_cif_path`, `infer_output_ext`, `input_stem`, `format_elapsed`, `exclude_structure_suffixes`.
@@ -33,7 +33,7 @@
   - Resolution & validation: `validate_relax_scale`, `validate_finite_float`, `validate_shell_cutoff`, `validate_positive_int`, `validate_interface_jitter_args`, `resolve_input_files`, `resolve_output_file`, `check_unique_output_paths`, `extract_prepare_kwargs`, `extract_constraint_kwargs`, `resolve_execution_flags`, `extract_protocol_mode`, `normalize_prepare_kwargs`, `validate_relax_cli_args`.
 - **`core/console.py`:** `section`, `print_section`, `protocol_banner`, `print_protocol_banner`, `kv_block`, `print_kv_block`, `warn`, `print_warn`, `join_parts`, `pluralize`, `format_table`, `StreamTable`.
 - **`core/constants.py`:** Module-level constant names (physical cutoffs, weights, defaults, `CHAIN_ID_POOL`, residue/metal/PTM sets).
-- **`core/grid_nodes.py`:** `AtomTuple`, `NODES`, `MOCK_AUDIT_NODES`, `build_mock_pdb`.
+- **`core/nodes.py`:** `AtomTuple`, `NODES`, `MOCK_AUDIT_NODES`, `build_mock_pdb`.
 
 ## 5. Task Routing ("Where to Edit")
 
@@ -41,7 +41,7 @@
 - **Change banners, KV alignment, tables, or streaming layout:** Edit `core/console.py`; verify `tests/test_console.py` and `tests/test_reporting.py`.
 - **Change cutoffs, restraint tolerances, score weights, or protocol defaults:** Edit `core/constants.py`; check dependent assertions in `tests/test_physics.py`, `tests/test_primitives.py`, `tests/test_config.py`, and `README.md`.
 - **Change mmCIF line tokenization:** Edit `core/cif.py` (`tokenize_cif_line`); verify `tests/test_cif.py`, `tests/test_reformat.py`, `tests/test_regressions.py`, and `tests/test_audit.py`.
-- **Modify offline audit / fixture geometry:** Edit `core/grid_nodes.py` (keep stdlib-only); verify `tests/test_audit.py` and `tests/test_physics.py`.
+- **Modify offline audit / fixture geometry:** Edit `core/nodes.py` (keep stdlib-only); verify `tests/test_audit.py` and `tests/test_physics.py`.
 
 ## 6. Critical Invariants & Gotchas
 
@@ -51,7 +51,7 @@
 - **Universal CLI padding & flush KV continuations:** `print_protocol_banner` defaults to `leading_blank=True`; non-quiet entrypoints emit one leading blank line and one trailing blank line with no triple newlines (`\n\n\n`). `kv_block` indents multi-line continuation lines flush under the value start (no `>` or `:` on continuations) and omits `None`/empty rows.
 - **`format_table` rule width & trimming:** `format_table` computes `rule_len` from the un-trimmed formatted header (`len(raw_header)`), leaves the final column unpadded when `alignments=None`, and right-trims emitted header/data/footer lines.
 - **Batch input globbing:** `resolve_input_files` scans `--input-directory` using `glob.glob(os.path.join(glob.escape(dir_path), "*"))` (escaping glob metacharacters in directory names), filters by lowercased extensions and excluded suffixes, and fails fast if both or neither of `input_pdb` and `input_directory` are supplied.
-- **Wheel-safe offline nodes:** `core/grid_nodes.py` must stay stdlib-only and packaged inside `core/` because `2fast2relax-audit --offline` imports it from installed wheels.
+- **Wheel-safe offline nodes:** `core/nodes.py` must stay stdlib-only and packaged inside `core/` because `2fast2relax-audit --offline` imports it from installed wheels.
 - **No `core/entrypoints.py`:** That legacy shim is forbidden by `tests/test_architecture.py:test_packaging_entrypoints_in_sync`.
 
 ## 7. Verification Commands

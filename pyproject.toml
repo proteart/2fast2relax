@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "2fast2relax"
-version = "1.0.0"
+version = "0.5.0"
 description = "OpenMM structure prep + PyRosetta constrained relaxation, mutagenesis, and interface analysis suite."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,7 +18,7 @@ dependencies = ["numpy", "scipy"]
 2fast2relax-sample = "protocols.sample:main"
 2fast2relax-dissociate = "protocols.dissociate:main"
 2fast2relax-dock = "protocols.dock:main"
-2fast2relax-cyz-correction = "protocols.cyzpatch:main"
+2fast2relax-cyz-correction = "protocols.patch:main"
 2fast2relax-audit = "protocols.audit:main"
 2fast2relax-merge = "protocols.merge:main"
 

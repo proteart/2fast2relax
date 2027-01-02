@@ -17,7 +17,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--audit-offline",
         action="store_true",
         default=False,
-        help="Run the 8-step audit offline with randomized core.grid_nodes inputs.",
+        help="Run the 8-step audit offline with randomized core.nodes inputs.",
     )
     group.addoption(
         "--audit-online",

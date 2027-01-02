@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from core import cif, cli, console, constants, grid_nodes
+from core import cif, cli, console, constants, nodes
 
-__all__ = ["cif", "cli", "console", "constants", "grid_nodes"]
+__all__ = ["cif", "cli", "console", "constants", "nodes"]

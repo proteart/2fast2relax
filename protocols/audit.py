@@ -30,7 +30,7 @@ from core.console import (
     print_warn,
 )
 from core.constants import CANONICAL_AA_1TO3, CANONICAL_AA_ORDER, METAL_RESIDUES, WATER_RESIDUES
-from core.grid_nodes import MOCK_AUDIT_NODES, build_mock_pdb
+from core.nodes import MOCK_AUDIT_NODES, build_mock_pdb
 
 RCSB_1ATP_URL = "https://files.rcsb.org/download/1ATP.cif.gz"
 DEFAULT_GROUP_A = "A,C,D"
@@ -931,7 +931,7 @@ def run_audit(
     _emit_summary: bool = True,
     _exports_out: list[str] | None = None,
 ) -> tuple[bool, list[StepResult], str | None]:
-    """Run the 8-step audit in explicit 'offline' (grid_nodes) or 'online' (1ATP) mode."""
+    """Run the 8-step audit in explicit 'offline' (nodes) or 'online' (1ATP) mode."""
     if mode not in ("offline", "online"):
         raise ValueError(f"Invalid mode {mode!r}; expected 'offline' or 'online'.")
     if verbosity not in ("quiet", "default", "verbose", "all"):
@@ -1096,7 +1096,7 @@ def run_audit(
             if is_offline:
                 print_kv_block(
                     [
-                        ("Mode", "offline (grid_nodes)"),
+                        ("Mode", "offline (nodes)"),
                         ("Verbosity", verbosity),
                         ("Input", input_source),
                         ("Directory", str(workdir)),
@@ -1145,11 +1145,11 @@ def run_audit(
                 StepResult(index=index, name=name, status="SKIP", elapsed_s=0.0, detail=reason)
             )
 
-        # Step 1: cyzpatch --check (fast environment preflight, always runs first)
+        # Step 1: patch --check (fast environment preflight, always runs first)
         log1 = logs_dir / "01_cyz_check.log"
         t0 = time.perf_counter()
         rc1, text1 = _run_streaming_step(
-            _module_cmd("cyzpatch", "--check"),
+            _module_cmd("patch", "--check"),
             log1,
             quiet=quiet,
             step_index=1,
@@ -1702,7 +1702,7 @@ def main() -> None:
     mode_group.add_argument(
         "--offline",
         action="store_true",
-        help="Run offline randomized single-pass plumbing check using core.grid_nodes",
+        help="Run offline randomized single-pass plumbing check using core.nodes",
     )
     mode_group.add_argument(
         "--online",

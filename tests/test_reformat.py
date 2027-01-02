@@ -187,7 +187,7 @@ def test_whitelist_overrides_strip_heterogens(tmp_path: Path) -> None:
     pytest.importorskip("pdbfixer")
     from openmm import app
 
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
     from setup.params import register_unknown_ligands
     from setup.reformat import prepare_cleaned_solute
 
@@ -404,7 +404,7 @@ def test_find_non_structural_waters_retains_element_based_metal_waters() -> None
 
 
 def test_sanitize_altloc_and_bad_atoms(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
 
     pdb_path = tmp_path / "altloc_bad.pdb"
     pdb_path.write_text(build_mock_pdb(["altloc_and_bad_atoms"]), encoding="utf-8")
@@ -416,7 +416,7 @@ def test_sanitize_altloc_and_bad_atoms(sanitize_raw_pdb_fn, tmp_path: Path) -> N
 
 
 def test_sanitize_buffer_stripping(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
 
     pdb_path = tmp_path / "buffer.pdb"
     pdb_path.write_text(build_mock_pdb(["protein_iface", "buffer"]), encoding="utf-8")
@@ -426,7 +426,7 @@ def test_sanitize_buffer_stripping(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
 
 
 def test_sanitize_glycan_stripping(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
 
     pdb_path = tmp_path / "glycan.pdb"
     pdb_path.write_text(build_mock_pdb(["protein_iface", "glycan"]), encoding="utf-8")
@@ -436,7 +436,7 @@ def test_sanitize_glycan_stripping(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
 
 
 def test_sanitize_inline_chromophore(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
 
     pdb_path = tmp_path / "chromophore.pdb"
     pdb_path.write_text(build_mock_pdb(["chromophore"]), encoding="utf-8")
@@ -446,7 +446,7 @@ def test_sanitize_inline_chromophore(sanitize_raw_pdb_fn, tmp_path: Path) -> Non
 
 
 def test_sanitize_dna_wc(sanitize_raw_pdb_fn, tmp_path: Path) -> None:
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
 
     pdb_path = tmp_path / "dna_wc.pdb"
     pdb_path.write_text(build_mock_pdb(["dna_wc"]), encoding="utf-8")

@@ -765,7 +765,7 @@ def test_pyrosetta_water_pruning_metal_cyz_and_his_tautomer(tmp_path: Path) -> N
     """Verify structural water retention, CYZ RamaPrePro patching, and HIS_D tautomer swap."""
     pytest.importorskip("pyrosetta")
 
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
     from engine.prepare import prepare_pose
     from engine.primitives import is_water
 
@@ -808,7 +808,7 @@ def test_pyrosetta_interface_additive_dg_and_dry_scoring(tmp_path: Path) -> None
     """Verify exact additive interface ΔG decomposition and per-residue pair + reorg sum."""
     pytest.importorskip("pyrosetta")
 
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
     from engine.constraints import collect_interface_residues
     from engine.operations import separate_jump
     from engine.prepare import build_interface_fold_tree, prepare_pose
@@ -862,7 +862,7 @@ def test_pyrosetta_tether_pulls_partner_b_even_with_coord_scale_off(tmp_path: Pa
     """Verify Stage 1 hotspot tether pulls Partner B even when coordinate restraints are off."""
     pytest.importorskip("pyrosetta")
 
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
     from engine.operations import (
         compute_patch_normal_frame,
         get_group_centroid,

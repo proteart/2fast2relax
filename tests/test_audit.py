@@ -319,7 +319,7 @@ def test_cyzpatch_locates_params_without_pyrosetta_init(
     import importlib.util
     from types import SimpleNamespace
 
-    from protocols import cyzpatch
+    from protocols import patch as cyzpatch
 
     fake_pkg = tmp_path / "pyrosetta"
     cyz_file = (
@@ -521,7 +521,7 @@ def test_run_audit_dependency_skipping_and_exit_codes(
         mode="online", verbosity="quiet", output_dir=str(out1), input_path=str(local_in)
     )
     assert not passed
-    assert seen_steps == [(1, "protocols.cyzpatch"), (2, "protocols.process")]
+    assert seen_steps == [(1, "protocols.patch"), (2, "protocols.process")]
     by_name = {r.name: r.status for r in results}
     assert by_name["cyz_check"] == "PASS"
     assert by_name["process"] == "FAIL"
@@ -560,7 +560,7 @@ def test_run_audit_dependency_skipping_and_exit_codes(
     )
     assert not passed2
     assert seen_steps == [
-        (1, "protocols.cyzpatch"),
+        (1, "protocols.patch"),
         (2, "protocols.process"),
         (3, "protocols.relax"),
     ]
@@ -764,7 +764,7 @@ def test_audit(request: pytest.FixtureRequest) -> None:
 
 def _write_standardized_mock_grid_pdb(path: Path) -> Path:
     """Write a processed-like PDB of the full mock grid (protein A/B/C/D, CRO E, DNA F/G, LIG H, ZN I, HOH J)."""
-    from core.grid_nodes import NODES, _fmt_atom_name
+    from core.nodes import NODES, _fmt_atom_name
 
     # Remap raw grid_nodes chains to the standardized post-process chain IDs:
     # A->A, B->B, C->C, D->D, G(CRO)->E, E(DNA)->F, F(DNA)->G, K(LIG)->H, M(ZN)->I, W(HOH)->J
@@ -810,7 +810,7 @@ def _write_standardized_mock_grid_pdb(path: Path) -> Path:
 
 def _write_standardized_mock_grid_cif(path: Path) -> Path:
     """Write a processed-like OpenMM mmCIF of the full mock grid."""
-    from core.grid_nodes import NODES
+    from core.nodes import NODES
 
     chain_remap = {
         "A": "A",
@@ -866,7 +866,7 @@ def _write_standardized_mock_grid_cif(path: Path) -> Path:
 
 
 def test_core_grid_nodes_mock_audit_pdb_valid() -> None:
-    from core.grid_nodes import MOCK_AUDIT_NODES, build_mock_pdb
+    from core.nodes import MOCK_AUDIT_NODES, build_mock_pdb
 
     pdb_text = build_mock_pdb(list(MOCK_AUDIT_NODES))
     assert pdb_text.endswith("END\n")
@@ -1172,7 +1172,7 @@ def test_run_audit_mock_end_to_end_flag_matrix_and_outputs(
         mod = cmd[2]
         seen_cmds[mod] = list(cmd)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        if mod == "protocols.cyzpatch":
+        if mod == "protocols.patch":
             text = "\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n> Status : [OK] patched\n"
             log_path.write_text(text, encoding="utf-8")
             return 0, text
@@ -1324,7 +1324,7 @@ def test_run_audit_mock_end_to_end_flag_matrix_and_outputs(
     assert (out_dir / "mock_scenario.json").is_file()
 
     out_text = capsys.readouterr().out
-    assert "> Mode      : offline (grid_nodes)\n" in out_text
+    assert "> Mode      : offline (nodes)\n" in out_text
     assert "> Verbosity : default\n" in out_text
     assert f"> Seed      : {seed}\n" in out_text
     assert "=== MOCK SCENARIO ===" not in out_text
@@ -1440,7 +1440,7 @@ def test_run_audit_offline_verbose_forwarding(
         mod = cmd[2]
         seen_cmds[mod] = list(cmd)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        if mod == "protocols.cyzpatch":
+        if mod == "protocols.patch":
             text = "\n=== 2FAST2RELAX : CYZ-CORRECTION ===\n\n> Status : [OK] patched\n"
             log_path.write_text(text, encoding="utf-8")
             return 0, text
@@ -1588,7 +1588,7 @@ def test_run_audit_offline_verbose_forwarding(
     assert "> Verbosity : verbose\n" in out_text
 
     # --verbose forwarded strictly to Steps 2-8, never Step 1
-    assert "--verbose" not in seen_cmds["protocols.cyzpatch"]
+    assert "--verbose" not in seen_cmds["protocols.patch"]
     for mod in (
         "protocols.process",
         "protocols.relax",
@@ -1604,7 +1604,7 @@ def test_run_audit_offline_verbose_forwarding(
 def test_grid_nodes_geometry_and_clearance() -> None:
     import math
 
-    from core.grid_nodes import NODES, AtomTuple, build_mock_pdb
+    from core.nodes import NODES, AtomTuple, build_mock_pdb
 
     def _min_group_distance(atoms_a: list[AtomTuple], atoms_b: list[AtomTuple]) -> float:
         best = float("inf")
@@ -1810,7 +1810,7 @@ def test_run_audit_offline_quiet_passes_empty_relax_log(
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_path.write_text("", encoding="utf-8")
 
-        if mod == "protocols.cyzpatch":
+        if mod == "protocols.patch":
             return 0, ""
 
         if mod == "protocols.process":
@@ -1929,7 +1929,7 @@ def test_audit_rejects_chainless_metal_swap_in_step3(
     ):
         del cwd, quiet, step_index, total_steps, banner_name, suppress_output_section
         mod = cmd[2]
-        if mod == "protocols.cyzpatch":
+        if mod == "protocols.patch":
             text = "=== 2FAST2RELAX : CYZ-CORRECTION ===\n> Status : Already patched\n"
             log_path.write_text(text, encoding="utf-8")
             return 0, text

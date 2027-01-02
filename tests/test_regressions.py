@@ -862,7 +862,7 @@ def test_cyzpatch_missing_pyrosetta_clean_error(
     import builtins
     import importlib.util
 
-    from protocols import cyzpatch
+    from protocols import patch as cyzpatch
 
     monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
     monkeypatch.delenv("PYROSETTA_DATABASE", raising=False)
@@ -1070,7 +1070,7 @@ def test_compute_dock_metrics_non_protein_finite_rmsd(tmp_path: Path) -> None:
 
     pyrosetta = pytest.importorskip("pyrosetta")
 
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
     from engine.prepare import init_pyrosetta
     from engine.scoring import compute_dock_metrics, create_base_scorefunctions
 
@@ -1591,7 +1591,7 @@ def test_cyzpatch_main_catches_permission_error(
 ) -> None:
     import sys
 
-    from protocols import cyzpatch
+    from protocols import patch as cyzpatch
 
     monkeypatch.setattr(sys, "argv", ["2fast2relax-cyz-correction"])
     monkeypatch.setattr(
@@ -1615,7 +1615,7 @@ def test_dna_basepair_and_chromophore_restraint_plumbing(tmp_path: Path) -> None
     pytest.importorskip("pdbfixer")
     pytest.importorskip("pyrosetta")
 
-    from core.grid_nodes import build_mock_pdb
+    from core.nodes import build_mock_pdb
 
     def _run_proto(proto: str, args: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
