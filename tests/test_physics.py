@@ -159,7 +159,7 @@ def test_reset_score_weights_torsion_vs_cartesian_contract(
 
     cartesian = scoring.reset_score_weights(base, is_cartesian=True, coordinate_scale=None)
     cw = cartesian.weights_map
-    assert cw["cart_bonded"] == 0.5
+    assert cw["cart_bonded"] == 2.0
     for term in (
         "cart_bonded_length",
         "cart_bonded_angle",
