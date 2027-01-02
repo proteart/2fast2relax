@@ -310,9 +310,16 @@ def _dump_pose_to_string(out_pose: Pose, *, is_cif: bool) -> str | None:
         oss = rosetta.std.ostringstream()
         if is_cif:
             try:
-                rosetta.core.io.mmcif.dump_cif(out_pose, oss)
+                res = rosetta.core.io.mmcif.dump_cif(out_pose, oss)
+                if isinstance(res, str) and res:
+                    return res
             except (AttributeError, TypeError):
-                out_pose.dump_cif(oss)
+                try:
+                    res = rosetta.core.io.mmcif.dump_cif(out_pose)
+                    if isinstance(res, str) and res:
+                        return res
+                except (AttributeError, TypeError):
+                    out_pose.dump_cif(oss)
         else:
             out_pose.dump_pdb(oss)
         text = oss.str()

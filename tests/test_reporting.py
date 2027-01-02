@@ -1022,10 +1022,6 @@ def test_protocol_banner_permutations(
     capsys: pytest.CaptureFixture[str],
     import_with_pyrosetta_stub,
 ) -> None:
-    import importlib
-    import sys
-    import types
-
     from engine.config import ConstraintConfig, RelaxConfig
 
     # 1. relax: overridden full relax with score_waters, mobility, restraints, and runtime flags
@@ -1173,107 +1169,58 @@ def test_protocol_banner_permutations(
     assert "shell <= 10 Å" in out_ddg
     assert "min |ΔΔG| = 0.5" in out_ddg
 
-    # 3. process: _format_process_options and _format_quench_label via lightweight stubs
-    saved_mods = {
-        k: sys.modules.get(k)
-        for k in (
-            "openmm",
-            "openmm.app",
-            "openmm.unit",
-            "scipy",
-            "scipy.spatial",
-            "setup",
-            "setup.params",
-            "setup.reformat",
-            "setup.solvate",
-        )
-    }
-    try:
-        fake_mm = types.ModuleType("openmm")
-        fake_mm.app = types.ModuleType("openmm.app")  # type: ignore[attr-defined]
-        fake_mm.unit = types.ModuleType("openmm.unit")  # type: ignore[attr-defined]
-        fake_scipy = types.ModuleType("scipy")
-        fake_spatial = types.ModuleType("scipy.spatial")
-        fake_spatial.cKDTree = object  # type: ignore[attr-defined]
-        fake_setup = types.ModuleType("setup")
-        fake_setup.__path__ = [str(Path(__file__).resolve().parent.parent / "setup")]  # type: ignore[attr-defined]
-        fake_params = types.ModuleType("setup.params")
-        fake_params.register_unknown_ligands = lambda *_a, **_kw: None  # type: ignore[attr-defined]
+    # 3. process: _format_process_options and _format_quench_label directly from setup.reporting
+    from setup.reporting import _format_process_options, _format_quench_label
 
-        class _AnyMod(types.ModuleType):
-            def __getattr__(self, _name: str):
-                return set()
+    assert _format_process_options() == [
+        "pH = 7.4",
+        "renumber = per-chain",
+        "padding = 1 nm",
+        "shell = 0.5 nm",
+    ]
+    solv_off = _format_process_options(solvate=False, structural_waters=False)
+    assert "solvation = off" in solv_off
+    assert not any(x.startswith(("padding", "shell")) for x in solv_off)
 
-        fake_reformat = _AnyMod("setup.reformat")
-        for k, v in (
-            ("openmm", fake_mm),
-            ("openmm.app", fake_mm.app),
-            ("openmm.unit", fake_mm.unit),
-            ("scipy", fake_scipy),
-            ("scipy.spatial", fake_spatial),
-            ("setup", fake_setup),
-            ("setup.params", fake_params),
-            ("setup.reformat", fake_reformat),
-        ):
-            sys.modules[k] = v
-        sys.modules.pop("setup.solvate", None)
-        solvate_mod = importlib.import_module("setup.solvate")
+    struct_opts = _format_process_options(
+        solvate=True,
+        structural_waters=True,
+        target_model=2,
+        water_chain_override="W",
+        strip_buffers=False,
+        strip_glycans=True,
+        strip_heterogens=True,
+        replace_nonstandard=False,
+        strip_waters=False,
+        add_h=False,
+        emit_params=False,
+        max_loop_length=5,
+        keep_het={"ATP", "MG"},
+        ionic_strength_molar=0.3,
+        seed=7,
+    )
+    assert "hydration = structural" in struct_opts
+    assert not any(x.startswith("shell =") for x in struct_opts)
+    for expected in (
+        "ionic strength = 0.3 M",
+        "model = 2",
+        "water chain = W",
+        "buffers = keep",
+        "glycans = exclude",
+        "heterogens = exclude",
+        "nonstandards = keep",
+        "input waters = keep",
+        "addh = off",
+        "params = off",
+        "max loop = 5",
+        "whitelist = ATP, MG",
+        "seed = 7",
+    ):
+        assert expected in struct_opts
 
-        assert solvate_mod._format_process_options() == [
-            "pH = 7.4",
-            "renumber = per-chain",
-            "padding = 1 nm",
-            "shell = 0.5 nm",
-        ]
-        solv_off = solvate_mod._format_process_options(solvate=False, structural_waters=False)
-        assert "solvation = off" in solv_off
-        assert not any(x.startswith(("padding", "shell")) for x in solv_off)
-
-        struct_opts = solvate_mod._format_process_options(
-            solvate=True,
-            structural_waters=True,
-            target_model=2,
-            water_chain_override="W",
-            strip_buffers=False,
-            strip_glycans=True,
-            strip_heterogens=True,
-            replace_nonstandard=False,
-            strip_waters=False,
-            add_h=False,
-            emit_params=False,
-            max_loop_length=5,
-            keep_het={"ATP", "MG"},
-            ionic_strength_molar=0.3,
-            seed=7,
-        )
-        assert "hydration = structural" in struct_opts
-        assert not any(x.startswith("shell =") for x in struct_opts)
-        for expected in (
-            "ionic strength = 0.3 M",
-            "model = 2",
-            "water chain = W",
-            "buffers = keep",
-            "glycans = exclude",
-            "heterogens = exclude",
-            "nonstandards = keep",
-            "input waters = keep",
-            "addh = off",
-            "params = off",
-            "max loop = 5",
-            "whitelist = ATP, MG",
-            "seed = 7",
-        ):
-            assert expected in struct_opts
-
-        assert solvate_mod._format_quench_label(-1) == "quench = off"
-        assert solvate_mod._format_quench_label(0) == "quench = converged"
-        assert solvate_mod._format_quench_label(1000) == "quench = 1000"
-    finally:
-        for k, orig in saved_mods.items():
-            if orig is None:
-                sys.modules.pop(k, None)
-            else:
-                sys.modules[k] = orig
+    assert _format_quench_label(-1) == "quench = off"
+    assert _format_quench_label(0) == "quench = converged"
+    assert _format_quench_label(1000) == "quench = 1000"
 
 
 def test_singular_count_formatting(

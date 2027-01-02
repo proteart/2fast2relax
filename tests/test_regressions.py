@@ -2188,13 +2188,17 @@ def test_run_constrained_relax_non_mutating_default_and_invalid_constraint_log_m
     )
     monkeypatch.setattr(relax_mod, "reset_score_weights", lambda *_a, **_kw: _FakeSfxn())
     monkeypatch.setattr(relax_mod, "run_minimization", lambda *_a, **_kw: None)
-    monkeypatch.setattr(
-        relax_mod,
-        "score_and_report_dry",
-        lambda *_a, **_kw: (-10.0, [], {}, {}),
-    )
+    score_calls = 0
 
-    # Default in_place=False returns a cloned pose and does not mutate prepared fields
+    def _spy_score(*_a, **_kw):
+        nonlocal score_calls
+        score_calls += 1
+        return (-10.0, [], {}, {})
+
+    monkeypatch.setattr(relax_mod, "score_and_report_dry", _spy_score)
+
+    # Default in_place=False returns a cloned pose, skips dry scoring when verbose=False,
+    # and does not mutate prepared fields
     out_pose = relax_mod.run_constrained_relax(
         prep,
         relax_scale=1,
@@ -2210,8 +2214,9 @@ def test_run_constrained_relax_non_mutating_default_and_invalid_constraint_log_m
     assert prep.scorefxn_name == "ref2015_cart"
     assert prep.relax_history is orig_history
     assert prep.relax_history == []
+    assert score_calls == 0
 
-    # Opt-in in_place=True mutates prepared in place
+    # Opt-in in_place=True mutates prepared in place and records full cycle history
     out_in_place = relax_mod.run_constrained_relax(
         prep,
         relax_scale=1,
@@ -2220,11 +2225,13 @@ def test_run_constrained_relax_non_mutating_default_and_invalid_constraint_log_m
         do_torsion=False,
         do_cartesian=False,
         in_place=True,
+        record_history=True,
         verbose=False,
     )
     assert out_in_place is orig_pose
     assert prep.scorefxn_name == "beta_nov16_cart"
-    assert len(prep.relax_history) > 0
+    assert len(prep.relax_history) == 6
+    assert score_calls == 6
 
 
 def test_score_pose_dry_caches_and_clones_scorefxn(
@@ -2700,3 +2707,38 @@ def test_run_constrained_relax_flat_kwargs_override_configs(
     assert observed_calls[0]["coordinate_scale"] == 1.0
     assert observed_calls[0]["coord_tolerance"] == 2.0
     assert observed_calls[0]["add_metal"] is True
+
+
+@pytest.mark.pyrosetta
+def test_pyrosetta_dump_pose_to_string_and_dump_final_pose(tmp_path: Path) -> None:
+    pyrosetta = pytest.importorskip("pyrosetta")
+
+    from engine.prepare import init_pyrosetta
+    from engine.structures import _dump_pose_to_string, dump_final_pose
+
+    init_pyrosetta(verbose=False)
+    pose = pyrosetta.pose_from_sequence("AG")
+
+    pdb_str = _dump_pose_to_string(pose, is_cif=False)
+    assert isinstance(pdb_str, str) and pdb_str
+    assert "ATOM" in pdb_str
+    assert "CA" in pdb_str
+
+    cif_str = _dump_pose_to_string(pose, is_cif=True)
+    assert isinstance(cif_str, str) and cif_str
+    assert "data_" in cif_str
+    assert "_atom_site." in cif_str
+
+    out_pdb = tmp_path / "ag.pdb"
+    dump_final_pose(pose, str(out_pdb), verbose=False)
+    pdb_disk = out_pdb.read_text(encoding="utf-8")
+    assert "ATOM" in pdb_disk
+    assert "CA" in pdb_disk
+
+    out_cif = tmp_path / "ag.cif"
+    dump_final_pose(pose, str(out_cif), verbose=False)
+    cif_disk = out_cif.read_text(encoding="utf-8")
+    assert "data_" in cif_disk
+    assert "_atom_site." in cif_disk
+    assert "_cell.length_a 0" not in cif_disk
+    assert "_cell.length_a\t0" not in cif_disk

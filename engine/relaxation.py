@@ -902,7 +902,8 @@ def run_constrained_relax(
         if constraint_log_mode is not None
         else ("every_cycle" if show_detail else "none")
     )
-    need_scores = bool(verbose or record_history)
+    eff_record_history = bool(record_history and is_standalone and in_place)
+    need_scores = bool(verbose or eff_record_history)
     terms = None
     init_score = 0.0
     prev_score = 0.0
@@ -923,7 +924,7 @@ def run_constrained_relax(
             return_breakdown=True,
         )
         prev_score = float(init_score)
-        if record_history:
+        if eff_record_history:
             history.append(
                 {
                     "cycle": 0,
@@ -1144,7 +1145,7 @@ def run_constrained_relax(
                 max_iter=cartesian_max_iter,
             )
 
-        if verbose or record_history:
+        if verbose or eff_record_history:
             cyc_score, _, cyc_term_map, cyc_rmsd_map = score_and_report_dry(
                 pose,
                 initial,
@@ -1174,7 +1175,7 @@ def run_constrained_relax(
                         include_met=show_met_col,
                     )
                 )
-            if record_history:
+            if eff_record_history:
                 history.append(
                     {
                         "cycle": cycle + 1,
